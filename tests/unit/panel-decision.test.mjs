@@ -14,6 +14,8 @@ const output = await build({
   bundle: true, write: false, platform: "node", format: "cjs", target: "node18", external: ["vscode"]
 });
 let configuredMode;
+// Saved global values the permission mode default reads (design-main-chat 26.2).
+let configuredSettings = {};
 const configUpdates = [];
 const clipboardWrites = [];
 const externalOpens = [];
@@ -40,6 +42,7 @@ const vscode = {
   window: { async showSaveDialog(options) { saveDialogs.push(options); return saveDestination; }, async showTextDocument() { return textEditor; } },
   workspace: { fs: { async copy(...args) { fileCopies.push(args); } }, async openTextDocument(uri) { textOpens.push(uri); return {}; }, getConfiguration() { return {
     get(_key, fallback) { return configuredMode ?? fallback; },
+    inspect(key) { return configuredSettings[key] === undefined ? undefined : { globalValue: configuredSettings[key] }; },
     async update(...args) { configUpdates.push(args); }
   }; } }
 };
@@ -214,36 +217,49 @@ test("host sends approval only to current controller and rejects missing or stal
 });
 
 
-test("inline execution mode selection supports bound idle sessions but not active runs", async () => {
+test("permission mode selection sets the chat's mode and sandbox ceiling, also while a run is active", async () => {
   const posted = [];
   const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => { throw new Error("not used"); });
   const managed = {
     state: { role: "main" },
     panel: { webview: { async postMessage(message) { posted.push(message); return true; } } }
   };
-  await manager.handleMessage(managed, { type: "execution.select", mode: "danger-full-access" });
-  assert.equal(managed.executionMode, "danger-full-access");
-  assert.deepEqual(configUpdates.at(-1), ["executionMode", "danger-full-access", 1]);
-  assert.equal(posted.at(-1).mode, "danger-full-access");
+  await manager.handleMessage(managed, { type: "permission.mode.select", mode: "acceptEdits" });
+  assert.equal(managed.permissionMode, "acceptEdits");
+  assert.equal(managed.executionMode, "bypass");
+  assert.equal(managed.executionModeExplicit, true);
+  assert.deepEqual(configUpdates.at(-1), ["permissionMode", "acceptEdits", 1]);
+  assert.deepEqual({ ...posted.at(-1) }, { type: "permission.updated", mode: "acceptEdits" });
+  // The next message takes the new mode; the running one keeps the mode it was sent with.
   managed.state.agentId = "existing-main";
-  await manager.handleMessage(managed, { type: "execution.select", mode: "workspace-write" });
-  assert.equal(managed.executionMode, "workspace-write");
-  delete managed.state.agentId;
   managed.controller = { reportBlockedReason() { return this.conversationResetBlockedReason; }, running: true };
-  await manager.handleMessage(managed, { type: "execution.select", mode: "bypass" });
-  assert.equal(managed.executionMode, "workspace-write");
+  await manager.handleMessage(managed, { type: "permission.mode.select", mode: "bypassPermissions" });
+  assert.equal(managed.permissionMode, "bypassPermissions");
+  assert.equal(managed.executionMode, "bypass");
+  await manager.handleMessage(managed, { type: "permission.mode.select", mode: "danger-full-access" });
+  assert.equal(managed.permissionMode, "bypassPermissions", "a former execution value is not a mode the screen sends");
+  const helper = { state: { role: "verification", agentId: "helper" }, panel: managed.panel };
+  await manager.handleMessage(helper, { type: "permission.mode.select", mode: "plan" });
+  assert.equal(helper.permissionMode, undefined);
 });
 
 
-test("new chat execution defaults to full access while configured restrictions are preserved", () => {
+test("new chats default to asking and a saved execution permission moves to its nearest mode", () => {
   const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => { throw new Error("not used"); });
   configuredMode = undefined;
-  assert.equal(manager.defaultExecutionMode(), "danger-full-access");
-  for (const mode of ["cli-default", "workspace-write", "danger-full-access", "bypass"]) {
-    configuredMode = mode;
-    assert.equal(manager.defaultExecutionMode(), mode);
+  configuredSettings = {};
+  assert.equal(manager.defaultExecutionMode(), "bypass", "the mode's own approvals replace the run-level approval gate");
+  for (const [legacy, mode, ceiling] of [["cli-default", "default", "bypass"], ["workspace-write", "acceptEdits", "bypass"],
+    ["danger-full-access", "bypassPermissions", "bypass"], ["bypass", "bypassPermissions", "bypass"]]) {
+    configuredSettings = { executionMode: legacy };
+    assert.equal(manager.defaultExecutionMode(), ceiling, legacy);
+    assert.deepEqual(configUpdates.at(-1), ["permissionMode", mode, 1], legacy + " is saved as " + mode);
   }
+  configuredSettings = { permissionMode: "plan", executionMode: "bypass" };
+  configuredMode = "plan";
+  assert.equal(manager.defaultExecutionMode(), "bypass", "a saved mode wins over the former setting");
   configuredMode = undefined;
+  configuredSettings = {};
 });
 
 test("debug observation does not wait for input preparation, while sends require a ready composer", async () => {
@@ -260,7 +276,7 @@ test("debug observation does not wait for input preparation, while sends require
   assert.equal(await input, true);
 });
 
-test("host forwards chosen execution mode for new and existing Main sessions", async () => {
+test("host forwards each message's permission mode and its sandbox ceiling for new and existing Main sessions", async () => {
   const calls = [];
   const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => { throw new Error("not used"); });
   const managed = {
@@ -270,21 +286,19 @@ test("host forwards chosen execution mode for new and existing Main sessions", a
   };
   const execution = { fast: false, goal: false };
   configuredMode = undefined;
+  configuredSettings = {};
   await manager.sendChat(managed, "task", [], execution);
-  assert.equal(calls.at(-1).executionMode, "danger-full-access");
-  for (const mode of ["cli-default", "workspace-write", "bypass"]) {
-    configuredMode = mode;
-    await manager.sendChat(managed, "task", [], execution);
-    assert.equal(calls.at(-1).executionMode, mode);
+  assert.equal(calls.at(-1).executionMode, "bypass");
+  for (const [mode, ceiling] of [["default", "bypass"], ["plan", "bypass"], ["auto", "bypass"], ["bypassPermissions", "bypass"]]) {
+    await manager.sendChat(managed, "task", [], { ...execution, permissionMode: mode });
+    assert.equal(calls.at(-1).executionMode, ceiling, mode);
+    assert.equal(calls.at(-1).permissionMode, mode);
   }
-  configuredMode = undefined;
   managed.state.agentId = "existing-main";
   await manager.sendChat(managed, "follow up", [], execution);
-  assert.equal(calls.at(-1).executionMode, undefined);
-  managed.executionMode = "workspace-write";
-  managed.executionModeExplicit = true;
-  await manager.sendChat(managed, "follow up", [], execution);
-  assert.equal(calls.at(-1).executionMode, "workspace-write");
+  assert.equal(calls.at(-1).executionMode, undefined, "an existing session keeps its own policy without a chosen mode");
+  await manager.sendChat(managed, "follow up", [], { ...execution, permissionMode: "acceptEdits" });
+  assert.equal(calls.at(-1).executionMode, "bypass");
   const agentPermissions = { main: "bypass", work: "workspace-write", verification: "danger-full-access" };
   await manager.sendChat(managed, "role override", [], { ...execution, agentPermissions });
   assert.equal(calls.at(-1).executionMode, "bypass");
@@ -331,23 +345,35 @@ test("conversation clear publishes its boundary before a racing chat is promoted
 });
 
 
-test("bypass selection persists its alias and can change after session binding", async () => {
-  const posted = [];
-  const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => { throw new Error("not used"); });
+test("a helper's approval goes to its run only from its owner's chat", async () => {
+  const posted = [], answers = [];
+  const runs = { "helper-1": { parentAgentId: "main-a" }, "stranger": { parentAgentId: "main-b" } };
+  const client = { latestRunInfo: async agentId => runs[agentId] ?? {}, async respondPermission(...args) { answers.push(args); } };
+  const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({ available: true, client }));
   const managed = {
-    state: { role: "main" },
+    state: { role: "main", agentId: "main-a" },
     panel: { webview: { async postMessage(message) { posted.push(message); return true; } } }
   };
-  await manager.handleMessage(managed, { type: "execution.select", mode: "bypass" });
-  assert.equal(managed.executionMode, "bypass");
-  assert.deepEqual(configUpdates.at(-1), ["executionMode", "bypass", 1]);
-  assert.equal(posted.at(-1).mode, "bypass");
-  managed.state.agentId = "existing-main";
-  await manager.handleMessage(managed, { type: "execution.select", mode: "workspace-write" });
-  assert.equal(managed.executionMode, "workspace-write");
+  manager.connectPanelRuntime = async () => ({ available: true, client });
+  const respond = (agentId, decision, message) => manager.handleMessage(managed,
+    { type: "permission.respond", agentId, runId: "run-1", requestId: "perm-abc123", decision, ...(message ? { message } : {}) });
+  await respond("main-a", "allow");
+  await respond("helper-1", "always");
+  await respond("main-a", "keepPlanning", "  테스트를 먼저  ");
+  assert.deepEqual(answers, [["main-a", "run-1", "perm-abc123", "allow", undefined, undefined], ["helper-1", "run-1", "perm-abc123", "always", undefined, undefined],
+    ["main-a", "run-1", "perm-abc123", "keepPlanning", "테스트를 먼저", undefined]]);
+  await respond("stranger", "allow");
+  assert.equal(answers.length, 3, "another chat's run is not answered");
+  assert.equal(posted.at(-1).type, "permission.failed");
+  await manager.handleMessage(managed, { type: "permission.respond", agentId: "main-a", runId: "run-1", requestId: "../escape", decision: "allow" });
+  await manager.handleMessage(managed, { type: "permission.respond", agentId: "main-a", runId: "run-1", requestId: "perm-abc123", decision: "approve" });
+  assert.equal(answers.length, 3, "malformed requests never reach the runtime");
+  client.respondPermission = async () => { throw new Error("permission_request_closed"); };
+  await respond("main-a", "deny");
+  assert.deepEqual({ ...posted.at(-1) }, { type: "permission.failed", requestId: "perm-abc123", text: "permission_request_closed" });
 });
 
-test("execution selection rejects invalid modes and ignores non-Main panels", async () => {
+test("the former execution selection is no longer accepted and non-Main panels keep their policy", async () => {
   const posted = [];
   const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => { throw new Error("not used"); });
   const managed = {

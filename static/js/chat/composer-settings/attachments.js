@@ -181,7 +181,25 @@ globalThis.AgentFactoryChat.attachments = function (host) {
     }
     if (gallery.childElementCount) container.append(gallery);
   }
-  function addAttachments(attachments) {
+  /** Why the provider cannot take this image (design-main-chat 27.5): its type, size, count or dimensions; "" when it can. */
+  function imageRejection(image) {
+    return host.imageRejection?.(image, state.attachments) || "";
+  }
+  function rejectImage(name, reason) {
+    appendNotice("error", t("composer.image.rejected", name || "image", reason));
+  }
+  async function imageSize(blob) {
+    try {
+      const bitmap = await createImageBitmap(blob);
+      const size = { width: bitmap.width, height: bitmap.height };
+      bitmap.close?.();
+      return size;
+    } catch {
+      return {};
+    }
+  }
+  function addAttachments(staged) {
+    const attachments = staged.filter(attachment => state.attachments.some(item => item.id === attachment.id) || !refusedHostImage(attachment));
     const byId = new Map(state.attachments.map((item, index) => [item.id, index]));
     const existing = new Set(state.attachments.map(function (item) {
       return item.uri || item.id;
@@ -225,6 +243,29 @@ globalThis.AgentFactoryChat.attachments = function (host) {
       for (const attachment of attachments) vscode.postMessage({ type: "attachment.remove", id: attachment.id });
       renderAttachments(); updateSendButton(); persist();
     } else addAttachments(attachments);
+  }
+  /** An image the host staged (Explorer drop, attach button) meets the same provider limits as a pasted one. */
+  function refusedHostImage(attachment) {
+    if (attachment.kind !== "image" || attachment.pending || imageUploads.has(attachment.id)) return false;
+    const mediaType = browserImageMediaType({ type: attachment.mediaType || "", name: attachment.name });
+    const reason = imageRejection({ id: attachment.id, mediaType, size: attachment.size });
+    if (!reason) return false;
+    if (attachment.uri) vscode.postMessage({ type: "attachment.remove", id: attachment.id });
+    if (attachment.previewUri?.startsWith("blob:")) URL.revokeObjectURL(attachment.previewUri);
+    rejectImage(attachment.name, reason);
+    return true;
+  }
+  /** Drops a pasted image the provider cannot take before it reaches the host. */
+  async function refusedUpload(upload, blob, mediaType, name) {
+    const reason = imageRejection({ id: upload.id, mediaType, size: blob.size, ...await imageSize(blob) });
+    if (!reason) return false;
+    upload.cancelled = true;
+    const attachment = state.attachments.find(item => item.id === upload.id);
+    if (attachment?.previewUri?.startsWith("blob:")) URL.revokeObjectURL(attachment.previewUri);
+    state.attachments = state.attachments.filter(item => item.id !== upload.id);
+    rejectImage(name, reason);
+    renderAttachments(); updateSendButton(); persist();
+    return true;
   }
   async function addDroppedData(dataTransfer) {
     if (!dataTransfer) {
@@ -393,7 +434,7 @@ globalThis.AgentFactoryChat.attachments = function (host) {
       try {
         if (cancelled()) continue;
         const { blob, mediaType, name } = await prepareBrowserImage(file);
-        if (cancelled()) continue;
+        if (cancelled() || await refusedUpload(upload, blob, mediaType, name)) continue;
         const dataUrl = await readDataUrl(blob);
         if (cancelled()) continue;
         upload.sent = true;

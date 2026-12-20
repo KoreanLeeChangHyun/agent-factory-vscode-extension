@@ -15,7 +15,7 @@ test('next-message choices follow the plugin-observed run status', () => {
   const state = { timeline: [event], runtimeAvailable: true, running: true, pendingRequests: [] };
   const context = vm.createContext({ document: { createElement: node, getElementById: () => null } });
   context.globalThis = context;
-  for (const file of ['rules/run-status.js', 'shared/components/button.js', 'chat/decisions/interview.js']) {
+  for (const file of ['rules/run-status.js', 'shared/components/button.js', 'chat/decisions/interview-owners.js', 'chat/decisions/interview.js']) {
     vm.runInContext(readFileSync(new URL(`../../static/js/${file}`, import.meta.url), 'utf8'), context);
   }
   const api = context.AgentFactoryChat.interview({ state, dock: node('section'), indexedTimeline: () => ({ positions: new Map([[event.id, 0]]) }),

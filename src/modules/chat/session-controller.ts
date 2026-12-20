@@ -39,6 +39,8 @@ export interface SessionControllerEvents {
   /** Appends generated text to a live preview identified by run, stream and provider block id. */
   readonly onAssistantDelta?: (delta: { readonly runId: string; readonly stream: "commentary" | "final"; readonly id: string; readonly text: string }) => void;
   readonly onInterviewQuestion?: (question: import("../../common/types/business-mode").InterviewQuestion, runId: string) => void;
+  readonly onPermission?: (event: import("../../common/permission-modes").PermissionEvent, runId: string) => void;
+  readonly onTodos?: (todos: { readonly items: readonly import("../../protocol/features/run-review").TodoItem[]; readonly completed: number; readonly total: number }, runId: string) => void;
   readonly onProgress: (text: string) => void;
   readonly onUsage: (
     usedTokens: number, contextWindowTokens: number, weeklyUsedPercent?: number, fiveHourUsedPercent?: number,
@@ -133,8 +135,9 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
     if (runId) this.traceRoute(execution, { follows: runId, followKind: kind });
   }
 
-  public compactSession(agentId: string): Promise<ConversationCompaction> {
-    return this.ownerSessions.compact(agentId, () => ({ status: "unsupported" }), () => ({ status: "no-conversation" }));
+  /** Compacts the session's conversation, with optional summary instructions (`/compact [instructions]`, design-main-chat 28.3). */
+  public compactSession(agentId: string, instructions?: string): Promise<ConversationCompaction> {
+    return this.ownerSessions.compact(agentId, () => ({ status: "unsupported" }), () => ({ status: "no-conversation" }), instructions);
   }
 
   /** The chat's merge of an owner lane's messages into one request with its guidance (OwnerLanes). */

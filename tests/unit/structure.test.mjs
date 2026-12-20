@@ -154,8 +154,10 @@ test("composer keeps Fast inside agent settings and requests through prompt shor
   assert.doesNotMatch(template, /id="submission-(?:menu|button)"/, "the former action menu is the built-in prompt shortcuts");
   assert.match(template, /id="prompt-shortcut-menu"/);
   assert.doesNotMatch(template, /id="(?:reasoning|execution-mode)-button"/);
-  assert.match(chatScript, /select.dataset.setting = "permissions"/);
-  assert.match(chatScript, /type: "execution\.select", mode: select.value/);
+  // The former execution permission select is the composer's permission mode (design-main-chat 26).
+  assert.doesNotMatch(chatScript, /select.dataset.setting = "permissions"|type: "execution\.select"/);
+  assert.match(template, /id="permission-mode-control"[\s\S]*id="permission-mode-button"[\s\S]*id="permission-mode-menu"/);
+  assert.match(chatScript, /type: "permission\.mode\.select", mode/);
   assert.match(template, /id="fast-mode-button"/);
   assert.match(template, /id="agent-scope-parts"[\s\S]*id="agent-fast-setting"[\s\S]*id="fast-mode-button"/);
   assert.doesNotMatch(template, /id="goal-mode-button"/);
@@ -433,7 +435,9 @@ test("every chat feature module is loaded before chat.js and installed once", as
   // conductor board and the owner window read (globalThis.agentFactoryActivityRows, split off at unit E4).
   const sharedModels = ["timeline/activity-model.js"];
   // The model menu order (unit E5 moved it beside the composer settings) is a shared helper, not a feature.
-  const helpers = ["composer-settings/model-order.js"];
+  // The task list and an answer's changed files (design-main-chat 29.2–29.3) are shared components the timeline, the
+  // decisions and the helper dock draw with (globalThis.AgentFactoryTodoList, globalThis.AgentFactoryRunChanges).
+  const helpers = ["composer-settings/model-order.js", "runs/todo-list.js", "runs/run-changes.js"];
   const modules = (await readdir(new URL("../../static/js/chat/", import.meta.url), { recursive: true })).map(name => String(name).split("\\").join("/"))
     .filter(name => name.endsWith(".js") && !centerModules.includes(name));
   assert.ok(modules.length > 0);

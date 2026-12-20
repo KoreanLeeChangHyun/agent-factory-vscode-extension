@@ -54,6 +54,8 @@ import { PanelSessions } from "../sessions";
 import { PanelOpening } from "../panel-opening";
 import * as features from "./features";
 import type { PanelHost } from "./panel-host";
+import { executionModeForPermission } from "../../../../common/permission-modes";
+import { defaultPermissionMode } from "../permissions/permission-mode";
 export { deployStatusRetryable } from "../chat-deploy";
 
 const hostLog = diagnostics("host.chat");
@@ -451,8 +453,8 @@ export class ChatPanelManager implements vscode.Disposable, PanelHost {
 
 
   public defaultExecutionMode(): AgentClientTypes.ExecutionMode {
-    const value = vscode.workspace.getConfiguration?.("agentFactory.mainChat").get<string>("executionMode", "danger-full-access");
-    return value === "cli-default" || value === "workspace-write" || value === "bypass" ? value : "danger-full-access";
+    // The sandbox ceiling of the default permission mode (design-main-chat 26.2); the plugin narrows it per mode.
+    return executionModeForPermission(defaultPermissionMode());
   }
 
   public async broadcast(message: HostMessage): Promise<void> {

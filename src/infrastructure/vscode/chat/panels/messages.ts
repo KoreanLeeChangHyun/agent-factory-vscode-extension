@@ -18,13 +18,17 @@ import { PromptShortcutError } from "../../settings/prompt-shortcut-store";
 import { hostDialogs } from "../../windows/host-dialog";
 import { openContractPanel } from "../../windows/contract-panel";
 import { readMarkdownImage } from "../markdown-image";
-import { helperChangeCounts, openHelperChange } from "../helper-changes";
+import { helperChangeCounts, openHelperChange, openRunChange, requestRunChanges } from "../helper-changes";
+import { askSideQuestion } from "../commands/side-questions";
+import { respondPermission, selectPermissionMode } from "../permissions/permission-mode";
 import type { ManagedPanel } from "./managed-panel";
 import type { ChatAgentSettings, PanelHost } from "./panel-host";
 import type { ChatCenters } from "./control-center";
 import type { ChatViews } from "./initialize";
 import type { PanelSessions } from "../sessions";
 import { rewindQuestion } from "../../windows/question-rewind";
+import { listFileReferences } from "../../attachments/file-references";
+import { handleProviderExtensions } from "../../settings/skills-mcp-hooks";
 
 const hostLog = diagnostics("host.chat");
 
@@ -163,8 +167,26 @@ export class ChatMessages {
       case "helper.change.open":
         await openHelperChange(helperRoots(managed), message.path);
         return;
-      case "execution.select":
-        await this.host.sessions.selectExecutionMode(managed, message.mode);
+      case "permission.mode.select":
+        await selectPermissionMode(this.host, managed, message.mode);
+        return;
+      case "permission.respond":
+        await respondPermission(this.host, managed, message);
+        return;
+      // An answer's changed files and a diff of its run's before and after (design-main-chat 29.3).
+      case "changes.request":
+        await requestRunChanges(this.host, managed, message);
+        return;
+      case "changes.open":
+        await openRunChange(this.host, managed, message);
+        return;
+      // "/btw" and "/recap" (design-main-chat 31.3, 31.4): answered beside the run, never queued behind it.
+      case "sideQuestion.ask":
+        await askSideQuestion(this.host, managed, message);
+        return;
+      // The provider's Skills, MCP servers and hooks for `/skills`, `/mcp` and `/hooks` (design-main-chat 30).
+      case "extensions.request": case "extensions.mcp.toggle": case "extensions.mcp.reconnect":
+        await handleProviderExtensions(this.host, managed, message);
         return;
       case "sudo.reply":
         this.host.sudoBroker.respond(managed.state.panelId, message);
@@ -340,6 +362,25 @@ export class ChatMessages {
           return;
         }
         await this.host.sessions.transitionConversation(managed);
+        return;
+      }
+      case "conversation.compact": {
+        // Composer "/compact [instructions]" (design-main-chat 27.2, 28.3): the single's own conversation, compacted as the
+        // owner window does; the compaction row keeps its instructions and the provider's summary.
+        if (this.host.conductors.flowSessionRole(managed.state) === "conductor") return;
+        await this.host.ensureController(managed);
+        const result = await compactSingle(managed.controller, managed.state.agentId, message.instructions);
+        if (result.after !== undefined && !managed.disposed) {
+          managed.state = { ...managed.state, contextUsedTokens: result.after, ...(result.contextWindow ? { contextWindowTokens: result.contextWindow } : {}) };
+          await this.host.rememberAgent(managed.state);
+        }
+        await this.host.post(managed.panel, { ...result, type: "conversation.compacted" });
+        return;
+      }
+      case "fileReferences.list": {
+        const root = managed.worktree?.workingDirectory ?? managed.state.projectRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        const list = root ? await listFileReferences(root) : { files: [], directories: [] };
+        await this.host.post(managed.panel, { type: "fileReferences.result", ...list });
         return;
       }
       case "models.request":
@@ -520,4 +561,32 @@ function helperRoots(managed: ManagedPanel): readonly string[] {
 
 function contractRoots(worktree: string | undefined, projectRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath): string[] {
   return [...new Set([worktree, projectRoot].filter((root): root is string => Boolean(root)))];
+}
+
+/** The single chat's controller as "/compact" uses it (the same compaction the owner window's compact button runs). */
+interface CompactingController {
+  readonly running: boolean;
+  compactSession(agentId: string, instructions?: string): Promise<{ readonly status: string; readonly reason?: string; readonly before?: { readonly usedTokens: number };
+    readonly after?: { readonly usedTokens: number; readonly contextWindowTokens?: number }; readonly mode?: "in-place" | "continue";
+    readonly instructions?: string; readonly summary?: string }>;
+}
+
+interface CompactOutcome {
+  status: string; before?: number; after?: number; contextWindow?: number; reason?: string;
+  mode?: "in-place" | "continue"; instructions?: string; summary?: string;
+}
+
+/** The outcome "/compact" reports: compacted (with token counts) or the reason it did not. */
+async function compactSingle(controller: CompactingController | undefined, agentId: string | undefined, instructions?: string): Promise<CompactOutcome> {
+  if (!controller || !agentId) return { status: "no-conversation" };
+  if (controller.running) return { status: "busy" };
+  try {
+    const result = await controller.compactSession(agentId, instructions?.trim() || undefined);
+    return { status: result.status, ...(result.reason ? { reason: result.reason } : {}), ...(result.before ? { before: result.before.usedTokens } : {}),
+      ...(result.after ? { after: result.after.usedTokens, ...(result.after.contextWindowTokens ? { contextWindow: result.after.contextWindowTokens } : {}) } : {}),
+      ...(result.mode ? { mode: result.mode } : {}), ...(result.instructions ? { instructions: result.instructions } : {}),
+      ...(result.summary ? { summary: result.summary } : {}) };
+  } catch (failure) {
+    return { status: "failed", reason: failure instanceof Error ? failure.message : String(failure) };
+  }
 }

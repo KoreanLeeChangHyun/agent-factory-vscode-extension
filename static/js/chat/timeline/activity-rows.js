@@ -20,6 +20,8 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
   const alignedGroups = new WeakMap();
   const verbWidths = new Map();
   const listWidths = new WeakMap();
+  // The rows each activity list was drawn from, so an output-only update describes its event once (ui-efficiency check).
+  const drawnRows = new WeakMap();
   let measure;
 
   function icon(kind) {
@@ -157,7 +159,7 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
     const rows = model.describe(event);
     const wraps = Array.from(content.querySelectorAll(":scope > .act-row-wrap"));
     if (wraps.length !== rows.length || rows.some((row, index) => wraps[index].dataset.rowKey !== row.key) ||
-      !sameValue(rows, model.describe(previous))) return null;
+      !sameValue(rows, drawnRows.get(content) ?? model.describe(previous))) return null;
     const changes = [];
     for (const [index, row] of rows.entries()) {
       const detail = wraps[index].querySelector(":scope > .act-detail");
@@ -405,11 +407,13 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
     content.classList.add("act-list");
     content.setAttribute("role", "list");
     let widest = 0;
-    for (const row of model.describe(event)) {
+    const rows = model.describe(event);
+    for (const row of rows) {
       renderRow(content, event, row);
       widest = Math.max(widest, verbWidth(verb(row)));
     }
     listWidths.set(content, widest);
+    drawnRows.set(content, rows);
   }
 
   function expandedKeys(element) {

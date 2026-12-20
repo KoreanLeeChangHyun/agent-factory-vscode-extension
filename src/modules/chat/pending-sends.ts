@@ -8,6 +8,7 @@ import { localize } from "../../common/localization";
 import { ATTACHMENT_REFERENCES_HEADING, ATTACHMENT_REFERENCES_NOTE } from "../../common/request-envelope";
 import { withBusinessMode } from "../../common/types/business-mode";
 import { withInspectionGuidance, withContractExecutionGuidance } from "./task-selection";
+import { stricterPermissionMode } from "../../common/permission-modes";
 import { backgroundWorkflowGuidance, delegatedModelGuidance, delegatedPermissionGuidance, orchestratorModeGuidance, taskWorkspaceGuidance, workIsolationUnavailableGuidance } from "./delegation-guidance";
 
 /** A queued message with the host's routing observation (the queue item of `modules/chat-queue`). */
@@ -88,6 +89,9 @@ ${item.routing.identity ? sessionIdentityGuidance(item.routing.identity) : ""}${
     execution.executionMode = modes.includes("workspace-write") ? "workspace-write"
       : modes.includes("danger-full-access") ? "danger-full-access" : "bypass";
   }
+  // Merged messages run in the most restrictive permission mode any of them was sent in (design-main-chat 26.1).
+  const permissionModes = items.flatMap(item => item.execution.permissionMode ? [item.execution.permissionMode] : []);
+  if (permissionModes.length) execution.permissionMode = permissionModes.reduce(stricterPermissionMode);
   // Goal continuation needs agreement from every original request.
   if (!items.every(item => item.execution.goalMode === true && item.execution.goalObjective === execution.goalObjective)) {
     execution.goalMode = false;

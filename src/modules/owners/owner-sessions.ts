@@ -47,7 +47,7 @@ export interface OwnerSessionsHost<L extends OwnerLane, C> {
   resetConversation(agentId: string): Promise<{ readonly conversationId: string; readonly startedAt: string }>;
   /** Whether the runtime compacts a conversation in place, and the compaction. */
   canCompact(): boolean;
-  compactConversation(agentId: string): Promise<C>;
+  compactConversation(agentId: string, instructions?: string): Promise<C>;
   /** Messages that waited for the session continue on it (the lane's next follow-up, then the freed session). */
   resume(agentId: string): void;
   newLane(agentId: string): L;
@@ -151,7 +151,7 @@ export class OwnerSessions<L extends OwnerLane, C extends { readonly status: str
    * the turn ends; nothing is stopped for it). Messages for the session wait meanwhile and start on the compacted
    * conversation; the other sessions are not touched.
    */
-  public async compact(agentId: string, unsupported: () => C, noConversation: () => C): Promise<C> {
+  public async compact(agentId: string, unsupported: () => C, noConversation: () => C, instructions?: string): Promise<C> {
     const lane = this.owned(agentId, "sessionTabs.compact.unavailable");
     if (this.resets.has(agentId) || this.host.conversationBusy()) throw new Error(localize("sessionTabs.compact.busy"));
     if (this.active(agentId)) throw new Error(localize("sessionTabs.compact.running"));
@@ -160,7 +160,7 @@ export class OwnerSessions<L extends OwnerLane, C extends { readonly status: str
     this.resets.add(agentId);
     this.compactions.add(agentId);
     try {
-      const result = await this.host.compactConversation(agentId);
+      const result = await this.host.compactConversation(agentId, instructions);
       const usage = result as { readonly before?: { readonly usedTokens?: number }; readonly after?: { readonly usedTokens?: number } };
       log.info("session.compact", { agentId, status: result.status, before: usage.before?.usedTokens, after: usage.after?.usedTokens });
       return result;

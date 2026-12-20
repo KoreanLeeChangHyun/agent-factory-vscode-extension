@@ -1,0 +1,61 @@
+/**
+ * The chat's Claude Code permission mode and the Human's answers to approval and plan cards (design-main-chat 26).
+ * The mode is the chat's own (kept on the panel and in the runtime session); the VS Code setting is the default for new
+ * chats. The former `agentFactory.mainChat.executionMode` setting moves once to its nearest mode (design 26.2).
+ */
+import * as vscode from "vscode";
+import { localize } from "../../../../common/localization";
+import { executionModeForPermission, isPermissionMode, permissionModeOf, type PermissionMode } from "../../../../common/permission-modes";
+import type { PermissionsClientMessage } from "../../../../protocol/features/permissions";
+import type { ManagedPanel } from "../panels/managed-panel";
+import type { PanelHost } from "../panels/panel-host";
+
+const SECTION = "agentFactory.mainChat";
+
+/** The default mode of a new chat: the saved setting, else a saved former execution permission, else `default`. */
+export function defaultPermissionMode(): PermissionMode {
+  const configuration = vscode.workspace.getConfiguration?.(SECTION);
+  const saved = configuration?.get<string>("permissionMode");
+  if (configuration?.inspect?.("permissionMode")?.globalValue !== undefined && isPermissionMode(saved)) return saved;
+  const legacy = permissionModeOf(configuration?.inspect?.("executionMode")?.globalValue);
+  if (legacy) {
+    void Promise.resolve(configuration?.update("permissionMode", legacy, vscode.ConfigurationTarget.Global)).catch(() => undefined);
+    return legacy;
+  }
+  return isPermissionMode(saved) ? saved : "default";
+}
+
+/** The mode the chat shows: its own choice, the runtime session's last mode, or the default. */
+export function panelPermissionMode(managed: ManagedPanel, sessionMode?: PermissionMode): PermissionMode {
+  return managed.permissionMode ?? sessionMode ?? defaultPermissionMode();
+}
+
+export async function selectPermissionMode(host: Pick<PanelHost, "post">, managed: ManagedPanel, mode: PermissionMode): Promise<void> {
+  if ((managed.state.role ?? "main") !== "main") return;
+  // The next message runs in the new mode; a running or queued one keeps the mode it was sent with.
+  managed.permissionMode = mode;
+  managed.executionMode = executionModeForPermission(mode);
+  managed.executionModeExplicit = true;
+  await vscode.workspace.getConfiguration(SECTION).update("permissionMode", mode, vscode.ConfigurationTarget.Global);
+  await host.post(managed.panel, { type: "permission.updated", mode });
+}
+
+/** Sends one decision to its run; only this chat's own runs and its helpers' runs are answered from here. */
+export async function respondPermission(host: Pick<PanelHost, "post" | "connectPanelRuntime">, managed: ManagedPanel,
+  message: Extract<PermissionsClientMessage, { type: "permission.respond" }>): Promise<void> {
+  const fail = (text: string) => host.post(managed.panel, { type: "permission.failed", requestId: message.requestId, text });
+  const connection = await host.connectPanelRuntime(managed);
+  if (!connection.available) { await fail(connection.diagnostic); return; }
+  const owner = managed.state.agentId;
+  try {
+    if (message.agentId !== owner) {
+      const run = await connection.client.latestRunInfo?.(message.agentId, message.runId);
+      if (!owner || run?.parentAgentId !== owner) { await fail(localize("permission.respond.foreign")); return; }
+    }
+    if (!connection.client.respondPermission) { await fail(localize("permission.mode.unsupported")); return; }
+    await connection.client.respondPermission(message.agentId, message.runId, message.requestId, message.decision, message.message, message.answers);
+  } catch (error) {
+    const text = (error as { message?: unknown } | undefined)?.message;
+    await fail(typeof text === "string" ? text : String(error));
+  }
+}

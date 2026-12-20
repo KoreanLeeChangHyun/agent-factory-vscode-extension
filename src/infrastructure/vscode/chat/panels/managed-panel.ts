@@ -72,6 +72,8 @@ export interface ManagedPanel {
   /** Whether the tab showed loading at the last refresh, to see a run end. */
   tabWasLoading?: boolean;
   executionModeExplicit?: boolean;
+  /** The chat's Claude Code permission mode (design-main-chat 26); its sandbox ceiling is `executionMode`. */
+  permissionMode?: import("../../../../common/permission-modes").PermissionMode;
   executionMode?: import("../../../agent-factory/runtime/client/agent-client").ExecutionMode;
   themeRevision?: number;
   themeSignature?: string;

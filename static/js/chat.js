@@ -84,9 +84,7 @@
   const modelButton = document.getElementById("model-button");
   const modelLabel = document.getElementById("model-label");
   const inputFeedback = document.getElementById("input-feedback");
-  const chatSudo = globalThis.AgentFactoryChat.sudo({
-    t, inputFeedback, vscode
-  });
+  const chatSudo = globalThis.AgentFactoryChat.sudo({ t, inputFeedback, vscode });
   globalThis.AgentFactoryChat.hostDialog({ vscode });
 
   const modelMenu = document.getElementById("model-menu");
@@ -257,7 +255,7 @@
     get sizedMessages() { return chatScrollFollow.sizedMessages; },
     get messageSizes() { return chatScrollFollow.messageSizes; },
     get chatAttachments() { return chatAttachments; },
-    get chatSecureInput() { return chatSecureInput; },
+    get chatSecureInput() { return chatSecureInput; }, get chatPermissions() { return chatPermissions; }, get chatComposerInput() { return chatComposerInput; },
     get chatPendingQueue() { return chatPendingQueue; },
     get chatActivities() { return chatActivities; }, get chatHelperDock() { return chatHelperDock; }, chatHelperSession,
     get chatInterview() { return chatInterview; },
@@ -417,17 +415,17 @@
   let timelineEndId;
 
   const chatAttachments = globalThis.AgentFactoryChat.attachments({
-    vscode, attachmentList, state, t, updateSendButton, persist, appendNotice: chatTimeline.appendNotice, createId,
+    vscode, attachmentList, state, t, updateSendButton, persist, appendNotice: chatTimeline.appendNotice, createId, imageRejection: (...args) => chatComposerInput.imageRejection(...args),
     get chatImageConverter() { return chatImageConverter; }
   });
   const chatSecureInput = globalThis.AgentFactoryChat.secureInput({
     t, prompt, state, referencesChanged: function () { updateComposerControls(); persist(); }
   });
-  const chatPromptShortcuts = globalThis.AgentFactoryChat.promptShortcuts({
-    t, vscode, prompt, menu: document.getElementById("prompt-shortcut-menu"),
-    isComposing: event => chatShortcuts.shortcutComposing(event),
-    onDraftChanged: function () { resizePrompt(); updateComposerControls(); persist(); }
-  });
+  // Claude Code's input (design-main-chat 27): "/" commands and Skills over the saved prompts, "@" files, image rules.
+  const chatComposerInput = globalThis.AgentFactoryChat.composerInput({ state, t, vscode, prompt, persist, resizePrompt, updateComposerControls, modelButton,
+    isComposing: event => chatShortcuts.shortcutComposing(event), appendNotice: (...args) => chatTimeline.appendNotice(...args), createId, uiLocale, appendEntry: entry => { state.timeline.push(entry); chatTimeline.renderTimeline(); persist(); },
+    submit: () => chatComposer.submit(), permissions: () => chatPermissions, agentSettings: () => chatAgentSettings, promptShortcuts: options => globalThis.AgentFactoryChat.promptShortcuts({ ...options }) });
+  const chatPromptShortcuts = chatComposerInput.promptShortcuts;
   const chatInputHistory = globalThis.AgentFactoryChat.inputHistory({
     prompt, state, t, secureMessage: chatTimeline.secureMessage, questions: () => chatTimeline.indexedTimeline().questions, visibleText: text => chatUserShell.shellVisibleText(text),
     onDraftChanged: function () { state.draft = prompt.value; inputFeedback.hidden = true; resizePrompt(); updateComposerControls(); persist(false, 150); }
@@ -467,8 +465,10 @@
     tabShows: owner => !chatSessionTabs.room?.() && !chatSessionTabs.newSession?.() && (!chatSessionTabs.target?.() || chatSessionTabs.target?.() === owner),
     // A decision asked in prose: the box links to that answer in the timeline.
     revealAnswer: runIds => revealRequest(undefined, runIds, true),
-    get conductorUI() { return chatConductorUi; }
+    get conductorUI() { return chatConductorUi; }, get providerQuestions() { return chatPermissions.questions; }
   });
+  const chatPermissions = globalThis.AgentFactoryChat.permissions({ state, t, vscode, prompt, persist, appendNotice: chatTimeline.appendNotice,
+    scheduleTimelineRender: () => chatTimeline.scheduleTimelineRender() });
   // The conductor screen can ask this chat to show a request's original message or its pending question.
   const chatRequestTracker = globalThis.AgentFactoryChat.requestTracker({
     t,
@@ -618,7 +618,7 @@
   const chatComposer = globalThis.AgentFactoryChat.composer({
     state, t, vscode, prompt, inputFeedback, chatBlockComments,
     chatSessionTabs, chatSessionMentions, chatOwnerTarget, chatUserShell, chatInterview, chatWorkUnits, chatConductorUi, chatEvidence,
-    chatAgentSettings, chatSecureInput,
+    chatAgentSettings, chatSecureInput, chatPermissions, chatComposerInput,
     taskModeNames, enterAction, currentCapabilities, singleSettings, workIsolationActive, appendNotice: chatTimeline.appendNotice, secureMessage: chatTimeline.secureMessage,
     createId, saveComposerSettings, renderAll: chatTimeline.renderAll, resizePrompt, persist,
     get conversationClearing() { return conversationClearing; },
@@ -703,7 +703,7 @@
     }
     // Each feature's script handles its own messages; this boot script hands them over by name. The boot script's own
     // messages are split by area in chat/host-messages/ (unit 30); their handlers are created at the end of this script.
-    if (chatInterview.receive(message)) return;
+    if (chatInterview.receive(message) || chatPermissions.receive(message)) return;
     if (chatSetupMessages.receive(message)) return;
     if (chatConversationMessages.receive(message)) return;
     chatRunMessages.receive(message);

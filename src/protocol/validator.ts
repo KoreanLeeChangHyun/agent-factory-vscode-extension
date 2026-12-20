@@ -7,7 +7,7 @@ import { parseAgentPermissions } from "../common/types/agent-permissions";
 import { parseAgentFastModes, parseAgentModels, parseModelFastModes } from "../common/types/agent-models";
 import { BUSINESS_MODES, parseIntentAnswerBinding, parseInterviewAnswerSelection, type BusinessMode } from "../common/types/business-mode";
 export { parseInterviewQuestion } from "../common/types/business-mode";
-import { TASK_SELECTIONS, type TaskSelection } from "./features/composer-settings";
+import { TASK_SELECTIONS, parseProviderExtensionsMessage, type TaskSelection } from "./features/composer-settings";
 import type { UserShellRecord } from "./features/chat";
 import { STATUS_ITEM_IDS, type StatusItemId } from "../core/config/types";
 import type { AttachmentReference } from "../common/types/attachment";
@@ -17,8 +17,10 @@ import { isRecord, isRuntimeId, parseAttachment, reasoningEfforts } from "../com
 import { parseBotsMessage } from "./features/bots";
 import { parseNotesMessage } from "./features/notes";
 import { parseBrokersMessage } from "./features/brokers";
+import { parsePermissionsMessage } from "./features/permissions";
+import { parseRunReviewMessage } from "./features/run-review";
 import { parseDeployMessage } from "./features/deploy";
-import { parseAttachmentsMessage } from "./features/chat";
+import { parseAttachmentsMessage, parseSideQuestionMessage, sessionExecution, validSessionExecution } from "./features/chat";
 import { parseOwnersMessage } from "./features/work-chat";
 import { parseControlCenterMessage } from "./features/control-center";
 
@@ -37,7 +39,7 @@ const clientMessageTypes = new Set([
   "bot.prompt.save",
   "bot.model.save",
   "bot.character.save",
-  "execution.select",
+  "permission.mode.select", "permission.respond", "changes.request", "changes.open", "sideQuestion.ask", "extensions.request", "extensions.mcp.toggle", "extensions.mcp.reconnect",
   "reference.copy",
   "message.copy",
   "chat.fork",
@@ -67,6 +69,8 @@ const clientMessageTypes = new Set([
   "queue.sendNow",
   "session.migrate",
   "conversation.clear",
+  "conversation.compact",
+  "fileReferences.list",
   "goal.control",
   "sessions.request",
   "models.request",
@@ -296,16 +300,16 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "goal.control":
       if (typeof value.action !== "string" || !["get", "refresh", "pause", "cancel", "disable", "reopen"].includes(value.action)) return undefined;
       return { type: "goal.control", action: value.action as AgentRuntimeTypes.GoalAction };
-    case "execution.select":
-      if (typeof value.mode !== "string" || !["cli-default", "workspace-write", "danger-full-access", "bypass"].includes(value.mode)) return undefined;
-      return { type: value.type, mode: value.mode as AgentRuntimeTypes.ExecutionMode };
+    case "permission.mode.select": case "permission.respond": return parsePermissionsMessage(value);
+    case "changes.request": case "changes.open": return parseRunReviewMessage(value);
+    case "sideQuestion.ask": return parseSideQuestionMessage(value);
     case "attachments.createText": return parseAttachmentsMessage(value);
     case "attachments.createFile": return parseAttachmentsMessage(value);
     case "attachment.converted":
     case "image.tool.save":
     case "attachments.createImage": return parseAttachmentsMessage(value);
-    case "attachments.restore": return parseAttachmentsMessage(value);
-    case "attachment.convert": return parseAttachmentsMessage(value);
+    case "attachments.restore": case "attachment.convert": return parseAttachmentsMessage(value);
+    case "extensions.request": case "extensions.mcp.toggle": case "extensions.mcp.reconnect": return parseProviderExtensionsMessage(value);
     case "contract.open":
     case "reference.copy":
     case "attachment.revealConverted":
@@ -381,10 +385,15 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (typeof value.id !== "string" || !value.id || value.id.length > 200) return undefined;
       return { type: value.type, id: value.id };
     case "session.migrate": return parseOwnersMessage(value);
+    case "conversation.compact":
+      // `/compact [instructions]` (design-main-chat 28.3): the runtime takes up to 2,000 characters.
+      if (value.instructions !== undefined && (typeof value.instructions !== "string" || value.instructions.length > 2000)) return undefined;
+      return { type: value.type, ...(value.instructions === undefined ? {} : { instructions: value.instructions }) };
     case "queue.resume":
     case "queue.answer":
     case "run.cancel":
     case "conversation.clear":
+    case "fileReferences.list":
     case "contracts.request":
     case "project.tasks.request":
     case "conversations.request":
@@ -662,6 +671,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
           || value.execution.mentionGroup.some(number => typeof number !== "string" || !/^A\d{2,3}$/.test(number)))) ||
         (value.execution.everyone !== undefined && (value.execution.everyone !== true || value.execution.sessionTarget === undefined)) ||
         (value.execution.workIsolation !== undefined && typeof value.execution.workIsolation !== "boolean") ||
+        !validSessionExecution(value.execution) ||
         (value.execution.shellResults !== undefined && !parseShellResults(value.execution.shellResults)) ||
         (value.execution.model !== undefined && (
           typeof value.execution.model !== "string" || value.execution.model.length > 100
@@ -708,11 +718,10 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
           ...(value.execution.everyone === true ? { everyone: true as const } : {}),
           ...(value.execution.newSession === true ? { newSession: true as const } : {}),
           ...(typeof value.execution.workIsolation === "boolean" ? { workIsolation: value.execution.workIsolation } : {}),
+          ...sessionExecution(value.execution),
           ...(value.execution.shellResults !== undefined && parseShellResults(value.execution.shellResults)!.length
             ? { shellResults: parseShellResults(value.execution.shellResults)! } : {}),
-          ...(typeof value.execution.model === "string" && value.execution.model
-            ? { model: value.execution.model }
-            : {}),
+          ...(typeof value.execution.model === "string" && value.execution.model ? { model: value.execution.model } : {}),
           ...(typeof value.execution.reasoningEffort === "string"
             ? { reasoningEffort: value.execution.reasoningEffort as "none" | "low" | "medium" | "high" | "xhigh" | "max" }
             : {}),

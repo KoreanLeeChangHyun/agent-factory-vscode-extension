@@ -353,19 +353,39 @@ globalThis.AgentFactoryChat.entries = function (host) {
     let rows = [];
     if (event.presentation) rows = event.presentation.runs.flatMap(run => indexedTimeline().runFiles.get(run.runId) || []);
     else if (event.type === "assistant") rows = runChanges(event) || [];
-    return rows.length ? rows.map(eventVersion).join() : null;
+    return rows.length ? rows.map(eventVersion).join() + changeReadingKey(event) : null;
+  }
+
+  // The answer's files come from its run's checkpoints in a single chat (design-main-chat 29.3): each file is a button
+  // with its lines that opens the run's before/after diff. A conductor chat keeps the Ctrl/⌘+click file links.
+  let runChangeStore;
+  const runChangeFiles = () => runChangeStore ??= globalThis.AgentFactoryRunChanges({ vscode, t, scheduleRender: () => scheduleTimelineRender() });
+  function changeReadingKey(event) {
+    const owner = changeOwner(event);
+    return owner ? runChangeFiles().key(owner, event.runId) : "";
+  }
+  function changeOwner(event) {
+    return state.role === "main" && state.conductorChat !== true && typeof state.agentId === "string" && event.runId ? state.agentId : undefined;
   }
 
   function renderRunChanges(content, event) {
     const rows = runChanges(event);
-    const summary = rows && globalThis.agentFactoryActivityRows.changeSummary(rows);
+    let summary = rows && globalThis.agentFactoryActivityRows.changeSummary(rows);
     if (!summary) return;
     const line = document.createElement("div");
     line.className = "answer-changes";
+    const head = document.createElement("span");
+    const owner = changeOwner(event);
+    if (owner) {
+      const files = document.createElement("span");
+      files.className = "answer-changes-files";
+      summary = runChangeFiles().renderFiles(files, summary.files, owner, event.runId, globalThis.agentFactoryActivityRows.shortPaths) || summary;
+      line.append(head, files);
+    } else line.append(head);
     const count = document.createElement("span");
     count.className = "answer-changes-count";
     count.textContent = t(summary.count === 1 ? "work.outcome.file" : "work.outcome.files", summary.count);
-    line.append(count);
+    head.append(count);
     if (summary.measured) {
       const stats = document.createElement("span");
       stats.className = "answer-changes-stats";
@@ -375,8 +395,11 @@ globalThis.AgentFactoryChat.entries = function (host) {
       removed.className = "git-diff-count-deletion";
       removed.textContent = "−" + summary.deletions;
       stats.append(added, " ", removed);
-      line.append(stats);
+      head.append(" ", stats);
     }
+    head.className = "answer-changes-head";
+    if (owner) { content.append(line); return; }
+    head.replaceWith(...head.childNodes);
     const paths = summary.files.map(file => file.path);
     const labels = globalThis.agentFactoryActivityRows.shortPaths(paths);
     const key = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "") ? "⌘" : "Ctrl";

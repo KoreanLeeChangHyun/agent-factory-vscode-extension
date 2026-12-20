@@ -9,6 +9,8 @@ import { localize } from "../../../../common/localization";
 import { parseWorkProfile } from "../../../../common/types/agent-models";
 import { runStatus } from "../../../../common/run-status";
 import { TASK_MODES, type TaskMode } from "../../../../common/types/agent-runtime";
+import { readPermissionEvent, type PermissionRequest } from "../../../../common/permission-modes";
+import { readTodoItems, type TodoItem } from "../../../../protocol/features/run-review";
 import { describeError, diagnostics } from "../../../../common/diagnostics";
 import type { TeamActivity } from "../../../../protocol/messages";
 import { resultSummaryLine } from "../../projects/project-tasks";
@@ -258,12 +260,13 @@ const RECENT_ACTIVITIES = 5;
  * A running run's progress key and last actions; an ended run whose actions this host followed keeps its last actions
  * (read once more to its end). An ended run never followed is not read: its events stay in the session view.
  */
-async function liveProgress(client: ClientCore, agentId: string, runId: string, status: string): Promise<Pick<LatestRunInfo, "progressKey" | "recentActivities">> {
+async function liveProgress(client: ClientCore, agentId: string, runId: string, status: string): Promise<Pick<LatestRunInfo, "progressKey" | "recentActivities" | "pendingPermissions" | "todos">> {
   const followed = client.state.childProjections.has(`${agentId}/${runId}`);
   if (status !== "running" && !followed) return {};
   try {
-    const { progressKey, recent } = await childStatusProjection(client, agentId, runId);
-    return { ...(status === "running" ? { progressKey } : {}), ...(recent.length ? { recentActivities: recent } : {}) };
+    const { progressKey, recent, permissions, todos } = await childStatusProjection(client, agentId, runId);
+    return { ...(status === "running" ? { progressKey } : {}), ...(recent.length ? { recentActivities: recent } : {}),
+      ...(status === "running" && permissions.length ? { pendingPermissions: permissions } : {}), ...(todos?.length ? { todos } : {}) };
   } catch { return status === "running" ? { progressKey: "ui.working" } : {}; }
 }
 
@@ -284,7 +287,7 @@ export async function childProgressKey(client: ClientCore, agentId: string, runI
  * arrived, so the newest row is the action whose first event is latest, shown in its latest phase. Diffs, output and
  * reasoning summaries stay in the session.
  */
-function childStatusProjection(client: ClientCore, agentId: string, runId: string): Promise<{ activity?: TeamActivity; progressKey: string; recent: readonly RecentActivity[] }> {
+function childStatusProjection(client: ClientCore, agentId: string, runId: string): Promise<StatusProjection> {
   const key = `${agentId}/${runId}`;
   const reads = client.state.childProjectionReads;
   const pending = reads.get(key);
@@ -295,10 +298,12 @@ function childStatusProjection(client: ClientCore, agentId: string, runId: strin
   return read;
 }
 
-async function readChildStatusProjection(client: ClientCore, agentId: string, runId: string): Promise<{ activity?: TeamActivity; progressKey: string; recent: readonly RecentActivity[] }> {
+type StatusProjection = { activity?: TeamActivity; progressKey: string; recent: readonly RecentActivity[]; permissions: readonly PermissionRequest[]; todos?: readonly TodoItem[] };
+
+async function readChildStatusProjection(client: ClientCore, agentId: string, runId: string): Promise<StatusProjection> {
   const key = `${agentId}/${runId}`;
   const projections = client.state.childProjections;
-  const projection: ChildProjection = projections.get(key) ?? { seq: 0, progressKey: "ui.working", activities: new Map() };
+  const projection: ChildProjection = projections.get(key) ?? { seq: 0, progressKey: "ui.working", activities: new Map(), permissions: new Map() };
   const page = await client.screen.events(agentId, runId, projection.seq);
   if (page) {
     // Actions first seen in a later page are stamped with when this host saw them; the first page's backlog has no time.
@@ -306,6 +311,12 @@ async function readChildStatusProjection(client: ClientCore, agentId: string, ru
     const root = page.header.workingDirectory ?? client.projectRoot;
     const ownResult = page.events.length ? await ownResultPath(client, agentId, runId) : "";
     for (const event of page.events) {
+      // A helper's approval requests wait on its owner's screen until answered (design-main-chat 26.6).
+      const permission = readPermissionEvent(event);
+      if (permission?.kind === "request") projection.permissions?.set(permission.request.id, permission.request);
+      else if (permission?.kind === "resolved") projection.permissions?.delete(permission.id);
+      // Its task list, shown in the helper's detail (design-main-chat 29.2).
+      if (event.type === "plan") projection.todos = readTodoItems(event.items) ?? projection.todos;
       const provider = providerEvent(event);
       if (!provider) continue;
       const progress = childEventProgressKey(provider);
@@ -333,7 +344,8 @@ async function readChildStatusProjection(client: ClientCore, agentId: string, ru
   // The helper dock's steps are its actions; its thinking between them stays in the session view.
   const recent = [...projection.activities.values()].filter(value => value.activity && value.activity.kind !== "think").sort((left, right) => left.order - right.order)
     .slice(-RECENT_ACTIVITIES).map(value => ({ ...value.activity!, text: truncate(value.activity!.text, 160), ...(value.at ? { at: value.at } : {}) }));
-  return { activity: newest?.activity, progressKey: projection.progressKey, recent };
+  return { activity: newest?.activity, progressKey: projection.progressKey, recent, permissions: [...projection.permissions?.values() ?? []],
+    ...(projection.todos ? { todos: projection.todos } : {}) };
 }
 
 function childEventProgressKey(event: Record<string, unknown>): string | undefined {

@@ -524,33 +524,42 @@ export class ScreenClient {
   public sessions(): Promise<readonly ScreenSession[] | undefined> {
     return this.queued(":sessions", async () => {
       const held = this.sessionPartsUnsupported ? undefined : this.sessionList;
-      if (held) {
-        const output = await this.ports.run(["sessions", "--part",
-          ...[...held.revisions].flatMap(([agentId, revision]) => ["--known", `${agentId}=${revision}`])]);
-        let result: Record<string, unknown> | undefined;
-        try { result = record(JSON.parse(output.stdout)); } catch { result = undefined; }
-        const error = record(result?.error);
-        if (result?.kind === "error" && error?.code === "invalid_arguments" && /unrecognized arguments: --part/.test(String(error.message))) {
-          this.sessionPartsUnsupported = true;
-        } else {
-          const merged = output.exitCode === 0 ? mergedSessions(held, result) : undefined;
-          if (merged) {
-            this.sessionList = merged;
-            return merged.sessions;
-          }
-        }
-        this.sessionList = undefined;
-      }
-      const output = await this.ports.run(["sessions"]);
-      let result: Record<string, unknown> | undefined;
-      try { result = record(JSON.parse(output.stdout)); } catch { result = undefined; }
-      const error = record(result?.error);
-      if (result?.kind === "error" && error?.code === "invalid_arguments" && /invalid choice: 'sessions'/.test(String(error.message))) return undefined;
-      const listed = output.exitCode === 0 ? sessionList(result) : undefined;
-      if (!listed) throw new Error(typeof error?.message === "string" ? error.message : output.stderr.trim() || "Invalid session list response.");
-      this.sessionList = this.sessionPartsUnsupported ? undefined : heldSessions(result?.revision, listed);
-      return listed;
+      const merged = held ? await this.sessionPart(held) : undefined;
+      return merged ?? this.fullSessions();
     });
+  }
+
+  /** The held list after `sessions --part`; undefined (read the full list) when it did not merge or `--part` is unknown. */
+  private async sessionPart(held: HeldSessions): Promise<readonly ScreenSession[] | undefined> {
+    const output = await this.ports.run(["sessions", "--part",
+      ...[...held.revisions].flatMap(([agentId, revision]) => ["--known", `${agentId}=${revision}`])]);
+    let result: Record<string, unknown> | undefined;
+    try { result = record(JSON.parse(output.stdout)); } catch { result = undefined; }
+    const error = record(result?.error);
+    if (result?.kind === "error" && error?.code === "invalid_arguments" && /unrecognized arguments: --part/.test(String(error.message))) {
+      this.sessionPartsUnsupported = true;
+    } else {
+      const merged = output.exitCode === 0 ? mergedSessions(held, result) : undefined;
+      if (merged) {
+        this.sessionList = merged;
+        return merged.sessions;
+      }
+    }
+    this.sessionList = undefined;
+    return undefined;
+  }
+
+  /** The full `screen.py sessions` list, held with its revisions when the plugin gives them. */
+  private async fullSessions(): Promise<readonly ScreenSession[] | undefined> {
+    const output = await this.ports.run(["sessions"]);
+    let result: Record<string, unknown> | undefined;
+    try { result = record(JSON.parse(output.stdout)); } catch { result = undefined; }
+    const error = record(result?.error);
+    if (result?.kind === "error" && error?.code === "invalid_arguments" && /invalid choice: 'sessions'/.test(String(error.message))) return undefined;
+    const listed = output.exitCode === 0 ? sessionList(result) : undefined;
+    if (!listed) throw new Error(typeof error?.message === "string" ? error.message : output.stderr.trim() || "Invalid session list response.");
+    this.sessionList = this.sessionPartsUnsupported ? undefined : heldSessions(result?.revision, listed);
+    return listed;
   }
 
   /**

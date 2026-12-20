@@ -45,6 +45,7 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
     persist(false);
   }
 
+  const rank = entry => entry.group === 3 ? -1 : entry.group;
   function entries() {
     const references = globalThis.agentFactoryExecutionReferences;
     if (!references || !host.enabled()) return [];
@@ -72,7 +73,9 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
       // the rows show read in order (helper-ux HC, L12).
       const at = group === 0 || group === 3 ? Date.parse(flow.dispatchedAt || flow.createdAt) : ended;
       return { ...entry, ...(retry ? { retriedBy: retry } : {}), group, at: Number.isFinite(at) ? at : 0 };
-    }).sort((left, right) => left.group - right.group || right.at - left.at || left.key.localeCompare(right.key));
+    // Working helpers lead the list, then the ones that need the Human (asking, failed, unread), then the rest
+    // (사용자님 2026-12-20, a6cb14c4: "실행 중인 보조자는 가장 하단 혹은 가장 상단에").
+    }).sort((left, right) => rank(left) - rank(right) || right.at - left.at || left.key.localeCompare(right.key));
   }
   // A failed helper whose task Main gave to another helper of this chat (single chat 2026-12-08, 사용자님's answer "1"):
   // the plugin links them (`retriedBy`, from `loop.py start --retry-of`), never a guess from titles. Its row keeps its
@@ -325,6 +328,8 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
   // lines added and removed; a file opens its changes in a VS Code diff against HEAD. The line counts are the host's reading
   // of the working tree (`helper.changes`), asked once per run; a file the working tree no longer shows changed has none.
   const changeCounts = new Map();
+  // "<agentId>/<runId>" → undefined while asked, then { available, paths } of the helper run's checkpoint.
+  const runChanges = new Map();
   function changeLines(counts) {
     return counts && Number.isSafeInteger(counts.added) && Number.isSafeInteger(counts.removed) ? counts : undefined;
   }
@@ -357,10 +362,7 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
     }
     if (!files.length) return block;
     const key = typeof current?.agentId === "string" && typeof current?.runId === "string" ? current.agentId + "/" + current.runId : undefined;
-    if (key && !changeCounts.has(key)) {
-      changeCounts.set(key, undefined);
-      vscode.postMessage({ type: "helper.changes.request", key, paths: files.slice(0, 500) });
-    }
+    if (key) askChanges(key, current, files);
     const counts = new Map((key && changeCounts.get(key) || []).map(file => [file.path, file]));
     const list = document.createElement("ul");
     list.className = "helper-change-list";
@@ -378,17 +380,47 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
       open.append(name, folder, lines);
       open.title = path;
       labelChange(open, counts.get(path));
-      open.addEventListener("click", () => vscode.postMessage({ type: "helper.change.open", path }));
+      // The helper run's own before and after when its checkpoint can be read (design-main-chat 29.3); otherwise the
+      // working tree's diff as before.
+      open.addEventListener("click", () => {
+        const run = key && runChanges.get(key);
+        if (run?.available && run.paths.has(path)) vscode.postMessage({ type: "changes.open", agentId: current.agentId, runId: current.runId, path });
+        else vscode.postMessage({ type: "helper.change.open", path });
+      });
       item.append(open);
       list.append(item);
     }
     block.append(list);
     return block;
   }
+  // The working tree's line counts, and the run's checkpoint that a file click opens when it can (design 29.3).
+  function askChanges(key, current, files) {
+    if (!changeCounts.has(key)) {
+      changeCounts.set(key, undefined);
+      vscode.postMessage({ type: "helper.changes.request", key, paths: files.slice(0, 500) });
+    }
+    if (!runChanges.has(key)) {
+      runChanges.set(key, undefined);
+      vscode.postMessage({ type: "changes.request", agentId: current.agentId, runId: current.runId });
+    }
+  }
   function labelChange(button, counts) {
     const lines = changeLines(counts);
     button.setAttribute("aria-label", [t("helper.change.open", button.dataset.path), lines ? t("helper.change.lines", lines.added, lines.removed) : ""].filter(Boolean).join(", "));
   }
+  function helperTodos(entry) {
+    const agent = (state.childAgents || []).find(candidate => candidate.agentId === entry.managed.agentId);
+    return Array.isArray(agent?.todos) ? agent.todos : [];
+  }
+  // The helper run's checkpoint reading (`changes.result`), which decides what a file click opens.
+  window.addEventListener("message", event => {
+    const message = event.data;
+    if (message?.type !== "changes.result" || typeof message.agentId !== "string" || typeof message.runId !== "string") return;
+    const key = message.agentId + "/" + message.runId;
+    if (!runChanges.has(key)) return;
+    const files = Array.isArray(message.files) ? message.files : [];
+    runChanges.set(key, { available: message.available === true, paths: new Set(files.map(file => file?.path).filter(Boolean)) });
+  });
   // The host's line counts fill the open detail's files in place, so the place being read and the focus stay.
   window.addEventListener("message", event => {
     const message = event.data;
@@ -415,7 +447,8 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
 
   function renderDetail(entry) {
     // The detail is drawn from the helper's record alone, so the same record draws the same detail.
-    const signature = JSON.stringify([entry.managed, entry.view, entry.identity, uiLocale()]);
+    const todos = helperTodos(entry);
+    const signature = JSON.stringify([entry.managed, entry.view, entry.identity, uiLocale(), todos]);
     const actions = detailActions(entry), answer = answerBox(entry), same = shownDetail?.key === entry.key;
     if (same && shownDetail.signature === signature) {
       if (shownDetail.actions.signature !== actions.signature) {
@@ -439,6 +472,14 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
     for (const link of panel.querySelectorAll(".helper-link")) link.className = components.buttonClass(undefined, "small") + " helper-detail-link";
     const changes = changesBlock(entry);
     if (changes) panel.querySelector(".helper-result")?.after(changes);
+    // The helper's own task list, as the single chat draws its run's (design-main-chat 29.2).
+    if (todos.length) {
+      const list = document.createElement("section");
+      list.className = "helper-todos";
+      globalThis.AgentFactoryTodoList?.render(list, todos, t);
+      const result = panel.querySelector(".helper-result");
+      if (result) result.before(list); else panel.append(list);
+    }
     if (actions.node) panel.append(actions.node);
     panel.setAttribute("aria-label", [entry.facts.name, entry.facts.title].filter(Boolean).join(" · "));
     const writing = answer && answer.node.contains(document.activeElement);

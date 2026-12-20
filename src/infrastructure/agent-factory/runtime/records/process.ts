@@ -20,6 +20,8 @@ export function executionArguments(execution: ExecutionOptions, roleModels = fal
   if (execution.documentContext) arguments_.push("--document-context-json", JSON.stringify(execution.documentContext));
   if (execution.intentAnswer) arguments_.push("--intent-answer", JSON.stringify(execution.intentAnswer));
   if (execution.taskMode) arguments_.push("--task-mode", execution.taskMode);
+  if (execution.permissionMode) arguments_.push("--permission-mode", execution.permissionMode);
+  if (execution.outputStyle) arguments_.push("--output-style", execution.outputStyle);
   if (execution.agentPermissions) arguments_.push("--agent-permissions", JSON.stringify(execution.agentPermissions));
   // The delegated roles' settings, with any registered candidates, are captured with the Main run so loop.py start can
   // apply the Human's choice and record Main's candidate selection (capability roleModelCandidates).

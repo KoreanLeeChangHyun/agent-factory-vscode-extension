@@ -493,7 +493,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
       case "elapsed": return Boolean(state.running && state.runStartedAt);
       case "project": return Boolean(state.projectName || chatWorkUnits.conversationWorktree?.workingDirectory);
       case "branch": return Boolean(state.branch);
-      case "execution": return Boolean(state.executionMode);
+      case "execution": return Boolean(state.permissionMode || state.executionMode);
       default: return true;
     }
   }
@@ -536,7 +536,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
       reasoning: t("ui.reasoning.529e9c") + (supported.reasoning ? reasoningDisplayLabel(host.chatAgentSettings.sessionAgentValue("reasoningEffort", (typeof singleSettings === "function" ? singleSettings() : enterAction() === "direct"))) : t("ui.unknown")),
       fast: t("ui.fast.314aef") + (host.chatAgentSettings.sessionSupports("fast", (typeof singleSettings === "function" ? singleSettings() : enterAction() === "direct")) ? host.chatAgentSettings.sessionAgentValue("fast", (typeof singleSettings === "function" ? singleSettings() : enterAction() === "direct")) === true ? t("ui.on") : t("ui.off") : t("ui.unknown")),
       task: main ? t("ui.task") + taskModeNames()[enterAction()]?.replaceAll(t("ui.verification"), t("ui.verify")) : t("ui.task.main.only"),
-      execution: t("ui.perms") + (executionLabels[state.executionMode] || "—"),
+      execution: t("ui.perms") + (state.permissionMode && state.capabilities?.permissions ? t("permission.mode." + state.permissionMode) : executionLabels[state.executionMode] || "—"),
       goal: !main ? t("ui.goal.main.only") : host.goalError ? t("ui.goal.0c4444") : host.nativeGoal ? t("ui.goal.8c9d70") + (goalLabels[host.nativeGoal.status] || "—") : t("ui.goal.8c9d70") + t("ui.off"),
       goalTokens: t("ui.goal.used") + (main && !host.goalError ? count(host.nativeGoal?.tokensUsed) : "—") + t("ui.tokens"),
       goalBudget: t("ui.goal.budget") + (main && !host.goalError ? count(host.nativeGoal?.tokenBudget) : "—") + t("ui.tokens"),

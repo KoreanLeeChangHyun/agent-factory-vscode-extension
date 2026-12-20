@@ -10,6 +10,9 @@ import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path
 import { promisify } from "node:util";
 import * as vscode from "vscode";
 import { localize } from "../../../common/localization";
+import { readChangedFiles, type RunReviewClientMessage } from "../../../protocol/features/run-review";
+import type { ManagedPanel } from "./panels/managed-panel";
+import type { PanelHost } from "./panels/panel-host";
 
 const run = promisify(execFile);
 /** A new file larger than this is listed without its line count. */
@@ -126,4 +129,101 @@ export async function openHelperChange(roots: readonly string[], path: string): 
   } else if (inHead) {
     await vscode.commands.executeCommand("vscode.open", gitUri(file, "HEAD"), { preview: true });
   } else throw new Error(localize("helper.change.missing", path));
+}
+
+/*
+ * The files an answer's run changed and a read-only VS Code diff of that run's before and after (design-main-chat 29.3).
+ * Both sides come from the plugin's run checkpoints (`exec.py changes`), which every provider's run stores, so the same
+ * review works for Claude, Codex and Antigravity, for the chat's own runs and its helpers'. The diff's documents are
+ * served from memory by a content provider of the `agent-factory-change` scheme: nothing is written to disk and VS Code
+ * keeps them read-only.
+ */
+export const CHANGE_SCHEME = "agent-factory-change";
+/** Documents kept for open diffs; the oldest are dropped first. */
+const KEPT_DOCUMENTS = 64;
+
+type ChangesClient = {
+  runChanges?(agentId: string, runId: string, file?: { readonly path: string; readonly side: "before" | "after" }): Promise<Record<string, unknown>>;
+  latestRunInfo?(agentId: string, runId?: string): Promise<{ readonly parentAgentId?: string }>;
+};
+type Host = Pick<PanelHost, "post" | "connectPanelRuntime">;
+
+const documents = new Map<string, string>();
+let registration: vscode.Disposable | undefined;
+
+/** The content provider of the diff documents, registered once per extension host. */
+function register(): void {
+  if (registration) return;
+  registration = vscode.workspace.registerTextDocumentContentProvider(CHANGE_SCHEME, {
+    provideTextDocumentContent: uri => documents.get(uri.toString()) ?? ""
+  });
+}
+
+function keep(uri: vscode.Uri, text: string): void {
+  documents.delete(uri.toString());
+  documents.set(uri.toString(), text);
+  while (documents.size > KEPT_DOCUMENTS) documents.delete(documents.keys().next().value!);
+}
+
+/** The run belongs to this chat: its own agent, or a helper this chat's agent started. */
+async function owned(client: ChangesClient, managed: ManagedPanel, agentId: string, runId: string): Promise<boolean> {
+  const owner = managed.state.agentId;
+  if (!owner) return false;
+  if (agentId === owner) return true;
+  const run = await client.latestRunInfo?.(agentId, runId).catch(() => undefined);
+  return run?.parentAgentId === owner;
+}
+
+async function client(host: Host, managed: ManagedPanel, agentId: string, runId: string): Promise<ChangesClient> {
+  const connection = await host.connectPanelRuntime(managed);
+  if (!connection.available) throw new Error(connection.diagnostic);
+  const runtime = connection.client as ChangesClient;
+  if (!runtime.runChanges) throw new Error(localize("changes.unsupported"));
+  if (!await owned(runtime, managed, agentId, runId)) throw new Error(localize("permission.respond.foreign"));
+  return runtime;
+}
+
+/** `changes.request`: the run's changed files with their lines, or why its diff is unavailable. */
+export async function requestRunChanges(host: Host, managed: ManagedPanel, message: Extract<RunReviewClientMessage, { type: "changes.request" }>): Promise<void> {
+  const { agentId, runId } = message;
+  try {
+    const result = await (await client(host, managed, agentId, runId)).runChanges!(agentId, runId);
+    const available = result.available === true;
+    await host.post(managed.panel, { type: "changes.result", agentId, runId, available,
+      ...(!available && typeof result.reason === "string" ? { reason: result.reason } : {}),
+      ...(!available && (result.code === "missing" || result.code === "native" || result.code === "failed") ? { code: result.code } : {}),
+      files: readChangedFiles(result.files) });
+  } catch (error) {
+    await host.post(managed.panel, { type: "changes.result", agentId, runId, available: false, reason: reasonOf(error), files: [] });
+  }
+}
+
+function reasonOf(error: unknown): string {
+  const text = (error as { message?: unknown } | undefined)?.message;
+  return typeof text === "string" ? text : String(error);
+}
+
+function side(value: Record<string, unknown>): string {
+  if (value.available !== true) throw new Error(typeof value.reason === "string" ? value.reason : localize("changes.unavailable"));
+  if (value.exists !== true) return "";
+  if (value.binary === true) return localize("changes.binary");
+  return typeof value.content === "string" ? value.content : "";
+}
+
+/** `changes.open`: the file before and after the run, side by side in a read-only diff editor. */
+export async function openRunChange(host: Host, managed: ManagedPanel, message: Extract<RunReviewClientMessage, { type: "changes.open" }>): Promise<void> {
+  const { agentId, runId, path } = message;
+  try {
+    const runtime = await client(host, managed, agentId, runId);
+    const [before, after] = await Promise.all([runtime.runChanges!(agentId, runId, { path, side: "before" }),
+      runtime.runChanges!(agentId, runId, { path, side: "after" })]);
+    register();
+    const uri = (which: "before" | "after") => vscode.Uri.from({ scheme: CHANGE_SCHEME, path: "/" + path,
+      query: new URLSearchParams({ agent: agentId, run: runId, side: which }).toString() });
+    keep(uri("before"), side(before));
+    keep(uri("after"), side(after));
+    await vscode.commands.executeCommand("vscode.diff", uri("before"), uri("after"), localize("changes.diff.title", basename(path)), { preview: true });
+  } catch (error) {
+    await host.post(managed.panel, { type: "host.notice", level: "error", text: localize("changes.open.failed", path, reasonOf(error)) });
+  }
 }

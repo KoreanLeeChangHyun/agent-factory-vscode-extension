@@ -75,16 +75,17 @@ exports.checkHelperDock = async function (page) {
   assert.equal(await dock.isVisible(), true, 'The button opens it again');
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
   await checkPlacement('1200px');
-  // Questions first (newest first), then the failure, the one at work and the ended one; several questions are counted.
-  assert.deepEqual(await keys(), ['helper:loop-5', 'helper:loop-4', 'helper:loop-3', 'helper:loop-2', 'helper:loop-1']);
+  // The one at work leads (사용자님 2026-12-20), then questions (newest first), the failure and the ended one; several
+  // questions are counted.
+  assert.deepEqual(await keys(), ['helper:loop-2', 'helper:loop-5', 'helper:loop-4', 'helper:loop-3', 'helper:loop-1']);
   assert.deepEqual(await page.locator('#helper-dock-counts .af-badge').allTextContents(), ['Question 2', 'Failed 1', 'Working 1']);
-  assert.deepEqual(await rows.locator('.af-state-mark').evaluateAll(marks => marks.map(mark => mark.dataset.kind)), ['question', 'question', 'failed', 'working', 'done']);
-  assert.equal(await rows.nth(0).getAttribute('title'), 'Helper 5 · Explore\nHelper task 5 title\nInput needed');
+  assert.deepEqual(await rows.locator('.af-state-mark').evaluateAll(marks => marks.map(mark => mark.dataset.kind)), ['working', 'question', 'question', 'failed', 'done']);
+  assert.equal(await rows.nth(1).getAttribute('title'), 'Helper 5 · Explore\nHelper task 5 title\nInput needed');
   // The list shows until a helper is chosen; nothing is marked chosen yet.
   assert.deepEqual(await showing(), { list: true, detail: false, back: false });
   assert.equal(await page.locator('#helper-dock-list .af-list-row[aria-selected="true"]').count(), 0);
   // Choosing a failure shows its reason in place of the list; Esc returns to the list and to that row.
-  await rows.nth(2).click();
+  await rows.nth(3).click();
   assert.deepEqual(await showing(), { list: false, detail: true, back: true });
   assert.equal(await selected(), 'helper:loop-3');
   assert.equal(await detail.locator('.helper-result.helper-failure').textContent(), 'Check failed.');
@@ -94,7 +95,9 @@ exports.checkHelperDock = async function (page) {
   assert.equal(await focusedKey(), 'helper:loop-3', 'Esc gives focus back to the row');
   // The arrow keys move along the list; Enter opens the row; the back button returns.
   await page.keyboard.press('ArrowDown');
-  assert.equal(await focusedKey(), 'helper:loop-2');
+  assert.equal(await focusedKey(), 'helper:loop-1');
+  for (let step = 0; step < 4; step++) await page.keyboard.press('ArrowUp');
+  assert.equal(await focusedKey(), 'helper:loop-2', 'The helper at work leads the list');
   assert.equal((await showing()).detail, false, 'Moving along the list does not open a helper');
   await page.keyboard.press('Enter');
   assert.equal(await detail.locator('.helper-result').textContent(), 'Reading 2.');
@@ -107,7 +110,7 @@ exports.checkHelperDock = async function (page) {
   // It ends after the dock was first shown (an end before that was not missed).
   flows[1].workflow.tasks[0].workRun.finishedAt = flows[1].updatedAt = new Date(Date.now() + 1000).toISOString();
   flows[1].workflow.tasks[0].workRun.card = { result: { availability: 'recorded', summary: '**Done:** read 2.' } };
-  await rows.nth(0).click();
+  await rows.nth(1).click();
   await list();
   assert.deepEqual(await keys(), ['helper:loop-5', 'helper:loop-4', 'helper:loop-3', 'helper:loop-2', 'helper:loop-1']);
   const unread = page.locator('#helper-dock-list .af-list-row[data-helper-key="helper:loop-2"]');
@@ -279,12 +282,12 @@ exports.checkHelperDockActions = async function (page) {
   // L9: the helper started in the earlier conversation is not in this one's dock.
   assert.equal(await rows.count(), 6);
   assert.equal(await page.locator('#helper-dock-list [data-helper-key="helper:loop-7"]').count(), 0, 'An earlier conversation\'s helper stays out');
-  // L12: the question, the failure, then the two at work newest start first, then the ended ones newest end first.
-  assert.deepEqual(await keys(), ['helper:loop-6', 'helper:loop-5', 'helper:loop-4', 'helper:loop-3', 'helper:loop-2', 'helper:loop-1']);
-  assert.equal(await rows.nth(0).locator('.task-flow-progress').count(), 1, 'A question shows how long it waits');
-  assert.equal(await rows.nth(2).locator('.task-flow-progress').count(), 1, 'A helper at work shows how long so far');
+  // L12 with the ones at work leading (사용자님 2026-12-20): the two at work newest start first, the question, the failure,
+  // then the ended ones newest end first.
+  assert.deepEqual(await keys(), ['helper:loop-4', 'helper:loop-3', 'helper:loop-6', 'helper:loop-5', 'helper:loop-2', 'helper:loop-1']);
+  assert.equal(await rows.nth(2).locator('.task-flow-progress').count(), 1, 'A question shows how long it waits');
+  assert.equal(await rows.nth(0).locator('.task-flow-progress').count(), 1, 'A helper at work shows how long so far');
   const ended = rows.nth(4).locator('.af-list-row-meta');
-  assert.match(await ended.textContent(), /^\d{1,2}:\d{2}/);
   // One time pattern on the screen (research 2026-12-08 #3): the dock's end time is the chat's 24-hour stamp, in Korean too.
   assert.match(await ended.textContent(), /^(\d{1,2}\/\d{1,2},? )?\d{2}:\d{2}$/, 'A 24-hour time without AM/PM');
   assert.deepEqual(await page.evaluate(() => ['ko', 'en'].map(locale => globalThis.agentFactoryActivityRows.timeText(Date.UTC(2026, 11, 8, 14, 20), locale).short)),
@@ -295,24 +298,27 @@ exports.checkHelperDockActions = async function (page) {
   assert.doesNotMatch(await ended.getAttribute('title'), /T\d{2}:|\.\d{3}Z/, 'The tip is a local time, not raw UTC');
   // L11: the row names the helper, not its profile; rows are compact, one line whose title ends in an ellipsis and whose
   // tip has the whole title.
-  assert.deepEqual(await rows.locator('.af-list-row-label').allTextContents(), ['Helper 6', 'Helper 5', 'Helper 4', 'Helper 3', 'Helper 2', 'Helper 1']);
+  assert.deepEqual(await rows.locator('.af-list-row-label').allTextContents(), ['Helper 4', 'Helper 3', 'Helper 6', 'Helper 5', 'Helper 2', 'Helper 1']);
   assert.equal(await rows.evaluateAll(nodes => nodes.some(node => node.classList.contains('af-list-row--two-lines'))), false);
   assert.deepEqual(await rows.nth(0).locator('.af-list-row-title').evaluate(node => [getComputedStyle(node).whiteSpace, getComputedStyle(node).textOverflow]), ['nowrap', 'ellipsis']);
-  assert.match(await rows.nth(0).getAttribute('title'), /Helper task 6 with a long title that needs a second line to be read whole/);
+  assert.match(await rows.nth(2).getAttribute('title'), /Helper task 6 with a long title that needs a second line to be read whole/);
 
   // L14: one Tab stop, the chosen row or the first; ↓ ↑ Home End move the selection; Enter opens the row.
   assert.deepEqual(await rows.evaluateAll(nodes => nodes.map(node => node.tabIndex)), [0, -1, -1, -1, -1, -1]);
   await rows.nth(0).focus();
   await page.keyboard.press('ArrowDown');
-  assert.equal(await page.evaluate(() => document.activeElement.dataset.helperKey), 'helper:loop-5');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.helperKey), 'helper:loop-3');
   assert.equal(await page.locator('#helper-dock-detail').isHidden(), true, 'The arrow moves the selection without opening the row');
   assert.deepEqual(await rows.evaluateAll(nodes => nodes.map(node => node.tabIndex)), [-1, 0, -1, -1, -1, -1]);
   await page.keyboard.press('End');
   assert.equal(await page.evaluate(() => document.activeElement.dataset.helperKey), 'helper:loop-1');
   await page.keyboard.press('Home');
-  assert.equal(await page.evaluate(() => document.activeElement.dataset.helperKey), 'helper:loop-6');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.helperKey), 'helper:loop-4');
   await page.keyboard.press('ArrowUp');
-  assert.equal(await page.evaluate(() => document.activeElement.dataset.helperKey), 'helper:loop-6', 'The first row stays first');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.helperKey), 'helper:loop-4', 'The first row stays first');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.helperKey), 'helper:loop-6');
   await page.keyboard.press('Enter');
   assert.equal(await detail.getAttribute('data-helper-agent'), 'helper-6', 'Enter opens the row');
 
@@ -407,23 +413,23 @@ exports.checkHelperDockActions = async function (page) {
   // focused row's button; each is named for the helper and the action.
   const items = page.locator('#helper-dock-list .helper-dock-item');
   assert.deepEqual(await items.evaluateAll(nodes => nodes.map(node => node.querySelector('.helper-quick')?.dataset.quick || '')),
-    ['answer', 'restart', 'stop', 'stop', 'result', 'result']);
+    ['stop', 'stop', 'answer', 'restart', 'result', 'result']);
   const quick = index => items.nth(index).locator('.helper-quick');
   const opacity = index => quick(index).evaluate(node => getComputedStyle(node).opacity);
   await page.mouse.move(0, 0);
-  assert.equal(await opacity(1), '0', 'Hidden until the row is pointed at or focused');
-  await rows.nth(1).hover();
-  assert.equal(await opacity(1), '1', 'Pointing at the row shows it');
-  assert.equal(await items.nth(1).locator('.af-list-row-meta').evaluate(node => getComputedStyle(node).visibility), 'hidden', 'in place of the time');
-  assert.equal(await quick(1).getAttribute('aria-label'), 'Restart Helper 5 · Explore · Helper task 5 with a long title that needs a second line to be read whole');
-  await quick(1).click();
+  assert.equal(await opacity(3), '0', 'Hidden until the row is pointed at or focused');
+  await rows.nth(3).hover();
+  assert.equal(await opacity(3), '1', 'Pointing at the row shows it');
+  assert.equal(await items.nth(3).locator('.af-list-row-meta').evaluate(node => getComputedStyle(node).visibility), 'hidden', 'in place of the time');
+  assert.equal(await quick(3).getAttribute('aria-label'), 'Restart Helper 5 · Explore · Helper task 5 with a long title that needs a second line to be read whole');
+  await quick(3).click();
   assert.deepEqual((await sent('workflow.restart')).at(-1), { type: 'workflow.restart', workAgentId: 'helper-5', loopId: 'loop-5' });
-  assert.equal(await quick(1).isDisabled(), true, 'A restart in flight is not sent twice');
-  await rows.nth(2).hover();
-  assert.match(await quick(2).getAttribute('aria-label'), /^Stop Helper 4 · Explore/);
-  await quick(2).click();
+  assert.equal(await quick(3).isDisabled(), true, 'A restart in flight is not sent twice');
+  await rows.nth(0).hover();
+  assert.match(await quick(0).getAttribute('aria-label'), /^Stop Helper 4 · Explore/);
+  await quick(0).click();
   assert.deepEqual((await sent('task.stop')).at(-1), { type: 'task.stop', workflowId: 'flow-4', taskId: 'task-4', workAgentId: 'helper-4', loopId: 'loop-4' });
-  assert.equal(await quick(2).isDisabled(), true, 'The stop in flight is the task\'s own');
+  assert.equal(await quick(0).isDisabled(), true, 'The stop in flight is the task\'s own');
   assert.equal(await page.locator('#helper-dock-detail').isHidden(), true, 'A quick action does not open the row');
   // Keyboard: Tab from the focused row reaches its button; Enter on an answer opens the question with its box focused.
   const stop = await rows.evaluateAll(nodes => nodes.findIndex(node => node.tabIndex === 0));
@@ -433,6 +439,8 @@ exports.checkHelperDockActions = async function (page) {
   assert.equal(await opacity(stop), '1', 'Focus shows it');
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
   assert.equal(await page.evaluate(() => document.activeElement.dataset.helperKey), 'helper:loop-6');
   await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Answer Helper 6 · Explore · Helper task 6 with a long title that needs a second line to be read whole');
@@ -458,7 +466,7 @@ exports.checkHelperDockActions = async function (page) {
       document.body.className = 'vscode-' + theme;
       for (const [key, value] of Object.entries(values)) document.documentElement.style.setProperty(key, value);
     }, { theme, values: require('./real-helpers.cjs').THEMES[theme] });
-    for (const [kind, index] of [['working', 3], ['question', 0], ['failed', 1], ['done', 4]]) {
+    for (const [kind, index] of [['working', 1], ['question', 2], ['failed', 3], ['done', 4]]) {
       if (await page.locator('#helper-dock-back').isVisible()) await page.locator('#helper-dock-back').click();
       await rows.nth(index).hover();
       await shoot('helper-dock-list-' + kind + '-' + theme);
@@ -526,9 +534,9 @@ exports.checkHelperDockRetry = async function (page) {
   await page.setViewportSize({ width: 1200, height: 800 });
   await emit({ type: 'chat.init', agentId: 'main-retry', role: 'main', runtimeAvailable: true });
   await list(flows);
-  // Failures not taken over first, then the one at work, then the ended ones with the handed-over failure among them.
+  // The one at work first, then failures not taken over, then the ended ones with the handed-over failure among them.
   assert.deepEqual(await rows.evaluateAll(nodes => nodes.map(node => node.dataset.helperKey)),
-    ['helper:loop-5', 'helper:loop-3', 'helper:loop-2', 'helper:loop-4', 'helper:loop-1']);
+    ['helper:loop-2', 'helper:loop-5', 'helper:loop-3', 'helper:loop-4', 'helper:loop-1']);
   assert.deepEqual(await badges(), ['Failed 2', 'Working 1']);
   assert.match(await status(), /Helpers failed: 2/);
   // The handed-over row keeps its failure mark and says which helper took it over, with the reason and time in the tip.

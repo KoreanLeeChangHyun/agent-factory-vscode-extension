@@ -77,3 +77,29 @@ export interface ProviderAccountUsage {
     readonly daily: readonly { readonly date: string; readonly tokens: number }[];
   };
 }
+
+// ---- Skills, MCP servers and hooks of the chat's provider (design-main-chat 30) ----
+/** The plugin's `exec.py extensions` document; the webview reads its fields itself and shows what it does not know as text. */
+export type ProviderExtensionsDocument = Readonly<Record<string, unknown>> & { readonly kind: "provider-extensions" };
+
+/** The webview messages of `/mcp`, `/hooks` and `/skills`; one part of `ClientMessage` (protocol/messages.ts). */
+export type ProviderExtensionsClientMessage =
+  | { readonly type: "extensions.request"; readonly check?: true }
+  | { readonly type: "extensions.mcp.toggle"; readonly server: string; readonly enabled: boolean }
+  | { readonly type: "extensions.mcp.reconnect"; readonly server: string };
+
+/** The host's answer; `server` names the one server a toggle or reconnect was about. */
+export type ProviderExtensionsHostMessage =
+  { readonly type: "extensions.result"; readonly document?: ProviderExtensionsDocument; readonly error?: string; readonly server?: string };
+
+const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9._:@/ -]{0,127}$/;
+
+/** Validates one message of this feature (`parseClientMessage` has already checked its type name). */
+export function parseProviderExtensionsMessage(value: Record<string, unknown>): ProviderExtensionsClientMessage | undefined {
+  if (value.type === "extensions.request") return value.check === true ? { type: "extensions.request", check: true } : { type: "extensions.request" };
+  const server = value.server;
+  if (typeof server !== "string" || !SERVER_NAME.test(server)) return undefined;
+  if (value.type === "extensions.mcp.reconnect") return { type: "extensions.mcp.reconnect", server };
+  if (value.type === "extensions.mcp.toggle" && typeof value.enabled === "boolean") return { type: "extensions.mcp.toggle", server, enabled: value.enabled };
+  return undefined;
+}

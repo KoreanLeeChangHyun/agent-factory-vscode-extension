@@ -46,10 +46,6 @@ const soloChat = { chatId: 'chat-solo', title: 'Solo', sessionRole: 'soloist', s
   routes: SOLO_RUNS.map((id, index) => ({ messageId: 'm-' + id, agentId: OWNER, request: 'Solo request ' + index, status: 'completed', producer: 'host', revision: 1, observedAt: at(-50 + index) })),
   outputs: [{ id: 'out-solo', producer: 'host', revision: 1, runs: SOLO_RUNS.map((id, index) => ({ agentId: OWNER, runId: 'run-' + id, messageIds: ['m-' + id],
     request: 'Solo request ' + index, status: 'completed', final: true, text: 'Answer', startedAt: at(-50 + index) })) }] };
-const treeStates = page => page.locator('.work-owner [data-kind="helper"]').evaluateAll(rows => Object.fromEntries(rows.map(row => {
-  const icon = row.querySelector('.work-query-icon');
-  return [/Task (\w+)/.exec(row.getAttribute('aria-label'))[1], icon.dataset.working === 'helper' ? 'working' : icon.querySelector('.af-state-mark')?.dataset.kind];
-})));
 
 async function emitAll(page, messages) {
   await page.evaluate(messages => { for (const data of messages) window.dispatchEvent(new MessageEvent('message', { data })); }, messages);
@@ -108,17 +104,13 @@ exports.checkHelperStateParity = async function (page) {
   await page.keyboard.press('Home');
   assert.equal(await page.evaluate(() => document.activeElement.dataset.treeKey), await items.first().getAttribute('data-tree-key'), 'Home moves from a row\'s button to the first row');
 
-  // L1 and L3: the same helpers under a soloist's session show the same states with the session's number, the failed one
-  // although its query is older than the seven lines shown, and the soloist header offers no owner-only action.
-  await page.locator('[data-flow-focus="session-question-limit"]').fill('7');
+  // A single chat's session is not an owner: the owner tree lists neither it nor its helpers (사용자님 2026-12-05, message
+  // 7e505fb8: "담당자 탭에서 단독자 번호 안보이게"); its helpers keep their states in its own chat's helper dock (step 1).
   const parentOf = id => id === 'broke' ? 'run-old' : 'run-owner';
   await emitAll(page, [{ type: 'control.flow.snapshot', chats: [soloChat], sessionDisplay: { count: 1, agentIds: [], open: 0 } },
-    projectTasks((id, status, judgement) => id === 'finished' ? { status: 'running', judgement: running } : { status, judgement }, parentOf)]);
-  await emitAll(page, [projectTasks((id, status, judgement) => ({ status, judgement }), parentOf)]);
-  assert.equal(await page.locator('.work-owner .work-session-name').first().textContent(), 'S001', 'The soloist session is listed by its number');
-  assert.deepEqual(await treeStates(page), expected, 'A soloist session shows the same helper states');
-  assert.match(await page.locator('.work-owner [data-kind="helper"]').first().getAttribute('aria-label'), /S001-\d/, 'Its helpers are named after it');
-  assert.equal(await page.locator('.work-owner .work-session-role, .work-owner .work-owner-model, .work-owner .work-owner-stop').count(), 0, 'No owner-only action on a soloist');
+    projectTasks((id, status, judgement) => ({ status, judgement }), parentOf)]);
+  assert.equal(await page.locator('.work-owner').count(), 0, 'The owner tree does not list a single chat session');
+  assert.equal(await page.locator('.work-tree [data-kind="helper"]').count(), 0, 'nor its helpers');
 
   // 3. The flow graph over the same records.
   await installStandaloneFlow(page);

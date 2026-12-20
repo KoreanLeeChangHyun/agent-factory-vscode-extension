@@ -112,7 +112,10 @@ export interface AgentRuntimeClient {
   history?(agentId: string, options?: { before?: string; limit: number; conversationId?: string | null }): Promise<ConversationHistory>;
   capabilities(agentId?: string, model?: string): Promise<{ readonly submit: ExecutionCapabilities; readonly send: ExecutionCapabilities; readonly executionMode?: "read-only" | "workspace-write" | "danger-full-access" | "bypass";
     /** Whether the provider compacts a conversation in place (`compact-conversation`); absent on older runtimes. */
-    readonly compact?: boolean }>;
+    readonly compact?: boolean;
+    readonly compaction?: import("../../../../common/compaction-capability").CompactionCapability;
+    readonly permissions?: import("../../../../common/permission-modes").PermissionCapability;
+    readonly permissionMode?: import("../../../../common/permission-modes").PermissionMode }>;
   submit(agentId: string, message: string, execution: ExecutionOptions, images?: readonly RuntimeImageInput[]): Promise<RunAcceptance>;
   send(agentId: string, message: string, execution: ExecutionOptions, images?: readonly RuntimeImageInput[]): Promise<RunAcceptance>;
   status(agentId: string, runId: string): Promise<RunStatus>;
@@ -128,13 +131,19 @@ export interface AgentRuntimeClient {
   updates(agentId: string, runId: string, cursor: number): Promise<RunUpdates>;
   result(agentId: string, runId: string): Promise<RunResult>;
   cancel(agentId: string, runId: string): Promise<void>;
+  /** Answers one open approval or plan request (design-main-chat 26.4); optional for test doubles and older hosts. */
+  /** A side question (`/btw`) or recap (`/recap`) answered without tools and outside the conversation (`exec.py side-question`). */
+  sideQuestion?(agentId: string, question: string | undefined, recap: boolean): Promise<Record<string, unknown>>;
+  respondPermission?(agentId: string, runId: string, requestId: string, decision: string, message?: string,
+    answers?: Readonly<Record<string, readonly string[]>>): Promise<void>;
+  latestRunInfo?(agentId: string, runId?: string): Promise<{ readonly parentAgentId?: string }>;
   activeRun(agentId: string): Promise<RunAcceptance | undefined>;
   /** The agent's open decision as the plugin judges it (unit E2); undefined when the next message answers none. */
   pendingDecision?(agentId: string): Promise<DecisionVerdict | undefined>;
   goal(agentId: string, action: GoalAction): Promise<{ readonly goal?: NativeGoal | null; readonly accepted?: RunAcceptance; readonly error?: string }>;
   resetConversation(agentId: string): Promise<{ readonly conversationId: string; readonly startedAt: string }>;
   /** Compacts an idle session's conversation now; it keeps its provider session and the gist of the conversation. */
-  compactConversation?(agentId: string): Promise<ConversationCompaction>;
+  compactConversation?(agentId: string, instructions?: string): Promise<ConversationCompaction>;
   /** The context usage a session's last compaction left, with when it was compacted. */
   compactedContext?(agentId: string): Promise<{ readonly usedTokens: number; readonly contextWindowTokens?: number; readonly compactedAt: string } | undefined>;
   listSessions(): Promise<readonly MainAgentSession[]>;
@@ -253,7 +262,7 @@ export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
   public worktreeRepositories(): Promise<readonly WorktreeRepository[]> { return conversations.worktreeRepositories(this); }
   public worktree(agentId: string, action: "status" | "create" | "merge", options: WorktreeOptions = {}): Promise<ConversationWorktree> { return conversations.worktree(this, agentId, action, options); }
   public resetConversation(agentId: string) { return conversations.resetConversation(this, agentId); }
-  public compactConversation(agentId: string): Promise<ConversationCompaction> { return conversations.compactConversation(this, agentId); }
+  public compactConversation(agentId: string, instructions?: string): Promise<ConversationCompaction> { return conversations.compactConversation(this, agentId, instructions); }
   public compactedContext(agentId: string) { return conversations.compactedContext(this, agentId); }
   public conversations(agentId: string): Promise<readonly SavedConversation[]> { return conversations.conversations(this, agentId); }
   public rewindConversation(agentId: string, runId: string, editId: string) { return conversations.rewindConversation(this, agentId, runId, editId); }
@@ -333,6 +342,37 @@ export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
   public async pendingDecision(agentId: string): Promise<DecisionVerdict | undefined> {
     if (!MANAGED_ID.test(agentId)) throw new Error("Invalid decision binding.");
     return this.screen.decision(agentId);
+  }
+
+  /** The Human's decision on one open approval or plan request of a run (`exec.py permission`, design-main-chat 26.4). */
+  public async respondPermission(agentId: string, runId: string, requestId: string, decision: string, message?: string,
+    answers?: Readonly<Record<string, readonly string[]>>): Promise<void> {
+    await this.command(["permission", "--project-root", this.projectRoot, "--agent", agentId, "--run-id", runId, "--request-id", requestId,
+      "--decision", decision, ...(message ? ["--message", message] : []), ...(answers ? ["--answers", JSON.stringify(answers)] : [])]);
+  }
+
+  /** The files one run changed and their lines, or one file's content before or after it (`exec.py changes`, design 29.3). */
+  public async runChanges(agentId: string, runId: string, file?: { readonly path: string; readonly side: "before" | "after" }): Promise<Record<string, unknown>> {
+    if (!MANAGED_ID.test(agentId) || !MANAGED_ID.test(runId)) throw new Error("Invalid run binding.");
+    return await this.command(["changes", "--project-root", this.projectRoot, "--agent", agentId, "--run-id", runId,
+      ...(file ? ["--path", file.path, "--side", file.side] : [])]);
+  }
+
+  /** The provider's Skills, MCP servers and hooks for `/skills`, `/mcp` and `/hooks` (design-main-chat 30); `toggle` switches one server in its own file. */
+  public async providerExtensions(binding: { readonly agentId?: string; readonly model?: string }, options: { readonly check?: boolean; readonly server?: string; readonly enabled?: boolean } = {}): Promise<Record<string, unknown>> {
+    if (binding.agentId !== undefined && !MANAGED_ID.test(binding.agentId)) throw new Error("Invalid agent binding.");
+    // The chat's agent names its provider and worktree; a chat without one yet goes by its model.
+    const chat = binding.agentId ? ["--agent", binding.agentId] : [];
+    if (!binding.agentId && binding.model) chat.push("--model", binding.model);
+    return await this.command(["extensions", "--project-root", this.projectRoot, ...chat,
+      ...(options.check ? ["--check"] : []), ...(options.server ? ["--mcp-server", options.server] : []),
+      ...(typeof options.enabled === "boolean" ? ["--enabled", String(options.enabled)] : [])]);
+  }
+
+  /** A side question or a one-line recap of the conversation (`exec.py side-question`, design-main-chat 31.3, 31.4). */
+  public async sideQuestion(agentId: string, question: string | undefined, recap: boolean): Promise<Record<string, unknown>> {
+    if (!MANAGED_ID.test(agentId)) throw new Error("Invalid side question binding.");
+    return await this.command(["side-question", "--project-root", this.projectRoot, "--agent", agentId, ...(recap ? ["--recap"] : ["--question", question ?? ""])]);
   }
 
   public async cancel(agentId: string, runId: string): Promise<void> {

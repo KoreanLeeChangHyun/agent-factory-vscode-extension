@@ -1,4 +1,5 @@
 /** Chat (refactoring unit E10, protocol split): shapes of the chat's own messages that host modules also use. */
+import { isPermissionMode, type PermissionMode } from "../../common/permission-modes";
 import type { BusinessMode } from "../../common/types/business-mode";
 import type { TaskSelection } from "./composer-settings";
 import { isRecord, isRuntimeId } from "../../common/field-checks";
@@ -155,4 +156,39 @@ export function parseAttachmentsMessage(value: Record<string, unknown>): Attachm
     return { type: value.type, uris: value.uris as string[], ...(value.requestId === undefined ? {} : { requestId: value.requestId as string }) };
   }
   return undefined;
+}
+
+// Side questions (/btw), recaps (/recap) and the per-message session options (permission mode, output style), design-main-chat 31.
+/** The webview messages of this feature; one part of `ClientMessage` (protocol/messages.ts). */
+export type SideQuestionClientMessage =
+  | { readonly type: "sideQuestion.ask"; readonly id: string; readonly question?: string; readonly recap?: true };
+
+/** The host messages of this feature; one part of `HostMessage` (protocol/messages.ts). */
+export type SideQuestionHostMessage =
+  | { readonly type: "sideQuestion.answer"; readonly id: string; readonly answer?: string; readonly error?: string };
+
+export const MAX_SIDE_QUESTION = 2000;
+const ID = /^[A-Za-z0-9._:-]{1,128}$/;
+/** An output style name as the plugin takes it (`--output-style`). */
+export const OUTPUT_STYLE_NAME = /^[A-Za-z0-9][\w .:-]{0,63}$/;
+
+/** Validates one message of this feature (`parseClientMessage` has already checked its type name). */
+export function parseSideQuestionMessage(value: Record<string, unknown>): SideQuestionClientMessage | undefined {
+  const { id, question, recap } = value;
+  if (typeof id !== "string" || !ID.test(id) || (recap !== undefined && recap !== true)) return undefined;
+  if (recap === true) return question === undefined ? { type: "sideQuestion.ask", id, recap: true } : undefined;
+  if (typeof question !== "string" || !question.trim() || question.length > MAX_SIDE_QUESTION) return undefined;
+  return { type: "sideQuestion.ask", id, question };
+}
+
+/** Whether a `chat.send` execution's session options are valid: its permission mode and output style, when present. */
+export function validSessionExecution(execution: Record<string, unknown>): boolean {
+  return (execution.permissionMode === undefined || isPermissionMode(execution.permissionMode))
+    && (execution.outputStyle === undefined || (typeof execution.outputStyle === "string" && OUTPUT_STYLE_NAME.test(execution.outputStyle)));
+}
+
+/** The session options of a valid `chat.send` execution. */
+export function sessionExecution(execution: Record<string, unknown>): { readonly permissionMode?: PermissionMode; readonly outputStyle?: string } {
+  return { ...(isPermissionMode(execution.permissionMode) ? { permissionMode: execution.permissionMode } : {}),
+    ...(typeof execution.outputStyle === "string" && OUTPUT_STYLE_NAME.test(execution.outputStyle) ? { outputStyle: execution.outputStyle } : {}) };
 }

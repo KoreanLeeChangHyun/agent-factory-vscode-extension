@@ -126,14 +126,8 @@ globalThis.AgentFactoryChat.composerControls = function (host) {
   }
 
   function updateExecutionControl() {
+    // The execution permission select became the composer's permission mode (chat/decisions/permissions.js, design-main-chat 26).
     host.updateConversationClearControl();
-    const select = document.querySelector('#general-permissions [data-setting="permissions"]');
-    if (select) {
-      select.disabled = host.state.running;
-      select.value = host.state.executionMode ?? "cli-default";
-      const help = document.getElementById("agent-permissions-description")?.closest(".af-help-tip");
-      if (help) globalThis.AgentFactoryComponents.setHelpTip(help, host.executionModeExplanation(select.value));
-    }
   }
 
   function updateModeControls() {

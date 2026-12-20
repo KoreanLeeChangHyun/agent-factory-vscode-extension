@@ -1,12 +1,11 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
-// The general settings rows of a Conductor chat: execution permissions and the periodic documents check, followed by
+// The general settings rows of a Conductor chat: the periodic documents check, followed by
 // the model and provider settings (split from agent-settings.js at unit 30).
 globalThis.AgentFactoryChat.generalPermissions = function (host) {
   "use strict";
 
   const {
-    state, t, vscode, settingOptions, executionModeName, executionModeExplanation, renderStatusBar, persist, saveComposerSettings,
-    renderModelSettings
+    state, t, vscode, renderModelSettings
   } = host;
 
   // The Human's per-project periodic documents check; each check is a read-only Explorer report.
@@ -88,38 +87,7 @@ globalThis.AgentFactoryChat.generalPermissions = function (host) {
       title.className = "general-section-title";
       title.textContent = t("general.execution");
       menu.append(title);
-      const row = document.createElement("div");
-      row.className = "agent-permissions-row";
-      const legend = document.createElement("div");
-      legend.className = "agent-permissions-heading";
-      const name = document.createElement("strong");
-      name.textContent = t("ui.permissions");
-      legend.append(name);
-      const select = document.createElement("select");
-      select.dataset.setting = "permissions";
-      select.setAttribute("aria-label", t("ui.execution.permissions"));
-      for (const value of settingOptions.execution) {
-        const option = document.createElement("option");
-        option.value = value;
-        option.textContent = executionModeName(value);
-        option.selected = value === (state.executionMode ?? "cli-default");
-        select.append(option);
-      }
-      // The mode's explanation is a ? tip beside the heading, not a sentence under the select (Human 2026-12-03, d9579d68).
-      const help = globalThis.AgentFactoryComponents.helpTip("", { id: "agent-permissions-description", label: t("helpTip.label") });
-      legend.append(help);
-      select.setAttribute("aria-describedby", "agent-permissions-description");
-      const explain = () => globalThis.AgentFactoryComponents.setHelpTip(help, executionModeExplanation(select.value));
-      explain();
-      select.disabled = state.running;
-      select.addEventListener("change", function () {
-        if (state.running) return;
-        state.executionMode = select.value;
-        vscode.postMessage({ type: "execution.select", mode: select.value });
-        explain(); renderStatusBar(); persist(); saveComposerSettings();
-      });
-      row.append(legend, select);
-      menu.append(row);
+      // The former execution permission select is the composer's permission mode now (design-main-chat 26).
       menu.append(createDocsAuditSetting());
     }
     if (state.role === "main") renderModelSettings(document.getElementById("global-agent-settings"), true, true);

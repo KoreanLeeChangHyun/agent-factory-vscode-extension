@@ -73,7 +73,7 @@ export interface LaneRuntime<TCompaction> extends RoutingRuntime {
   send(agentId: string, message: string, execution: ExecutionOptions, images?: readonly LaneImage[]): Promise<LaneAcceptance>;
   cancel(agentId: string, runId: string): Promise<void>;
   resetConversation(agentId: string): Promise<{ readonly conversationId: string; readonly startedAt: string }>;
-  compactConversation?(agentId: string): Promise<TCompaction>;
+  compactConversation?(agentId: string, instructions?: string): Promise<TCompaction>;
   listChildSessions?(mainAgentId: string): Promise<readonly BackgroundChild[]>;
 }
 
@@ -180,7 +180,7 @@ export abstract class OwnerLanes<TItem extends RoutedItem, TCompaction extends {
     nextIdle: () => new Promise<void>(resolve => { const done = () => { this.idleWaiters.delete(done); resolve(); }; this.idleWaiters.add(done); }),
     topicsSettled: async () => { await this.topicsLoading?.catch(() => undefined); }, forgetTopics: agentId => { this.topics.delete(agentId); },
     cancel: (agentId, runId) => this.runtime.cancel(agentId, runId), resetConversation: agentId => this.runtime.resetConversation(agentId),
-    canCompact: () => Boolean(this.runtime.compactConversation), compactConversation: agentId => this.runtime.compactConversation!(agentId),
+    canCompact: () => Boolean(this.runtime.compactConversation), compactConversation: (agentId, instructions) => this.runtime.compactConversation!(agentId, instructions),
     resume: agentId => {
       const current = this.lanes.find(value => value.agentId === agentId);
       const followUp = current && !current.busy && !current.uncertain ? current.followUps.shift() : undefined;

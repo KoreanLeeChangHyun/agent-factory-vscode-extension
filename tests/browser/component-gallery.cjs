@@ -90,7 +90,7 @@ async function checkComponentGallery(page) {
   await post({ type: 'run.activity', id: 'gallery-read', category: 'command', phase: 'started', text: 'sed -n 1,200p tests/unit/characterization-single-chat.test.mjs' });
   await post({ type: 'run.activity', id: 'gallery-compaction', category: 'tool', phase: 'started', title: '컨텍스트 압축', text: '컨텍스트 압축 중' });
   await page.waitForSelector('.message-pending .pending-request-feedback .af-spinner');
-  // The host holds it: it can be edited or withdrawn with the small common buttons.
+  // The host holds it: it can be edited, sent now (2026-12-08 interview answer 3) or withdrawn with the small common buttons.
   await post({ type: 'chat.pending', id: 'gallery-0' });
   await page.waitForSelector('.message-pending .pending-queue-actions button');
   await page.waitForSelector('[data-id="gallery-read"] .act-mark .af-spinner');
@@ -111,7 +111,7 @@ async function checkComponentGallery(page) {
   });
   close(chat.pendingGap, 8, 'waiting message spinner to label');
   close(chat.pendingSpinner, 12, 'waiting message spinner');
-  assert.equal(chat.actions.length, 2, 'edit and withdraw');
+  assert.equal(chat.actions.length, 3, 'edit, send now and withdraw');
   for (const action of chat.actions) {
     assert.equal(action.classes, 'af-button af-button--small');
     close(action.height, 24, 'waiting message action height');

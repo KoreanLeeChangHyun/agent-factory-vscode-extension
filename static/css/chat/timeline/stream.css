@@ -277,6 +277,31 @@ button.act-row { cursor: pointer; }
   font-size: 12px;
   line-height: 20px; }
 
+/* A `/compact` row (design-main-chat 28.3): its instructions and the provider's summary on the lines below, muted. */
+.message.message-activity.message-compaction > .message-content:has(> .compaction-details) {
+  flex-wrap: wrap; }
+
+.compaction-details {
+  flex: 1 0 100%;
+  min-width: 0;
+  padding-left: calc(var(--af-status-icon-size) + var(--af-status-gap));
+  color: var(--af-muted);
+  line-height: 18px; }
+
+.compaction-instructions {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere; }
+
+.compaction-summary {
+  margin-top: 2px;
+  /* Markdown spacing, not the activity row's pre-wrap; a long summary scrolls in its own box instead of filling the chat. */
+  white-space: normal;
+  max-height: 16em;
+  overflow-y: auto; }
+
+.compaction-summary > :first-child { margin-top: 0; }
+.compaction-summary > :last-child { margin-bottom: 0; }
+
 /* The status icon box: the common spinner while compacting (timeline.js), then ✓ or !. */
 .compaction-indicator {
   display: inline-grid;

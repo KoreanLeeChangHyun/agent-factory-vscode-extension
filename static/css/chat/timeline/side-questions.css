@@ -1,0 +1,16 @@
+/* A side question (/btw) or recap (/recap), apart from the conversation (design-main-chat 31.3, 31.4).
+   Theme colours only: a quiet background, no border of its own, no fold. */
+.message-side .message-content.side-question {
+  display: grid; gap: 4px; padding: 6px 10px; border-radius: 6px;
+  background: var(--vscode-textCodeBlock-background, var(--vscode-editorWidget-background)); font-size: 12.5px; }
+.side-question-head { display: flex; gap: 0.8ch; align-items: baseline; min-width: 0; }
+.side-question-label { flex: 0 0 auto; color: var(--vscode-descriptionForeground); font-size: 11.5px; font-weight: 600; }
+.side-question-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.side-question-head .side-question-close { flex: 0 0 auto; margin-left: auto; }
+.side-question-body { min-width: 0; color: var(--vscode-foreground); overflow-wrap: anywhere; }
+.side-question-body > :first-child { margin-top: 0; }
+.side-question-body > :last-child { margin-bottom: 0; }
+.side-question-body:has(.side-question-waiting) { display: flex; gap: 0.6ch; align-items: center; color: var(--vscode-descriptionForeground); }
+.side-question-error { color: var(--vscode-errorForeground); }
+/* The current output style in the /output-style list. */
+.output-style-current { color: var(--vscode-descriptionForeground); }

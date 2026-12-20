@@ -7,8 +7,10 @@ globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 globalThis.AgentFactoryChat.promptShortcuts = function (host) {
   "use strict";
 
-  const { t, vscode, prompt, menu, isComposing, onDraftChanged } = host;
-  let shortcuts = [], loaded = false, open = false, query = "", scope = "all", trigger = null, active = 0, editing = null, status = "", pendingSave = null;
+  // The composer input (chat/composer-settings/composer-input.js, design-main-chat 27.1) adds the app commands, Skills and custom commands
+  // above the saved prompts, and "/rewind" lists the questions in this same menu.
+  const { t, vscode, prompt, menu, isComposing, onDraftChanged, commands, chooseCommand, rewindPoints, rewindTo, components } = host;
+  let shortcuts = [], loaded = false, open = false, query = "", scope = "all", trigger = null, active = 0, editing = null, status = "", pendingSave = null, rewinding = false;
   const TRIGGER = /(^|\s)\/([^\s/]*)$/;
   const BUILT_INS = ["planning", "interview", "migration", "lessons", "contract", "work", "workVerification", "pipeline", "goal", "testing"];
 
@@ -18,18 +20,25 @@ globalThis.AgentFactoryChat.promptShortcuts = function (host) {
   }
   /** Saved matches first (prefix, then name), then built-in matches (prefix, then menu order); one keyboard order. */
   function matches() {
+    if (rewinding) return (rewindPoints?.() || []).map(point => ({ ...point, rewind: true, id: point.runId }));
     const wanted = query.toLocaleLowerCase();
+    const listed = scope === "custom" || scope === "builtin" || !commands ? [] : commands(query, Boolean(trigger && prompt.value.slice(0, trigger.start).trim()));
+    if (scope === "commands") return listed;
     const custom = scope === "builtin" ? [] : shortcuts, fixed = scope === "custom" ? [] : builtIns();
     const found = item => [item.name, item.description || "", item.key || ""].some(text => text.toLocaleLowerCase().includes(wanted));
     const prefix = item => Number(!item.name.toLocaleLowerCase().startsWith(wanted));
-    return [...custom.filter(found).sort((a, b) => prefix(a) - prefix(b) || a.name.localeCompare(b.name)),
+    return [...listed, ...custom.filter(found).sort((a, b) => prefix(a) - prefix(b) || a.name.localeCompare(b.name)),
       ...fixed.filter(found).sort((a, b) => prefix(a) - prefix(b))];
   }
-  function optionId(item) { return item.builtIn ? "prompt-shortcut-" + item.id : "prompt-shortcut-option-" + item.id; }
+  function optionId(item) {
+    if (item.rewind) return "prompt-rewind-" + item.runId;
+    if (item.command) return "prompt-command-" + item.command + "-" + item.name.replace(/[^\w-]/g, "_");
+    return item.builtIn ? "prompt-shortcut-" + item.id : "prompt-shortcut-option-" + item.id;
+  }
   function el(tag, text, cls) { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; }
   function close() {
     if (!open && !editing) return;
-    open = false; editing = null; trigger = null; status = ""; active = 0; scope = "all";
+    open = false; editing = null; trigger = null; status = ""; active = 0; scope = "all"; rewinding = false;
     menu.hidden = true; menu.replaceChildren();
     prompt.removeAttribute("aria-activedescendant");
     prompt.removeAttribute("aria-controls");
@@ -69,6 +78,7 @@ globalThis.AgentFactoryChat.promptShortcuts = function (host) {
     fit();
     prompt.setAttribute("aria-expanded", "true");
     if (editing) return renderEditor();
+    if (rewinding) return renderRewind();
     const list = matches();
     const heading = el("div", undefined, "prompt-shortcut-heading");
     heading.append(el("strong", t("shortcuts.prompt.title")));
@@ -84,7 +94,7 @@ globalThis.AgentFactoryChat.promptShortcuts = function (host) {
     const filters = el("div", undefined, "prompt-shortcut-filters");
     filters.setAttribute("role", "group");
     filters.setAttribute("aria-label", t("shortcuts.prompt.filter.label"));
-    for (const [value, label] of [["all", "shortcuts.prompt.filter.all"], ["builtin", "shortcuts.prompt.builtin.group"], ["custom", "shortcuts.prompt.saved.group"]]) {
+    for (const [value, label] of [["all", "shortcuts.prompt.filter.all"], ...(commands ? [["commands", "composer.commands.group"]] : []), ["builtin", "shortcuts.prompt.builtin.group"], ["custom", "shortcuts.prompt.saved.group"]]) {
       const chip = el("button", t(label), "prompt-shortcut-filter"); chip.type = "button"; chip.dataset.filter = value;
       chip.setAttribute("aria-pressed", String(scope === value));
       // The draft keeps its focus; choosing a filter only changes which rows are listed.
@@ -108,9 +118,14 @@ globalThis.AgentFactoryChat.promptShortcuts = function (host) {
     }
     if (!list.length) listbox.append(el("li", scope === "custom" && loaded && !shortcuts.length && !query ? t("shortcuts.prompt.noCustom") : t("shortcuts.prompt.noMatch", query), "prompt-shortcut-empty"));
     active = Math.min(active, Math.max(0, list.length - 1));
+    const group = item => {
+      if (item.command === "app") return "composer.commands.group";
+      if (item.command) return "composer.skills.group";
+      return item.builtIn ? "shortcuts.prompt.builtin.group" : "shortcuts.prompt.saved.group";
+    };
     list.forEach((item, index) => {
-      if (index === 0 && !item.builtIn) section("shortcuts.prompt.saved.group");
-      if (item.builtIn && !list[index - 1]?.builtIn) section("shortcuts.prompt.builtin.group");
+      if (!list[index - 1] || group(list[index - 1]) !== group(item)) section(group(item));
+      if (item.command) { listbox.append(commandRow(item, index)); return; }
       const row = el("li", undefined, "prompt-shortcut-option");
       row.id = optionId(item);
       if (item.builtIn) row.dataset.builtin = item.key;
@@ -135,6 +150,66 @@ globalThis.AgentFactoryChat.promptShortcuts = function (host) {
     if (selected) prompt.setAttribute("aria-activedescendant", optionId(selected));
     else prompt.removeAttribute("aria-activedescendant");
     menu.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }
+  /** One command row: "/name", its argument hint and source, the description; disabled with its reason in a ? tip. */
+  function commandRow(item, index) {
+    const row = el("li", undefined, "prompt-shortcut-option prompt-command-option");
+    row.id = optionId(item);
+    row.dataset.command = item.name;
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", String(index === active));
+    if (item.reason) row.setAttribute("aria-disabled", "true");
+    const choose = el("span", undefined, "prompt-shortcut-choose");
+    const title = el("span", undefined, "prompt-shortcut-title");
+    title.append(el("strong", "/" + item.name));
+    if (item.argumentHint) title.append(el("span", item.argumentHint, "prompt-command-hint"));
+    title.append(el("span", t("composer.commands.source." + item.command), "prompt-shortcut-source"));
+    choose.append(title, el("span", item.description, "prompt-shortcut-preview"));
+    row.append(choose);
+    if (item.reason && components) row.append(components.helpTip(item.reason, { label: t("helpTip.label") }));
+    row.addEventListener("mousedown", event => { if (!event.target.closest("button")) event.preventDefault(); });
+    row.addEventListener("click", event => { if (!event.target.closest("button")) pickCommand(item, "Enter"); });
+    return row;
+  }
+  function pickCommand(item, key) {
+    const span = trigger;
+    if (!span || prompt.value.slice(span.start, span.end) !== "/" + query) { close(); return; }
+    const reason = chooseCommand(item, key, span);
+    if (reason) { status = reason; render(); return; }
+    if (!rewinding) close(); // "/rewind" keeps this menu open on its question list.
+  }
+  /** "/rewind": the questions of this chat, newest first; choosing one opens its rewind as the question's own button does. */
+  function renderRewind() {
+    const list = matches();
+    const heading = el("div", undefined, "prompt-shortcut-heading");
+    heading.append(el("strong", t("composer.command.rewind.title")));
+    const listbox = el("ul", undefined, "prompt-shortcut-list");
+    listbox.id = "prompt-shortcut-list";
+    listbox.setAttribute("role", "listbox");
+    listbox.setAttribute("aria-label", t("composer.command.rewind.title"));
+    prompt.setAttribute("aria-controls", listbox.id);
+    active = Math.min(active, Math.max(0, list.length - 1));
+    list.forEach((item, index) => {
+      const row = el("li", undefined, "prompt-shortcut-option prompt-rewind-option");
+      row.id = optionId(item);
+      row.dataset.rewind = item.runId;
+      row.setAttribute("role", "option");
+      row.setAttribute("aria-selected", String(index === active));
+      const choose = el("span", undefined, "prompt-shortcut-choose");
+      choose.append(el("span", item.text, "prompt-shortcut-preview"));
+      row.append(choose);
+      row.addEventListener("mousedown", event => event.preventDefault());
+      row.addEventListener("click", () => { rewindTo(item); close(); });
+      listbox.append(row);
+    });
+    menu.append(heading, listbox);
+    if (list[active]) prompt.setAttribute("aria-activedescendant", optionId(list[active]));
+    menu.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }
+  function openRewind() {
+    editing = null; trigger = null; query = ""; active = 0; status = ""; rewinding = true; open = true;
+    prompt.focus();
+    render();
   }
   function startEdit(item) {
     editing = item ? { id: item.id, name: item.name, body: item.body, revision: item.revision, error: "" } : { id: crypto.randomUUID().replace(/-/g, ""), name: "", body: "", revision: 0, error: "" };
@@ -222,7 +297,13 @@ globalThis.AgentFactoryChat.promptShortcuts = function (host) {
     if (event.key === "Escape") { close(); return true; }
     if (!list.length) return false; // Enter keeps sending what was typed, including "/words" that match nothing.
     if (event.key === "ArrowDown" || event.key === "ArrowUp") { active = (active + (event.key === "ArrowDown" ? 1 : list.length - 1)) % list.length; render(); return true; }
-    if ((event.key === "Enter" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) || (event.key === "Tab" && !event.shiftKey)) { insert(list[active]); return true; }
+    if ((event.key === "Enter" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) || (event.key === "Tab" && !event.shiftKey)) {
+      const item = list[active];
+      if (item.rewind) { rewindTo(item); close(); }
+      else if (item.command) pickCommand(item, event.key);
+      else insert(item);
+      return true;
+    }
     return false;
   }
   document.addEventListener("pointerdown", event => {
@@ -242,7 +323,7 @@ globalThis.AgentFactoryChat.promptShortcuts = function (host) {
   }, true);
   prompt.addEventListener("input", function (event) { if (!event.isComposing) detect(); });
   prompt.addEventListener("compositionend", function () { setTimeout(detect, 0); });
-  prompt.addEventListener("click", detect);
+  prompt.addEventListener("click", function () { if (!rewinding) detect(); });
   prompt.addEventListener("blur", function () { setTimeout(function () { if (!menu.contains(document.activeElement) && !editing) close(); }, 0); });
-  return { receive, close, get open() { return open || Boolean(editing); } };
+  return { receive, close, openRewind, get open() { return open || Boolean(editing); } };
 };

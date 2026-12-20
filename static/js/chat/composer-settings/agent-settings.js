@@ -123,6 +123,31 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       setAgentFastMode("direct", effectiveAgentValue("direct", "model"), enabled === true);
     } else state.fastMode = enabled === true;
   }
+  /**
+   * "/model opus", "/effort high", "/fast on" (design-main-chat 31.6): the same change the chat's model menu makes on the
+   * row the next message runs with (a single's direct row, a work chat's own row), saved and migrated the same way.
+   */
+  function setChatSetting(field, value) {
+    const role = state.role === "main" ? "direct" : "main";
+    state.agentSettingsScope = "chat";
+    state.agentSettingsSet = "Chat";
+    const selectedModel = field === "model" ? value : effectiveAgentValue(role, "model") || inheritedAgentValue(role, "model");
+    if (field === "fast") {
+      if (role === "direct") setDirectRow();
+      setAgentFastMode(role, selectedModel, value === true);
+    } else if (role === "main") {
+      state[field === "reasoningEffort" ? "reasoning" : "model"] = value;
+      if (field === "model") state.fastMode = agentFastMode(role, value);
+    } else {
+      setDirectRow();
+      state.agentModels = { ...state.agentModels, [role]: { ...state.agentModels?.[role], [field]: value || undefined } };
+      if (field === "model") state.agentModels[role].fast = agentFastMode(role, value);
+    }
+    updateModeControls();
+    persist();
+    saveComposerSettings();
+    if (field === "model") requestMigration(role, value);
+  }
   // Materialize the copied direct row before its first own edit, so the Conductor's later edits never change it.
   function setDirectRow() {
     if (state.role !== "main" || state.agentModels?.direct) return;
@@ -693,6 +718,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     set pendingPresetAction(value) { pendingPresetAction = value; },
     applyAgentSettingsToChat, renderAgentDefaults, renderAgentPresets, renderModelSettings, positionModelMenu, setFallbackModels,
     effectiveDelegatedModels, effectiveChatModels, effectiveAgentValue, renderGeneralSettings, modelOptionLabel,
-    sessionAgentValue, sessionSupports, setSessionFast, setFastProviders, presetNode
+    sessionAgentValue, sessionSupports, setSessionFast, setFastProviders, presetNode, setChatSetting,
+    modelChoices: () => settingOptions.model.filter(Boolean), effortChoices: () => settingOptions.reasoning.filter(Boolean)
   };
 };

@@ -86,7 +86,7 @@ test('a bound answer keeps its source owner and captured execution mode without 
 test('structured option click sends stable answer and binding; ordinary reply can use the same question', () => {
   const sent = [];
   function node(tag) {
-    return { tag, children: [], dataset: {}, classList: { add() {}, toggle() {} },
+    return { tag, children: [], dataset: {}, style: {}, classList: { add() {}, toggle() {} },
       before(...siblings) { this.siblings = siblings; },
       append(...children) { this.children.push(...children); },
       replaceChildren(...children) { this.children = children; },
@@ -98,7 +98,7 @@ test('structured option click sends stable answer and binding; ordinary reply ca
   // The page loads the common components and the icon set before the feature scripts (templates/chat.html).
   vm.runInContext(readFileSync(new URL('../../static/js/shared/components/button.js', import.meta.url), 'utf8'), context);
   vm.runInContext(readFileSync(new URL('../../static/js/icon-set.js', import.meta.url), 'utf8'), context);
-  vm.runInContext(readFileSync(new URL('../../static/js/chat/decisions/interview.js', import.meta.url), 'utf8'), context);
+  for (const file of ['interview-owners.js', 'interview.js']) vm.runInContext(readFileSync(new URL('../../static/js/chat/decisions/' + file, import.meta.url), 'utf8'), context);
   const dock = node('section');
   const api = context.AgentFactoryChat.interview({ state, dock,
     indexedTimeline: () => ({ positions: new Map([[event.id, 0]]) }),

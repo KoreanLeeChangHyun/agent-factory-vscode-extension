@@ -215,8 +215,9 @@ async function readRecordedContextUsage(client: ClientCore, agentId: string, run
     };
     // Limits are account-wide, so they are reported even before the run records context tokens.
     const limits = typeof state?.provider === "string" ? accountLimits(state.provider, windows) : undefined;
-    if (usedTokens === undefined || contextWindowTokens === undefined) return { limits };
-    return { usage: { usedTokens, contextWindowTokens, ...windows }, limits };
+    if (usedTokens === undefined) return { limits };
+    // A provider that reports no window (Antigravity, design-main-chat 28.2) still shows its size; 0 is "unknown".
+    return { usage: { usedTokens, contextWindowTokens: contextWindowTokens ?? 0, ...windows }, limits };
   } catch {
     return {};
   }

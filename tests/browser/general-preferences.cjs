@@ -34,7 +34,7 @@ async function checkGeneralPreferences(page) {
     assert.equal(await panel.evaluate(el => el.scrollWidth > el.clientWidth + 1), false);
     const first = await page.locator('#ui-language').boundingBox();
     const startup = await page.locator('#general-startup').boundingBox();
-    const permissions = await page.locator('[data-setting="permissions"]').boundingBox();
+    const permissions = await page.locator('[data-setting="docs-audit"]').boundingBox();
     assert.ok(first.y < startup.y && startup.y < permissions.y);
     assert.ok(Math.abs(first.x - startup.x) < 1 && Math.abs(first.x - permissions.x) < 1);
     const sound = page.locator('[data-general-setting="notifySound"]');

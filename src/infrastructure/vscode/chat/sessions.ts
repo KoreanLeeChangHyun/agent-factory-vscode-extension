@@ -19,13 +19,14 @@ import type { LedgerCommand } from "../../../modules/chat-queue/index";
 import { switchNotice, type SwitchedSend } from "../../../modules/composer-settings/index";
 import { pluginRouter, type ConductorRouter } from "../../../modules/conductor/index";
 import type * as MessagesTypes from "../../../protocol/messages";
-import type * as AgentClientTypes from "../../agent-factory/runtime/client/agent-client";
 import type { AgentRuntimeClient, ChildAgentSession } from "../../agent-factory/runtime/client/agent-client";
 import { createLoadingWebviewPanel } from "../webview-loading";
 import { imageMediaType } from "./chat-attachments";
 import type { ManagedPanel } from "./panels/managed-panel";
 import type { PanelHost } from "./panels/panel-host";
 import type { ChatCenters } from "./panels/control-center";
+import { executionModeForPermission } from "../../../common/permission-modes";
+import { panelPermissionMode } from "./permissions/permission-mode";
 
 const hostLog = diagnostics("host.chat");
 
@@ -87,6 +88,7 @@ export class PanelSessions {
             weeklyResetsAt: undefined, fiveHourResetsAt: undefined };
           this.host.rememberAgent(managed.state);
           void this.host.post(managed.panel, { type: "execution.updated", mode: managed.executionMode ?? this.host.defaultExecutionMode() });
+          void this.host.post(managed.panel, { type: "permission.updated", mode: panelPermissionMode(managed) });
           void this.host.post(managed.panel, { type: "session.bound", agentId });
           this.host.scheduleAgentList(managed, true);
         },
@@ -140,6 +142,14 @@ export class PanelSessions {
         onInterviewQuestion: (question, runId) => {
           this.host.general.notifyRun(managed, "decision", `${runId}:${question.id}`);
           void this.host.post(managed.panel, { type: "interview.question", question, runId });
+        },
+        onPermission: (event, runId) => {
+          if (event.kind === "request") this.host.general.notifyRun(managed, "decision", `${runId}:${event.request.id}`);
+          if (event.kind === "mode") managed.permissionMode = event.mode;
+          void this.host.post(managed.panel, { type: "permission.event", event, runId });
+        },
+        onTodos: (todos, runId) => {
+          void this.host.post(managed.panel, { type: "run.todos", runId, ...(managed.state.agentId ? { agentId: managed.state.agentId } : {}), ...todos });
         },
         onDecision: (runId, canApprove, approval) => {
           controllerLog.info("decision.pending", { panelId: managed.state.panelId, agentId: managed.state.agentId, runId, canApprove, irreversible: approval?.irreversible?.length });
@@ -290,6 +300,7 @@ export class PanelSessions {
       managed.runtimeClient = connection.client;
       managed.executionMode = undefined;
       managed.executionModeExplicit = false;
+      managed.permissionMode = undefined;
       managed.state = {
         ...managed.state, agentId, conversationId: selectedSession.conversationId,
         contextUsedTokens: undefined, contextWindowTokens: undefined, weeklyUsedPercent: undefined, fiveHourUsedPercent: undefined,
@@ -309,6 +320,7 @@ export class PanelSessions {
       const capabilities = await connection.client.capabilities(agentId);
       if (managed.disposed) return;
       await this.host.post(managed.panel, { type: "capabilities.updated", capabilities });
+      await this.host.post(managed.panel, { type: "permission.updated", mode: panelPermissionMode(managed, capabilities.permissionMode) });
       if (managed.disposed) return;
       await this.host.post(managed.panel, { type: "execution.updated", mode: capabilities.executionMode });
       if (managed.disposed) return;
@@ -440,6 +452,11 @@ export class PanelSessions {
       executionMode = execution.agentPermissions.main;
       executionModeExplicit = true;
     }
+    // A message's permission mode decides its sandbox ceiling (design-main-chat 26.2), also for a queued message.
+    if ((managed.state.role ?? "main") === "main" && execution.permissionMode) {
+      executionMode = executionModeForPermission(execution.permissionMode);
+      executionModeExplicit = true;
+    }
     const goalMode = (managed.state.role ?? "main") === "main" && execution.taskMode !== "verification" && execution.goal;
     const goalObjective = goalMode ? text.trim() : undefined;
     if (goalMode && (!goalObjective)) {
@@ -487,6 +504,8 @@ export class PanelSessions {
       agentPermissions: execution.agentPermissions,
       // Only Main delegates; a message sent before the stored toggle loaded falls back to it.
       ...((managed.state.role ?? "main") === "main" ? { workIsolation: execution.workIsolation ?? this.host.workUnits.workIsolation() } : {}),
+      ...((managed.state.role ?? "main") === "main" && execution.permissionMode ? { permissionMode: execution.permissionMode } : {}),
+      ...((managed.state.role ?? "main") === "main" && execution.outputStyle ? { outputStyle: execution.outputStyle } : {}),
       reasoningEffort: execution.reasoningEffort,
       fast: execution.fast,
       goalMode,
@@ -665,18 +684,6 @@ export class PanelSessions {
         text: error instanceof Error ? error.message : String(error)
       });
     }
-  }
-
-  public async selectExecutionMode(
-    managed: ManagedPanel,
-    mode: AgentClientTypes.ExecutionMode
-  ): Promise<void> {
-    if (managed.controller?.running || (managed.state.role ?? "main") !== "main") return;
-    managed.executionMode = mode;
-    managed.executionModeExplicit = true;
-    await vscode.workspace.getConfiguration("agentFactory.mainChat").update("executionMode", mode,
-      vscode.ConfigurationTarget.Global);
-    await this.host.post(managed.panel, { type: "execution.updated", mode });
   }
 
   /**

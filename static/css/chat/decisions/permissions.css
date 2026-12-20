@@ -1,0 +1,38 @@
+/* Permission mode control and approval/plan cards (static/js/chat/decisions/permissions.js, design-main-chat 26). Neutral card
+   surface and theme tokens only: no coloured borders, no folds. */
+.permission-mode-control { position: relative; }
+.permission-mode-control[hidden] { display: none; }
+.permission-mode-menu {
+  min-width: 220px;
+  border: 1px solid var(--af-menu-border);
+  border-radius: var(--af-control-radius);
+  color: var(--af-menu-foreground);
+  background: var(--af-menu-background);
+  box-shadow: var(--af-menu-shadow); }
+.permission-mode-menu[hidden] { display: none; }
+/* The composer is an isolated layer under the run-status line (z-index 3); lift it while the menu is open so the line
+   does not paint over the menu. */
+.composer:has(.permission-mode-menu:not([hidden])) { z-index: 4; }
+.permission-mode-option { display: flex; align-items: center; gap: var(--af-space-1); }
+.permission-mode-option > button { flex: 1; }
+.permission-mode-option > button[aria-checked="true"] { font-weight: 600; }
+.permission-mode-option > button:disabled { opacity: var(--af-disabled-opacity); cursor: default; }
+.permission-mode-option > button:disabled:hover { color: inherit; background: transparent; }
+
+.permission-card {
+  display: grid;
+  gap: var(--af-space-2);
+  padding: var(--af-space-2) var(--af-space-3);
+  border: 1px solid var(--af-card-border);
+  border-radius: var(--af-card-radius);
+  background: var(--af-card-background); }
+.permission-card p { margin: 0; }
+.permission-card-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--af-space-2); }
+.permission-card-agent,
+.permission-card-tool { color: var(--af-muted); }
+.permission-card-target { display: block; overflow-wrap: anywhere; white-space: pre-wrap; }
+.permission-card-diff { max-height: 240px; margin: 0; overflow: auto; font-size: .92em; }
+.permission-card-plan { min-width: 0; }
+.permission-card-feedback { width: 100%; resize: vertical; }
+.permission-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--af-space-2); }
+.permission-card-decision { color: var(--af-muted); }

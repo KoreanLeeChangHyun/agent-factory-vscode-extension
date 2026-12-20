@@ -450,7 +450,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         chatSyntax.syntaxRevision, uiLocale(), sessionContinuation, threadInfo?.kind, threadInfo?.rootId,
         event.images ? JSON.stringify(event.images) : null,
         event.presentation ? JSON.stringify([state.pendingDecisionRunId, state.pendingDecisionCanApprove, state.pendingDecisionApproval, state.decisionSubmitting, state.running, state.runtimeAvailable]) : null,
-        chatConductorUi.key?.(event),
+        chatConductorUi.key?.(event), host.chatPermissions?.key(event),
         event.type === "user" ? chatOutputPresenter.flowKey(event.id, event.submission?.runId) : null,
         event.type === "user" ? JSON.stringify([chatSessionTabs.detail?.(state.messageRoutes[event.id]?.agentId), chatSessionTabs.choices?.(state.messageRoutes[event.id]?.agentId)?.map(choice => choice.number)]) : null,
         event.type === "assistant" ? assistantContext : null,
@@ -499,7 +499,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         });
       }
       const message = document.createElement("article");
-      message.className = "message message-" + (event.type === "interview" ? "assistant" : event.type);
+      message.className = "message message-" + (event.type === "interview" || event.type === "permission" || event.type === "todos" ? "assistant" : event.type);
       message.dataset.id = event.id;
       if (shifting || host.timelineEndId) chatWindow.mounts.add(message);
       if (!existing && arrivals && arrivals <= 3 && event.type !== "user" && !messageViewStates.has(event.id)) {
@@ -577,6 +577,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         const label = document.createElement("span");
         label.textContent = event.text;
         content.append(indicator, label);
+        if (event.compactionRecord) host.chatComposerInput?.renderCompactionRecord(content, event, (node, text) => chatMarkdown.renderAssistantText(node, text, "final"));
       } else if (event.type === "notice") {
         message.dataset.level = event.level || "info";
         const mark = document.createElement("span");
@@ -618,6 +619,10 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         chatInterview.renderStructuredInterview(content, event);
       } else if (event.type === "conductor") {
         chatConductorUi.renderEntry(content, event);
+      } else if (event.type === "side") {
+        host.chatComposerInput?.renderSideQuestion(content, event, (node, text) => chatMarkdown.renderAssistantText(node, text, "final"));
+      } else if (event.type === "permission" || event.type === "todos") {
+        host.chatPermissions?.renderEntry(content, event, (node, text) => chatMarkdown.renderAssistantText(node, text, "final"));
       } else if (event.type === "assistant") {
         renderAssistantContent(content, event);
         // A final answer's time sits with its copy action, at the answer's top right.

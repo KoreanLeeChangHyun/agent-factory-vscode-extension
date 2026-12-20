@@ -10,7 +10,7 @@ globalThis.AgentFactoryChat.composer = function (host) {
   const {
     state, t, vscode, prompt, inputFeedback, chatBlockComments,
     chatSessionTabs, chatSessionMentions, chatOwnerTarget, chatUserShell, chatInterview, chatWorkUnits, chatConductorUi, chatEvidence,
-    chatAgentSettings, chatSecureInput,
+    chatAgentSettings, chatSecureInput, chatComposerInput,
     taskModeNames, enterAction, currentCapabilities, singleSettings, workIsolationActive, appendNotice, secureMessage,
     createId, saveComposerSettings, renderAll, resizePrompt, persist
   } = host;
@@ -104,6 +104,9 @@ globalThis.AgentFactoryChat.composer = function (host) {
   }
 
   function submit(action = "direct", workflow = "normal", asGoal = false, choiceAnswer = null, docsAudit = false, intentAnswer = undefined, interviewAnswer = undefined) {
+    // "/clear", "/compact" … run in the chat instead of reaching the provider, as Claude Code runs them (design-main-chat 27.1).
+    if (choiceAnswer === null && !docsAudit && intentAnswer === undefined && !asGoal && !submit.fanout && !submit.resendTo
+      && chatComposerInput?.intercept?.(prompt.value)) return;
     if (choiceAnswer === null && !docsAudit && intentAnswer === undefined && !asGoal && !submit.fanout && !submit.resendTo && !submit.targetHeld
       && !chatSessionTabs.room?.() && chatOwnerTarget?.directive?.(prompt.value)) return holdTarget(action, workflow);
     // The owners' room composer speaks to every owner (Human 2026-11-16: "공지는 필요 없고 전체 멘션이 필요한거라"): a
@@ -208,6 +211,9 @@ globalThis.AgentFactoryChat.composer = function (host) {
         agentModels: state.role === "main" ? chatAgentSettings.effectiveChatModels() : undefined,
         agentPermissions: state.role === "main" ? Object.fromEntries(["main", "work", "verification"].map(role => [role, state.executionMode || "cli-default"])) : undefined,
         ...(state.role === "main" ? { workIsolation: workIsolationActive() } : {}),
+        // The chat's permission mode is fixed with the message, so a queued message keeps the mode it was sent in.
+        ...(docsAudit || typeof host.chatPermissions?.executionField !== "function" ? {} : host.chatPermissions.executionField()),
+        ...(docsAudit ? {} : chatComposerInput?.executionField?.() || {}),
         // Preserve an explicit selection so the host can reject an unavailable
         // provider instead of silently falling back to another model. A direct message in performer mode works with
         // the performer (direct) settings; delegating actions keep the Conductor's. The values are fixed here, so a

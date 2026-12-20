@@ -9,7 +9,7 @@ import type { WorkProfile } from "../../../../common/types/agent-models";
 /** Activity details inside a RunUpdate, whose own `kind` is the update discriminant. */
 export type ActivityDetails = Omit<ProtocolActivityDetails, "kind"> & { readonly activityKind?: ActivityKind };
 
-export const COMPACTION_STATUSES = ["compacted", "busy", "unsupported", "no-conversation"] as const;
+export const COMPACTION_STATUSES = ["compacted", "busy", "unsupported", "unsupported-instructions", "no-conversation"] as const;
 
 /** The runtime's answer to compacting one session's conversation now (`exec.py compact-conversation`). */
 export interface ConversationCompaction {
@@ -20,6 +20,11 @@ export interface ConversationCompaction {
   readonly before?: { readonly usedTokens: number; readonly contextWindowTokens?: number };
   readonly after?: { readonly usedTokens: number; readonly contextWindowTokens?: number };
   readonly compactedAt?: string;
+  /** How it compacted (design-main-chat 28.3): in place, or continuing in a new provider conversation from a summary. */
+  readonly mode?: "in-place" | "continue";
+  readonly instructions?: string;
+  /** The provider's summary of the compacted conversation, when it shows one. */
+  readonly summary?: string;
 }
 
 export interface ContextUsage {
@@ -104,6 +109,9 @@ export type RunUpdate =
   | { readonly kind: "generatedImage"; readonly image: GeneratedImageTypes.GeneratedImage }
   | { readonly kind: "contextObservation"; readonly observation: ContextObservation }
   | { readonly kind: "interviewQuestion"; readonly question: BusinessModeTypes.InterviewQuestion }
+  | { readonly kind: "permission"; readonly event: import("../../../../common/permission-modes").PermissionEvent }
+  /** The run's task list as the provider last wrote it (design-main-chat 29.2). */
+  | { readonly kind: "todos"; readonly items: readonly import("../../../../protocol/features/run-review").TodoItem[]; readonly completed: number; readonly total: number }
   | { readonly kind: "commentary"; readonly text: string }
   /** Live preview of text still being generated; the complete commentary or final result supersedes it. */
   | { readonly kind: "delta"; readonly stream: "commentary" | "final"; readonly id: string; readonly text: string }

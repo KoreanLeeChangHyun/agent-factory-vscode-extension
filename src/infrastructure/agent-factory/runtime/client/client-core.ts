@@ -27,8 +27,20 @@ export interface Capabilities {
   readonly submit: ExecutionCapabilities;
   readonly send: ExecutionCapabilities;
   readonly executionMode?: "read-only" | "workspace-write" | "danger-full-access" | "bypass";
-  /** Whether the provider compacts a conversation in place (`compact-conversation`); absent on older runtimes. */
+  /** Whether the provider compacts a conversation (`compact-conversation`); absent on older runtimes. */
   readonly compact?: boolean;
+  /** How it compacts and whether it reports its context window (design-main-chat 28.6); absent on older runtimes. */
+  readonly compaction?: import("../../../../common/compaction-capability").CompactionCapability;
+  /** Permission modes, approval cards and plan review the provider supports (design-main-chat 26.3); absent on older runtimes. */
+  readonly permissions?: import("../../../../common/permission-modes").PermissionCapability;
+  /** The mode the chat session last ran with. */
+  readonly permissionMode?: import("../../../../common/permission-modes").PermissionMode;
+  /** The provider's Skills and commands, "@" file references and image limits (design-main-chat 27.6); absent on older runtimes. */
+  readonly input?: import("../../../../common/input-capability").InputCapability;
+  /** Output styles, recaps and side questions (design-main-chat 31.7); absent on older runtimes. */
+  readonly outputStyles?: import("../../../../common/input-capability").SessionCommandsCapability["outputStyles"];
+  readonly sessionRecap?: import("../../../../common/input-capability").SessionCommandsCapability["sessionRecap"];
+  readonly sideQuestions?: import("../../../../common/input-capability").SessionCommandsCapability["sideQuestions"];
 }
 
 /** A run as a child agent's card shows it: its state's display fields, card evidence and live progress key. */
@@ -40,6 +52,10 @@ export interface LatestRunInfo {
   readonly planProgress?: PlanProgress; readonly activity?: string; readonly progressKey?: string;
   /** The run's last few actions, oldest first, for the helper dock's detail (helper UI 2026-12-06). */
   readonly recentActivities?: readonly RecentActivity[];
+  /** A running helper's approval and plan requests still waiting for the Human (design-main-chat 26.6). */
+  readonly pendingPermissions?: readonly import("../../../../common/permission-modes").PermissionRequest[];
+  /** The helper run's task list as its provider last wrote it (design-main-chat 29.2). */
+  readonly todos?: readonly import("../../../../protocol/features/run-review").TodoItem[];
 }
 
 /** One action of a run as the helper dock lists it: the session view's row and when this host first saw it (absent for
@@ -51,6 +67,10 @@ export interface ChildProjection {
   seq: number;
   progressKey: string;
   readonly activities: Map<string, { order: number; activity?: TeamActivity; at?: string }>;
+  /** Open approval requests by id; a resolved one is removed. */
+  readonly permissions?: Map<string, import("../../../../common/permission-modes").PermissionRequest>;
+  /** The latest task list of the run (design-main-chat 29.2). */
+  todos?: readonly import("../../../../protocol/features/run-review").TodoItem[];
 }
 
 /*
@@ -265,7 +285,7 @@ export class ClientState {
   public readonly workflowSnapshots = new Map<string, { readonly signature: string; readonly observedAt: number; readonly snapshot: Record<string, unknown> }>();
   /** Each followed child run's progress over its events snapshot (`<agent>/<run>`). */
   public readonly childProjections = new Map<string, ChildProjection>();
-  public readonly childProjectionReads = new Map<string, Promise<{ activity?: TeamActivity; progressKey: string; recent: readonly RecentActivity[] }>>();
+  public readonly childProjectionReads = new Map<string, Promise<{ activity?: TeamActivity; progressKey: string; recent: readonly RecentActivity[]; permissions: readonly import("../../../../common/permission-modes").PermissionRequest[] }>>();
   /** Each followed run's own result path (`<agent>/<run>`), which never changes. */
   public readonly resultPaths = new Map<string, string>();
   public locationPromise?: Promise<RuntimeLocation>;

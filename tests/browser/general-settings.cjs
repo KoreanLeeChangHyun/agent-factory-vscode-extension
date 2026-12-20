@@ -23,8 +23,8 @@ async function checkGeneralSettings(page) {
   await page.locator('#settings-tab-general').click();
   await page.locator('#ui-language').selectOption('ko');
   assert.equal(await page.locator('#settings-tab-keyboard').isVisible(), true);
-  await page.locator('[data-setting="permissions"]').selectOption('workspace-write');
-  assert.equal(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'execution.select').at(-1).mode), 'workspace-write');
+  // The former execution permission select is the composer's permission mode (design-main-chat 26).
+  assert.equal(await page.locator('[data-setting="permissions"]').count(), 0);
   assert.equal(await page.locator('#prompt').inputValue(), 'Settings 원문 유지');
   assert.deepEqual(await page.locator('.message-user, .message-assistant .markdown-body').allTextContents(), conversation);
   await page.keyboard.press('Escape');

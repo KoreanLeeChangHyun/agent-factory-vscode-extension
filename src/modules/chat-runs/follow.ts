@@ -67,6 +67,10 @@ export async function followRun(host: RunFollowHost, agentId: string, runId: str
         output.image(runId, update.image);
       } else if (update.kind === "interviewQuestion") {
         events.onInterviewQuestion?.(update.question, runId);
+      } else if (update.kind === "permission") {
+        events.onPermission?.(update.event, runId);
+      } else if (update.kind === "todos") {
+        events.onTodos?.({ items: update.items, completed: update.completed, total: update.total }, runId);
       } else if (update.kind === "commentary") {
         if (update.text.trim() && update.text !== lastCommentary) {
           if (events.onOutput) output.progress(runId, update.text);

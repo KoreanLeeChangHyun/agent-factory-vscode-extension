@@ -94,8 +94,9 @@ export async function resetConversation(client: ClientCore, agentId: string): Pr
   return { conversationId: document.conversationId, startedAt: document.startedAt };
 }
 
-export async function compactConversation(client: ClientCore, agentId: string): Promise<ConversationCompaction> {
-  const document = await client.command(["compact-conversation", "--project-root", client.projectRoot, "--agent", agentId]);
+export async function compactConversation(client: ClientCore, agentId: string, instructions?: string): Promise<ConversationCompaction> {
+  const document = await client.command(["compact-conversation", "--project-root", client.projectRoot, "--agent", agentId,
+    ...(instructions ? ["--instructions", instructions] : [])]);
   const status = String(document.status);
   if (document.kind !== "conversation-compaction" || document.agentId !== agentId || !COMPACTION_STATUSES.includes(status as ConversationCompaction["status"])) {
     throw new Error(localize("sessionTabs.compact.invalid"));
@@ -108,7 +109,10 @@ export async function compactConversation(client: ClientCore, agentId: string): 
   if (status === "compacted") client.state.contextUsageSnapshots.clear();
   return { status: status as ConversationCompaction["status"], ...(typeof document.provider === "string" ? { provider: document.provider } : {}),
     ...(typeof document.reason === "string" ? { reason: document.reason } : {}), ...(before ? { before } : {}), ...(after ? { after } : {}),
-    ...(typeof document.compactedAt === "string" ? { compactedAt: document.compactedAt } : {}) };
+    ...(typeof document.compactedAt === "string" ? { compactedAt: document.compactedAt } : {}),
+    ...(document.mode === "in-place" || document.mode === "continue" ? { mode: document.mode } : {}),
+    ...(typeof document.instructions === "string" && document.instructions ? { instructions: document.instructions } : {}),
+    ...(typeof document.summary === "string" && document.summary ? { summary: document.summary } : {}) };
 }
 
 /** The session's last compaction of its current provider session (the plugin's `compactedContext`). */

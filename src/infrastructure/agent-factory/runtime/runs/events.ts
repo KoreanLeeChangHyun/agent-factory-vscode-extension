@@ -10,6 +10,8 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { localize } from "../../../../common/localization";
 import { open as openFile, readdir, realpath, stat } from "node:fs/promises";
 import { parseInterviewQuestion } from "../../../../common/types/business-mode";
+import { readPermissionEvent } from "../../../../common/permission-modes";
+import { readTodoItems } from "../../../../protocol/features/run-review";
 import { readRecord, readRecordOrUndefined } from "../records/records";
 import { runBoundedProcess } from "../records/process";
 import type { ScreenEvent } from "../../../../common/types/screen-snapshot";
@@ -52,6 +54,14 @@ export async function screenEventUpdates(event: ScreenEvent, projectRoot: string
   if (event.type === "image") {
     const image = imageOf(event);
     return image ? [{ kind: "generatedImage", image }] : [];
+  }
+  const permission = readPermissionEvent(event);
+  if (permission) return [{ kind: "permission", event: permission }];
+  if (event.type === "plan") {
+    // The provider's task list (design-main-chat 29.2); a count-only event of an older plugin shows no list.
+    const items = readTodoItems(event.items);
+    return items && Number.isSafeInteger(event.completed) && Number.isSafeInteger(event.total)
+      ? [{ kind: "todos", items, completed: event.completed as number, total: event.total as number }] : [];
   }
   const provider = providerEvent(event);
   return provider ? eventUpdates(provider, projectRoot, ownResultPath, true) : [];
@@ -134,6 +144,15 @@ async function eventUpdates(event: Record<string, unknown>, projectRoot: string,
       itemId ? activityUpdate(itemId, "tool", completed ? "completed" : "started", text, undefined, localize("ui.context.compaction")) : undefined,
       statusUpdate(text)
     );
+  }
+  // A hook the provider ran (design-main-chat 30.1): its event, whether it let the step go on, and what it printed.
+  if (item.type === "hook_run" && itemId) {
+    const outcome = ["blocked", "failed", "stopped"].includes(String(item.outcome)) ? String(item.outcome) : "success";
+    const name = typeof item.name === "string" && item.name ? " · " + item.name : "";
+    const exitCode = typeof item.exitCode === "number" && Number.isInteger(item.exitCode) && item.exitCode !== 0 ? { exitCode: item.exitCode } : {};
+    return [activityUpdate(itemId, "tool", outcome === "blocked" || outcome === "failed" ? "failed" : "completed", localize("ui.hook.run." + outcome) + name,
+      undefined, "Hook · " + (typeof item.event === "string" && item.event ? item.event : "?"), typeof item.output === "string" ? truncate(item.output, 32768) : undefined,
+      { ...durationDetails(item.durationMs), ...exitCode })];
   }
   if (item.type === "command_execution") {
     if (typeof item.command === "string" && (!completed || item.exit_code === 0)) {

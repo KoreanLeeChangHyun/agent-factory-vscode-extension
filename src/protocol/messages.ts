@@ -43,6 +43,10 @@ export type { ConductorOwnerMarks } from "./features/conductor";
 import type * as BotsFeature from "./features/bots";
 import type * as NotesFeature from "./features/notes";
 import type * as BrokersFeature from "./features/brokers";
+import type * as PermissionsFeature from "./features/permissions";
+import type * as RunReviewFeature from "./features/run-review";
+import type * as SideQuestionFeature from "./features/chat";
+import type * as ProviderExtensionsFeature from "./features/composer-settings";
 import type * as DeployFeature from "./features/deploy";
 import type * as AttachmentsFeature from "./features/chat";
 import type * as OwnersFeature from "./features/work-chat";
@@ -73,6 +77,10 @@ export type ClientMessage =
   | AttachmentsFeature.AttachmentsClientMessage
   | DeployFeature.DeployClientMessage
   | BrokersFeature.BrokersClientMessage
+  | PermissionsFeature.PermissionsClientMessage
+  | RunReviewFeature.RunReviewClientMessage
+  | SideQuestionFeature.SideQuestionClientMessage
+  | ProviderExtensionsFeature.ProviderExtensionsClientMessage
   | NotesFeature.NotesClientMessage
   | BotsFeature.BotsClientMessage
   | WorkChatTypes.WorkChatRequest
@@ -109,7 +117,6 @@ export type ClientMessage =
   /** Development test bridge only: the chat webview's answer to debug.input or debug.snapshot.request. */
   | { readonly type: "debug.report"; readonly requestId: string; readonly kind: "input" | "snapshot" | "capture"; readonly payload: Readonly<Record<string, unknown>> }
   | { readonly type: "chat.status"; readonly ids: readonly string[]; readonly retry?: boolean; readonly pendingRequests?: readonly Extract<ClientMessage, { type: "chat.send" }>[] }
-  | { readonly type: "execution.select"; readonly mode: AgentRuntimeTypes.ExecutionMode }
   | { readonly type: "message.copy"; readonly text: string }
   /** Fork the conversation after this run into a new chat (contract WC-cli-feature-parity F04). */
   | { readonly type: "chat.fork"; readonly runId: string; readonly agentId?: string }
@@ -137,6 +144,10 @@ export type ClientMessage =
   readonly agentPermissions?: AgentPermissions;
         /** The project's Work isolation toggle when the message was sent. */
         readonly workIsolation?: boolean;
+        /** The chat's permission mode when the message was sent (design-main-chat 26); queued messages keep it. */
+        readonly permissionMode?: import("../common/permission-modes").PermissionMode;
+        /** The chat's output style when the message was sent (design-main-chat 31.2); helpers run in it too. */
+        readonly outputStyle?: string;
         readonly reasoningEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max";
         readonly fast: boolean;
         readonly goal: boolean;
@@ -184,6 +195,9 @@ export type ClientMessage =
   | { readonly type: "queue.sendNow"; readonly id: string }
   | { readonly type: "run.cancel" }
   | { readonly type: "conversation.clear" }
+  /** Composer "/compact" and "@" (design-main-chat 27.6): compact the single's conversation, list the workspace files. */
+  | { readonly type: "conversation.compact"; readonly instructions?: string }
+  | { readonly type: "fileReferences.list" }
   | { readonly type: "sessions.request" }
   | { readonly type: "models.request" }
   | { readonly type: "usage.refresh" }
@@ -238,6 +252,10 @@ export type HostMessage =
   | AttachmentsFeature.AttachmentsHostMessage
   | DeployFeature.DeployHostMessage
   | BrokersFeature.BrokersHostMessage
+  | PermissionsFeature.PermissionsHostMessage
+  | RunReviewFeature.RunReviewHostMessage
+  | SideQuestionFeature.SideQuestionHostMessage
+  | ProviderExtensionsFeature.ProviderExtensionsHostMessage
   | NotesFeature.NotesHostMessage
   | BotsFeature.BotsHostMessage
   | WorkChatTypes.WorkChatResponse
@@ -407,6 +425,9 @@ export type HostMessage =
     }
   | { readonly type: "conversation.clearing"; readonly busy: boolean }
   | { readonly type: "conversation.cleared"; readonly conversationId: string }
+  | { readonly type: "conversation.compacted"; readonly status: string; readonly reason?: string; readonly before?: number; readonly after?: number;
+      readonly contextWindow?: number; readonly mode?: "in-place" | "continue"; readonly instructions?: string; readonly summary?: string }
+  | { readonly type: "fileReferences.result"; readonly files: readonly string[]; readonly directories: readonly string[]; readonly error?: string }
   /** The chat's primary session started a new conversation by itself; the timeline stays and later pages read under it. */
   | { readonly type: "conversation.rebound"; readonly agentId: string; readonly conversationId: string }
   | { readonly type: "conversations.list"; readonly conversations: readonly AgentRuntimeTypes.SavedConversation[]; readonly error?: string }

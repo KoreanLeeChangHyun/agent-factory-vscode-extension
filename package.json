@@ -461,9 +461,30 @@
           "default": "",
           "description": "%agentFactory.mainChat.runtimeExecPath.description%"
         },
+        "agentFactory.mainChat.permissionMode": {
+          "type": "string",
+          "scope": "machine",
+          "enum": [
+            "default",
+            "acceptEdits",
+            "plan",
+            "auto",
+            "bypassPermissions"
+          ],
+          "default": "default",
+          "enumDescriptions": [
+            "%agentFactory.mainChat.permissionMode.enum.0%",
+            "%agentFactory.mainChat.permissionMode.enum.1%",
+            "%agentFactory.mainChat.permissionMode.enum.2%",
+            "%agentFactory.mainChat.permissionMode.enum.3%",
+            "%agentFactory.mainChat.permissionMode.enum.4%"
+          ],
+          "description": "%agentFactory.mainChat.permissionMode.description%"
+        },
         "agentFactory.mainChat.executionMode": {
           "type": "string",
           "scope": "machine",
+          "deprecationMessage": "%agentFactory.mainChat.executionMode.deprecated%",
           "enum": [
             "cli-default",
             "workspace-write",
@@ -723,7 +744,7 @@
     "@shikijs/themes": "^4.4.3",
     "@types/node": "^22.10.5",
     "@types/vscode": "^1.96.0",
-    "@vscode/vsce": "2.32.0",
+    "@vscode/vsce": "4.1.1",
     "esbuild": "^0.24.2",
     "eslint": "^10.12.0",
     "eslint-plugin-sonarjs": "^4.2.2",
@@ -755,7 +776,11 @@
     "project": [
       "src/**/*.ts"
     ],
-    "ignoreDependencies": ["markdown-it", "katex", "mermaid"]
+    "ignoreDependencies": [
+      "markdown-it",
+      "katex",
+      "mermaid"
+    ]
   },
   "madge": {
     "detectiveOptions": {

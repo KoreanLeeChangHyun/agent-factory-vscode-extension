@@ -4,10 +4,14 @@
  * that carry long messages, document selections and images.
  */
 import { constants as fsConstants } from "node:fs";
-import { mkdtemp, open as openFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, open as openFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { localize } from "../../../../common/localization";
+import { isPermissionMode, readPermissionCapability } from "../../../../common/permission-modes";
+import { imageRuleViolation, readInputCapability } from "../../../../common/input-capability";
+import { readCompactionCapability } from "../../../../common/compaction-capability";
+import { readSessionCommandsCapability } from "../../../../common/input-capability";
 import { DISPATCH_ID, TASK_MODES, refusedBeforeSend, type ExecutionCapabilities, type ExecutionOptions, type TaskMode } from "../../../../common/types/agent-runtime";
 import { secureValuesGuidance, sharedNotesGuidance } from "../../../../modules/timeline";
 import { noteHandoffEnvironment } from "../../../vscode/brokers/note-broker";
@@ -65,8 +69,20 @@ async function readCapabilities(client: ClientCore, agentId?: string, model?: st
     submit: read(document.submit), send: read(document.send),
     ...(document.executionMode === "read-only" || document.executionMode === "workspace-write" || document.executionMode === "danger-full-access" || document.executionMode === "bypass"
       ? { executionMode: document.executionMode } : {}),
-    ...(typeof readRecordOrUndefined(document.compact)?.supported === "boolean" ? { compact: readRecordOrUndefined(document.compact)!.supported as boolean } : {})
+    ...(readPermissionCapability(document.permissions) ? { permissions: readPermissionCapability(document.permissions) } : {}),
+    ...(isPermissionMode(document.permissionMode) ? { permissionMode: document.permissionMode } : {}),
+    ...(readInputCapability(document.input) ? { input: readInputCapability(document.input) } : {}),
+    ...(typeof readRecordOrUndefined(document.compact)?.supported === "boolean" ? { compact: readRecordOrUndefined(document.compact)!.supported as boolean } : {}),
+    ...(readCompactionCapability(document.compact, document.context) ? { compaction: readCompactionCapability(document.compact, document.context) } : {}),
+    ...readSessionCommandsCapability(document)
   };
+}
+
+/** A permission mode reaches only a runtime whose provider takes it (capability `permissions`, design-main-chat 26.3). */
+async function checkPermissionMode(client: ClientCore, execution: ExecutionOptions, agentId?: string): Promise<void> {
+  if (!execution.permissionMode) return;
+  const capability = (await client.capabilities(agentId, execution.model)).permissions;
+  if (!capability?.modes.includes(execution.permissionMode)) throw refusedBeforeSend(localize("permission.mode.unsupported"));
 }
 
 export async function checkedExecution(client: ClientCore, command: "submit" | "send", execution: ExecutionOptions, agentId?: string, hasImages = false): Promise<string[]> {
@@ -77,6 +93,7 @@ export async function checkedExecution(client: ClientCore, command: "submit" | "
   }
   if (agentId && supported.worktrees === true) client.state.worktreeAgents.add(agentId);
   else if (agentId) client.state.worktreeAgents.delete(agentId);
+  await checkPermissionMode(client, execution, agentId);
   if (execution.taskMode && !supported.taskModes?.includes(execution.taskMode)) {
     throw refusedBeforeSend(localize("ui.update.the.agent.factory.plugin.and.codex.to.versions.that.support.the.selected.task.mode"));
   }
@@ -135,8 +152,19 @@ export async function prepareComposerDispatch(client: ClientCore, method: "submi
     ...(method === "submit" ? ["--role", "main"] : []), "--dispatch-id", execution.composerDispatchId,
     ...executionPolicyArguments(execution.executionMode),
     ...await client.checkedExecution(method, execution, method === "send" ? agentId : undefined, images.length > 0)];
+  await checkImageRules(client, method === "send" ? agentId : undefined, execution.model, images);
   const prepared = await prepareInput(client, arguments_, message, true);
   return { agentId, arguments_, images, ...prepared };
+}
+
+/** The provider's image limits checked again when sending (the composer checks them as images are added). */
+async function checkImageRules(client: ClientCore, agentId: string | undefined, model: string | undefined, images: readonly RuntimeImageInput[]): Promise<void> {
+  if (images.length === 0) return;
+  const rules = (await client.capabilities(agentId, model)).input?.images;
+  if (!rules) return;
+  const measured = await Promise.all(images.map(async image => ({ mediaType: image.mediaType, size: (await stat(image.path)).size })));
+  const violation = imageRuleViolation(measured, rules);
+  if (violation) throw refusedBeforeSend(localize("composer.image.refused", localize(violation.key, ...violation.values)));
 }
 
 export async function dispatchPreparedComposer(client: ClientCore, prepared: PreparedComposerDispatch): Promise<RunAcceptance> {
@@ -181,7 +209,6 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
 export async function rawInputCommand(client: ClientCore, arguments_: string[], message: string, images: readonly RuntimeImageInput[]): Promise<Record<string, unknown>> {
   const contextIndex = arguments_.indexOf("--document-context-json");
   if (contextIndex < 0 && images.length === 0 && Buffer.byteLength(message, "utf8") <= 64 * 1024) return client.command([...arguments_, "--message", message]);
-  if (images.length > 8) throw new Error(localize("ui.you.can.attach.up.to.8.images"));
   // macOS /var and redirected Windows TEMP roots can be filesystem aliases.
   // The runtime rejects symlinks in caller paths; canonicalize our staging
   // root without weakening its validation of the contract or sibling images.

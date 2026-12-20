@@ -16,6 +16,7 @@ import { readGitBranch } from "../../work-units/git-branch";
 import type { ManagedPanel, RuntimeConnection } from "./managed-panel";
 import type { PanelHost } from "./panel-host";
 import { sessionMissing, type PanelSessions } from "../sessions";
+import { panelPermissionMode } from "../permissions/permission-mode";
 
 /** How often an open Main chat checks whether the project's periodic documents check is due. */
 const DOCS_AUDIT_CHECK_MS = 60 * 1000;
@@ -48,6 +49,7 @@ export class ChatViews {
     if (pendingSudo) await guard(() => this.host.post(managed.panel, pendingSudo));
     if (!managed.state.agentId) managed.executionMode ??= this.host.defaultExecutionMode();
     await guard(() => this.host.post(managed.panel, { type: "execution.updated", mode: managed.executionMode }));
+    if (!managed.state.agentId) await guard(() => this.host.post(managed.panel, { type: "permission.updated", mode: panelPermissionMode(managed) }));
     managed.themeReady = true;
     managed.themeSignature = undefined;
     await guard(() => this.refreshTheme(managed));
@@ -107,6 +109,7 @@ export class ChatViews {
     if (managed.state.agentId && !managed.executionMode) {
       await guard(() => this.host.post(managed.panel, { type: "execution.updated", mode: capabilities?.executionMode }));
     }
+    if (managed.state.agentId) await guard(() => this.host.post(managed.panel, { type: "permission.updated", mode: panelPermissionMode(managed, capabilities?.permissionMode) }));
     // The last schedule the plugin reported; the chat receives the current one when the plugin answers.
     const docsAudit = this.host.docsAudits.schedule(managed.state.projectRoot);
     void this.refreshDocsAudit(managed);

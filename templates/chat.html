@@ -20,9 +20,12 @@
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/helper-dock.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/composer.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/decisions/interview-dock.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/decisions/permissions.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/runs/run-glyph.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/timeline/stream.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/timeline/timeline.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/timeline/run-review.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/timeline/side-questions.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/welcome.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/settings.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/bot.css" />
@@ -202,6 +205,9 @@
           <div id="prompt-shortcut-menu" class="prompt-shortcut-menu" hidden></div>
           <div id="session-mention-menu" class="prompt-shortcut-menu session-mention-menu" hidden></div>
           <div id="secure-key-menu" class="prompt-shortcut-menu session-mention-menu secure-key-menu" hidden></div>
+          <div id="file-reference-menu" class="prompt-shortcut-menu session-mention-menu file-reference-menu" hidden></div>
+          <div id="extensions-menu" class="prompt-shortcut-menu session-mention-menu extensions-menu" hidden></div>
+          <div id="output-style-menu" class="prompt-shortcut-menu session-mention-menu output-style-menu" hidden></div>
           <div id="drop-overlay" class="drop-overlay" hidden>
             <strong data-i18n="ui.drop.files.or.folders.to.attach">Drop files or folders to attach</strong>
           </div>
@@ -286,6 +292,14 @@
                     </button>
                   </div>
                 </div>
+              </div>
+              <!-- The chat's permission mode (design-main-chat 26): Shift+Tab in the prompt cycles it (chat/decisions/permissions.js). -->
+              <div id="permission-mode-control" class="setting-control permission-mode-control" hidden>
+                <button id="permission-mode-button" class="setting-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="permission-mode-menu">
+                  <span id="permission-mode-label"></span>
+                  <svg class="chevron-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"></path></svg>
+                </button>
+                <div id="permission-mode-menu" class="setting-menu permission-mode-menu" role="menu" aria-label="Permission mode" data-i18n-aria-label="permission.mode.label" hidden></div>
               </div>
               <button id="orchestrate-mode-button" class="mode-button mode-switch-button" type="button" data-mode="conductor" title="Conductor mode · Click for performer mode" aria-label="Conductor mode · Click for performer mode" data-i18n-title="ui.orchestrate.mode.on" data-i18n-aria-label="ui.orchestrate.mode.on">
                 <span class="mode-switch-track" aria-hidden="true"><span class="mode-switch-segment" data-segment="conductor" data-i18n="ui.mode.conductor">Conductor</span><span class="mode-switch-segment" data-segment="performer" data-i18n="ui.mode.direct">Single</span></span>
@@ -626,6 +640,7 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/panels/history.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/image-converter.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/input-history.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/decisions/interview-owners.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/decisions/interview.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/timeline/markdown-stream.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/timeline/markdown.js"></script>
@@ -638,6 +653,10 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/queue/composer.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/queue/pending-queue.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/prompt-shortcuts.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/composer-settings/file-references.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/composer-settings/extensions-menu.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/composer-settings/session-commands.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/composer-settings/composer-input.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/composer-settings/dependencies.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/composer-settings/providers.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/test-environment.js"></script>
@@ -647,6 +666,10 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/settings-tab-order.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/seal-for-host.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/sudo.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/decisions/provider-questions.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/runs/todo-list.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/runs/run-changes.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/decisions/permissions.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/secure-input.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/secure-key-picker.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/host-dialog.js"></script>

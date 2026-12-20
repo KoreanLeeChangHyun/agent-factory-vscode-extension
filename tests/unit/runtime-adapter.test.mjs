@@ -1630,14 +1630,59 @@ test("approval protocol accepts only explicit bounded run identifiers", async ()
   assert.equal(parseClientMessage({ type: "decision.approve", runId: "run-123", language: "fr" }), undefined);
 });
 
-test("execution selection protocol accepts only listed modes", async () => {
+test("permission protocol accepts only listed modes, decisions and request ids", async () => {
   const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
-  for (const mode of ["cli-default", "workspace-write", "danger-full-access", "bypass"]) {
-    assert.deepEqual(parseClientMessage({ type: "execution.select", mode }), { type: "execution.select", mode });
+  for (const mode of ["default", "acceptEdits", "plan", "auto", "bypassPermissions"]) {
+    assert.deepEqual(parseClientMessage({ type: "permission.mode.select", mode }), { type: "permission.mode.select", mode });
   }
-  for (const mode of [undefined, "read-only", "unsafe", 1]) {
-    assert.equal(parseClientMessage({ type: "execution.select", mode }), undefined);
+  for (const mode of [undefined, "cli-default", "bypass", "dontAsk", 1]) {
+    assert.equal(parseClientMessage({ type: "permission.mode.select", mode }), undefined);
   }
+  assert.equal(parseClientMessage({ type: "execution.select", mode: "bypass" }), undefined, "the former select is replaced");
+  const respond = { type: "permission.respond", agentId: "main-a", runId: "run-1", requestId: "perm-0123abcd", decision: "always" };
+  assert.deepEqual(parseClientMessage(respond), respond);
+  assert.deepEqual(parseClientMessage({ ...respond, decision: "keepPlanning", message: "  범위 줄이기 " }), { ...respond, decision: "keepPlanning", message: "범위 줄이기" });
+  for (const change of [{ requestId: "perm-../x" }, { requestId: "req-1" }, { decision: "approve" }, { agentId: "../a" }, { runId: "" }, { message: 3 }]) {
+    assert.equal(parseClientMessage({ ...respond, ...change }), undefined, JSON.stringify(change));
+  }
+  const send = { type: "chat.send", id: "m1", text: "hi", attachments: [], execution: { fast: false, goal: false, permissionMode: "plan" } };
+  assert.equal(parseClientMessage(send).execution.permissionMode, "plan");
+  assert.equal(parseClientMessage({ ...send, execution: { ...send.execution, permissionMode: "bypass" } }), undefined);
+});
+
+test("permission modes migrate former execution values and pass to the runtime as --permission-mode", async () => {
+  const modes = await importTypeScript("src/common/permission-modes.ts");
+  const { executionArguments } = await importTypeScript("src/infrastructure/agent-factory/runtime/records/process.ts");
+  assert.deepEqual(["cli-default", "read-only", "workspace-write", "danger-full-access", "bypass", "plan", "nope", undefined].map(modes.permissionModeOf),
+    ["default", "default", "acceptEdits", "bypassPermissions", "bypassPermissions", "plan", undefined, undefined]);
+  assert.equal(modes.executionModeForPermission("bypassPermissions"), "bypass");
+  assert.equal(modes.executionModeForPermission("default"), "bypass");
+  assert.equal(modes.stricterPermissionMode("auto", "plan"), "plan");
+  assert.equal(modes.stricterPermissionMode("bypassPermissions", "acceptEdits"), "acceptEdits");
+  assert.deepEqual(executionArguments({ permissionMode: "acceptEdits", taskMode: "direct" }), ["--task-mode", "direct", "--permission-mode", "acceptEdits"]);
+  assert.deepEqual(executionArguments({}), []);
+  const capability = modes.readPermissionCapability({ modes: ["acceptEdits", "plan", "dontAsk"], prompts: false, alwaysAllow: false, planReview: true,
+    reasons: { default: "no prompts", bad: 3 } });
+  assert.deepEqual(JSON.parse(JSON.stringify(capability)), { modes: ["acceptEdits", "plan"], prompts: false, alwaysAllow: false, planReview: true, questions: false, reasons: { default: "no prompts" } });
+  const request = { id: "perm-1a2b", kind: "tool", category: "command", tool: "Bash", command: "rm -rf build", choices: ["allow", "deny", "always", "nope"],
+    disabled: { always: "no rules" }, agentId: "main-a", runId: "run-1", provider: "codex" };
+  const event = modes.readPermissionEvent({ seq: 3, type: "permissionRequest", request });
+  assert.deepEqual(JSON.parse(JSON.stringify(event.request.choices)), ["allow", "deny", "always"]);
+  assert.equal(event.request.command, "rm -rf build");
+  assert.equal(modes.readPermissionEvent({ seq: 4, type: "permissionRequest", request: { ...request, id: "../x" } }), undefined);
+  assert.deepEqual({ ...modes.readPermissionEvent({ seq: 5, type: "permissionResolved", id: "perm-1a2b", decision: "deny", source: "user" }) },
+    { kind: "resolved", id: "perm-1a2b", decision: "deny", source: "user" });
+  assert.deepEqual({ ...modes.readPermissionEvent({ seq: 6, type: "permissionMode", mode: "acceptEdits" }) }, { kind: "mode", mode: "acceptEdits" });
+  assert.equal(modes.readPermissionEvent({ seq: 7, type: "permissionMode", mode: "bypass" }), undefined);
+  const { mergePendingSends } = await importTypeScript("src/modules/chat/pending-sends.ts");
+  const queued = mode => ({ text: mode, attachments: [], execution: { taskMode: "direct", executionMode: "bypass", permissionMode: mode } });
+  assert.equal(mergePendingSends([queued("bypassPermissions"), queued("acceptEdits")]).execution.permissionMode, "acceptEdits");
+  assert.equal(mergePendingSends([queued("auto"), queued("plan"), queued("default")]).execution.permissionMode, "plan");
+  const { screenEventUpdates } = await importTypeScript("src/infrastructure/agent-factory/runtime/runs/events.ts");
+  const [update] = await screenEventUpdates({ seq: 8, type: "permissionRequest", request }, "/tmp", "");
+  assert.equal(update.kind, "permission");
+  assert.equal(update.event.request.id, "perm-1a2b");
+  assert.deepEqual(await screenEventUpdates({ seq: 9, type: "permissionRequest", request: {} }, "/tmp", ""), []);
 });
 
 test("explicit execution mode applies sandbox and never approval to submit and send", async () => {

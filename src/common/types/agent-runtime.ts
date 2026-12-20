@@ -92,6 +92,10 @@ export interface ExecutionOptions {
   readonly businessMode?: BusinessMode;
   readonly taskMode?: TaskMode;
   readonly executionMode?: ExecutionMode;
+  /** The chat's Claude Code permission mode (design-main-chat 26); the plugin maps it per provider. */
+  readonly permissionMode?: import("../permission-modes").PermissionMode;
+  /** The chat's Claude Code output style (design-main-chat 31.2); managed helpers inherit it in the plugin. */
+  readonly outputStyle?: string;
   readonly model?: string;
   readonly agentModels?: AgentModels;
   readonly agentPermissions?: AgentPermissions;

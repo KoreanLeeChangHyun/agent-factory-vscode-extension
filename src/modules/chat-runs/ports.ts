@@ -55,6 +55,9 @@ export type RunUpdate =
   | { readonly kind: "generatedImage"; readonly image: GeneratedImage }
   | { readonly kind: "contextObservation"; readonly observation: ContextObservation }
   | { readonly kind: "interviewQuestion"; readonly question: InterviewQuestion }
+  | { readonly kind: "permission"; readonly event: import("../../common/permission-modes").PermissionEvent }
+  /** The run's task list as the provider last wrote it (design-main-chat 29.2). */
+  | { readonly kind: "todos"; readonly items: readonly import("../../protocol/features/run-review").TodoItem[]; readonly completed: number; readonly total: number }
   | { readonly kind: "commentary"; readonly text: string }
   | { readonly kind: "delta"; readonly stream: "commentary" | "final"; readonly id: string; readonly text: string }
   | { readonly kind: "status"; readonly text: string }
@@ -105,6 +108,10 @@ export interface RunEvents {
   readonly onAssistantText: (text: string, phase?: "commentary" | "final", runId?: string, localization?: LocalizedMessage) => void;
   readonly onAssistantDelta?: (delta: { readonly runId: string; readonly stream: "commentary" | "final"; readonly id: string; readonly text: string }) => void;
   readonly onInterviewQuestion?: (question: InterviewQuestion, runId: string) => void;
+  /** An approval or plan request of the run, its decision, or a mode change the provider made (design-main-chat 26). */
+  readonly onPermission?: (event: import("../../common/permission-modes").PermissionEvent, runId: string) => void;
+  /** The run's task list changed (design-main-chat 29.2). */
+  readonly onTodos?: (todos: { readonly items: readonly import("../../protocol/features/run-review").TodoItem[]; readonly completed: number; readonly total: number }, runId: string) => void;
   readonly onProgress: (text: string) => void;
   readonly onUsage: (usedTokens: number, contextWindowTokens: number, weeklyUsedPercent?: number, fiveHourUsedPercent?: number,
     weeklyResetsAt?: number, fiveHourResetsAt?: number) => void;

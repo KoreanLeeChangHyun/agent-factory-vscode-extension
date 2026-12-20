@@ -475,12 +475,13 @@ async function checkHistoricalEmptySessions(page) {
   await emit({ type: 'control.flow.snapshot', chats });
   await emit({ type: 'project.tasks', entries: [], team: { status: 'ok', workers: [] } });
   const rows = page.locator('.flow-graph .work-session[data-kind="conductor"]');
-  // A soloist session with a user query is listed too (live audit L1); internal records never are.
-  assert.equal(await rows.count(), 3, 'Only sessions with a user query appear; internal records do not create waiting rows');
+  // Internal records never create rows. The owner list shows owners only: a single chat's session stays in its own chat
+  // (사용자님 2026-12-05, message 7e505fb8: "담당자 탭에서 단독자 번호 안보이게").
+  assert.equal(await rows.count(), 2, 'Only owner sessions with a user query appear; internal records do not create waiting rows');
   assert.equal(await page.locator('.flow-graph [data-session-id^="main-internal-"]').count(), 0);
   const titles = await rows.locator('.work-session-name').allTextContents();
   // Every session remains distinct even though their saved names match.
-  assert.equal(new Set(titles).size, 3);
+  assert.equal(new Set(titles).size, 2);
   const recorded = await page.evaluate(chats => {
     const model = window.AgentFactoryConductorFlowModel({ chats });
     return { sessions: model.nodes.filter(item => item.kind === 'conductor').length,

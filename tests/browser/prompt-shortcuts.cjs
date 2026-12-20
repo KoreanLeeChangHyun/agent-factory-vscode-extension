@@ -26,8 +26,10 @@ async function checkPromptShortcuts(page) {
   await answer();
   // No saved shortcuts yet: only the built-in section, in the former menu order, without edit controls.
   assert.deepEqual(await builtInRows().evaluateAll(rows => rows.map(row => row.dataset.builtin)), BUILT_INS);
-  assert.equal(await menu.locator('[role="option"]:not([data-builtin])').count(), 0);
-  assert.equal(await menu.locator('.prompt-shortcut-section').allInnerTexts().then(list => list.join('|')), await text('shortcuts.prompt.builtin.group'));
+  assert.equal(await menu.locator('[role="option"]:not([data-builtin]):not([data-command])').count(), 0);
+  // The single's app commands (design-main-chat 27.1) lead the menu in their own section.
+  assert.deepEqual(await menu.locator('[data-command]').evaluateAll(rows => rows.map(row => row.dataset.command)), ['clear', 'compact', 'context', 'rewind', 'model', 'effort', 'fast', 'plan', 'branch', 'mcp', 'hooks', 'skills', 'output-style', 'btw', 'recap', 'usage']);
+  assert.equal(await menu.locator('.prompt-shortcut-section').allInnerTexts().then(list => list.join('|')), [await text('composer.commands.group'), await text('shortcuts.prompt.builtin.group')].join('|'));
   assert.equal(await menu.locator('[data-builtin] button').count(), 0, 'built-in shortcuts cannot be edited or deleted');
   for (const key of BUILT_INS) {
     const row = menu.locator(`[data-builtin="${key}"]`);
@@ -51,7 +53,7 @@ async function checkPromptShortcuts(page) {
   store = [{ ...save.shortcut, revision: 1, updatedAt: 'now' }];
   await answer({ action: 'save', id: save.shortcut.id });
   assert.match(await menu.innerText(), /회의 요약/);
-  assert.deepEqual(await menu.locator('.prompt-shortcut-section').allInnerTexts(), [await text('shortcuts.prompt.saved.group'), await text('shortcuts.prompt.builtin.group')]);
+  assert.deepEqual(await menu.locator('.prompt-shortcut-section').allInnerTexts(), [await text('composer.commands.group'), await text('shortcuts.prompt.saved.group'), await text('shortcuts.prompt.builtin.group')]);
   assert.equal(await menu.getByRole('checkbox').count(), 0, 'personal shortcuts have no publishing control');
   await prompt.fill('/회의');
   assert.equal(await menu.getByRole('option').count(), 1, 'names are searchable');
@@ -270,7 +272,7 @@ async function checkPromptShortcuts(page) {
   assert.deepEqual((await sent('promptShortcuts.delete')).at(-1), { type: 'promptShortcuts.delete', id: save.shortcut.id, revision: 2 });
   store = [];
   await answer({ action: 'delete', id: save.shortcut.id });
-  assert.equal(await menu.locator('[role="option"]:not([data-builtin])').count(), 0);
+  assert.equal(await menu.locator('[role="option"]:not([data-builtin]):not([data-command])').count(), 0);
   assert.equal(await builtInRows().count(), BUILT_INS.length, 'deleting a saved shortcut leaves the built-ins');
   await menu.locator('.prompt-shortcut-filter[data-filter="custom"]').click();
   assert.equal(await menu.getByRole('option').count(), 0);

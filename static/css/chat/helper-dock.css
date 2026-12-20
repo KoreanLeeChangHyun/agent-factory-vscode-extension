@@ -58,6 +58,7 @@
 /* Changed files (helper UI 2026-12-06): each file a quiet row — name, its folder dimmed, and the lines added and removed —
    that opens its diff. */
 .helper-changes { display: grid; gap: var(--af-space-1); min-width: 0; }
+.helper-todos { min-width: 0; }
 .helper-checks-reason { color: var(--af-muted); font-size: .92em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .helper-change-list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
 .helper-change {
