@@ -12,8 +12,9 @@
     return node;
   }
 
-  /** options: { mark, label, title, meta, metaNode, unread, unreadLabel, selected, tip, key, lines } — a button with role
-   * option; `lines: 2` lets the title take two lines before its ellipsis, for titles told apart by their end. */
+  /** options: { mark, label, title, note, meta, metaNode, unread, unreadLabel, selected, tip, key, lines } — a button with role
+   * option; `lines: 2` lets the title take two lines before its ellipsis, for titles told apart by their end. `note` is a
+   * quiet text or node after the title that gives way first when the row is narrow (a helper's step now, helper screen A). */
   function listRow(options) {
     const settings = options || {};
     const row = document.createElement("button");
@@ -26,6 +27,11 @@
     if (settings.mark) row.append(settings.mark);
     if (settings.label) row.append(part("af-list-row-label", settings.label));
     row.append(part("af-list-row-title", settings.title));
+    if (settings.note) {
+      const note = typeof settings.note === "string" ? part("", settings.note) : settings.note;
+      note.classList.add("af-list-row-note");
+      row.append(note);
+    }
     const meta = settings.metaNode || (settings.meta ? part("", settings.meta) : undefined);
     if (meta) { meta.classList.add("af-list-row-meta"); row.append(meta); }
     if (settings.unread) {

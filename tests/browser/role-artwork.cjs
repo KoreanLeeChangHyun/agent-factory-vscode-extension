@@ -1,8 +1,9 @@
 const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
 
-// The welcome art, its text and the tab icon name the chat's role: the Conductor with the performers, or a performer
-// playing solo (Human request 2026-10-19, message b0887a51). Only the role icon is new: a turning galaxy behind the
+// The welcome art, its text and the tab icon name the chat's role: an owner or helper working on its own (Human request
+// 2026-10-19, message b0887a51; the conductor's art was removed with the conductor, 사용자님 2026-12-20). Only the role
+// icon is new: a turning galaxy behind the
 // still figure, both in theme colours, with no backdrop; the welcome area keeps the theme (Human corrections
 // 2026-10-19, messages 9cb46a27, 97a7945f and c0d9f435).
 async function checkRoleArtwork(page) {
@@ -72,7 +73,7 @@ async function checkRoleArtwork(page) {
         assert.deepEqual(measured.backdrop, ['none', 'rgba(0, 0, 0, 0)', '0px'], 'The icon has no fixed disc or backdrop');
         assert.deepEqual([measured.galaxy, measured.galaxyLoaded], ['welcome-galaxy.svg', true], 'The galaxy mask loads');
         // The spheres and orbital light use the same current theme accent.
-        assert.deepEqual([measured.figure, measured.figureLoaded], [role === 'conductor' ? 'role-conductor.svg' : 'role-soloist.svg', true], 'The role art loads');
+        assert.deepEqual([measured.figure, measured.figureLoaded], ['role-soloist.svg', true], 'The role art loads');
         assert.equal(measured.textureBlend, 'soft-light', 'The neutral texture shades the theme surface');
         assert.ok(measured.figureSurface.includes(measured.accent), 'The sphere surface uses the current primary accent');
         assert.ok(measured.galaxyBackground.includes(measured.accent), 'The orbital light uses the same primary accent');
@@ -98,12 +99,11 @@ async function checkRoleArtwork(page) {
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify({ timeline: [] })));
   await page.goto(new URL('/?lang=ko', page.url()).href);
   await initialize();
-  const button = page.locator('#orchestrate-mode-button');
-  if (await button.getAttribute('data-mode') !== 'conductor') await button.click();
   await page.waitForFunction(() => [...document.querySelectorAll('#empty-state .role-art')].every(node => node.complete));
-  assert.deepEqual(await shown(), { role: 'conductor', art: ['role-conductor.svg'], loaded: true, artLabel: ['중앙 지휘자가 담당자 세션들을 거쳐 보조자 노드 여덟 개로 연결되는 모습'],
-    tagline: ['에이전트를 지휘하여 목표를 달성하세요'], flow: [], mode: ['Maestro Mode'], eyebrow: [], prop: 0, shell: '지휘자 채팅' });
-  assert.equal((await roles()).at(-1), 'conductor', 'The host is told the Conductor role for the tab icon');
+  assert.equal(await page.locator('#orchestrate-mode-button').count(), 0, 'The removed mode switch is not rendered');
+  assert.deepEqual(await shown(), { role: 'performer', art: ['role-soloist.svg'], loaded: true, artLabel: ['은은하게 빛나는 궤도 중심의 원 하나'],
+    tagline: ['한 에이전트가 이 대화에만 집중합니다.'], flow: ['요청 → 담당자 → 결과'], mode: [], eyebrow: [], prop: 0, shell: '담당자 채팅' });
+  assert.deepEqual(await roles(), [], 'Every chat keeps one tab icon, so no chat mode is reported');
   // The galaxy is a separate layer centred on the stage that turns continuously; the role icon and text never turn
   // (Human correction 2026-10-19, message 9cb46a27). Rotation is read from the running animation and the layer's
   // computed transform at real times; the icon's position and transform are read at the same moments.
@@ -140,115 +140,47 @@ async function checkRoleArtwork(page) {
   assert.equal(await page.evaluate(() => document.getElementById('empty-state').getAnimations({ subtree: true }).length), 0, 'A hidden stage runs no animation');
   await page.evaluate(() => { document.getElementById('empty-state').hidden = false; });
   assert.equal((await sample()).state, 'running', 'The galaxy turns again when the stage returns');
-  // Paired recipients respond in sequence after a command travels from the centre.
-  const signalPhase = fraction => page.evaluate(fraction => {
-    const signals = document.querySelector('.role-signals');
-    for (const animation of signals.getAnimations({ subtree: true })) {
-      animation.pause(); animation.currentTime = animation.effect.getTiming().duration * fraction;
-    }
-    const style = selector => getComputedStyle(signals.querySelector(selector));
-    const scale = selector => new DOMMatrixReadOnly(style(selector).transform).a;
-    return {
-      dispatchOffset: parseFloat(getComputedStyle(signals.querySelector('.role-signal-dispatch')).strokeDashoffset),
-      sessions: [...signals.querySelectorAll('.role-signal-session')].map(node => parseFloat(getComputedStyle(node).opacity)),
-      outward: parseFloat(getComputedStyle(signals.querySelector('.role-signal-flow')).opacity),
-      offset: parseFloat(getComputedStyle(signals.querySelector('.role-signal-flow')).strokeDashoffset),
-      arrivals: [...signals.querySelectorAll('.role-signal-arrival')].map(node => parseFloat(getComputedStyle(node).opacity)),
-      arrivalScale: scale('.role-signal-arrival'),
-      rippleScale: scale('.role-signal-ripple'),
-      returnOffset: parseFloat(style('.role-signal-return').strokeDashoffset),
-      returning: parseFloat(style('.role-signal-return').opacity),
-      collectOffset: parseFloat(style('.role-signal-collect').strokeDashoffset),
-      hubResponse: parseFloat(style('.role-signal-hub-response').opacity),
-      quiet: [...signals.children].every(node => parseFloat(getComputedStyle(node).opacity) === 0)
-    };
-  }, fraction);
-  const dispatching = await signalPhase(.03);
-  const dispatched = await signalPhase(.06);
-  assert.ok(dispatched.dispatchOffset < dispatching.dispatchOffset, 'The distributor routes its cue to a conductor session');
-  const sessionReady = await signalPhase(.08);
-  assert.ok(sessionReady.sessions[0] > .5, 'The first session receives the distributor cue');
-  assert.ok(sessionReady.sessions.slice(1).every(value => value === 0), 'Other sessions wait for their own routing cue');
-  assert.equal(sessionReady.outward, 0, 'The session receives the cue before its performers are directed');
-  await page.screenshot({ path: path.join(artifactDir, 'welcome-conductor-distributor-session.png') });
-  const departing = await signalPhase(.16);
-  const travelling = await signalPhase(.25);
-  assert.ok(travelling.offset < departing.offset, 'The signal travels from the central start toward the outer end');
-  assert.ok(travelling.arrivals.every(value => value === 0), 'The performers have not responded before the command arrives');
-  assert.equal(travelling.returning, 0, 'No response travels back before delivery');
-  await page.screenshot({ path: path.join(artifactDir, 'welcome-conductor-command-outward.png') });
-  const arrived = await signalPhase(.34);
-  assert.ok(arrived.arrivals[0] > .5 && arrived.arrivals[1] > .5, 'The first pair responds together after its cue arrives');
-  assert.ok(arrived.arrivals.slice(2).every(value => value === 0), 'Later pairs wait for their own cue');
-  assert.ok(arrived.arrivalScale > 1.15, 'The receiving performers visibly expand');
-  await page.screenshot({ path: path.join(artifactDir, 'welcome-conductor-command-arrival.png') });
-  const returning = await signalPhase(.44);
-  const returned = await signalPhase(.52);
-  assert.ok(returning.rippleScale > arrived.rippleScale, 'The arrival wave expands around the receiving node');
-  assert.ok(returning.returning > .5 && returned.returnOffset > returning.returnOffset, 'Replies travel back toward the session along the same route');
-  await page.screenshot({ path: path.join(artifactDir, 'welcome-conductor-command-return.png') });
-  const lastPair = await signalPhase(.58);
-  assert.ok(lastPair.arrivals[6] > .5 && lastPair.arrivals[7] > .5, 'The last pair receives the staggered cue');
-  assert.equal(lastPair.arrivals[0], 0, 'The first pair settles before the last pair responds');
-  const collecting = await signalPhase(.62);
-  assert.ok((await signalPhase(.65)).collectOffset > collecting.collectOffset, 'The session passes the response back to the distributor');
-  assert.ok((await signalPhase(.68)).hubResponse > .5, 'The distributor acknowledges the returned response');
-  assert.ok((await signalPhase(.98)).quiet, 'Every command effect settles between complete round trips');
-  await page.evaluate(() => { for (const animation of document.querySelector('.role-signals').getAnimations({ subtree: true })) animation.play(); });
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  assert.equal(await page.locator('.role-signals[data-role-only="conductor"]').isVisible(), false, 'Reduced motion hides the decorative command cycle');
-  assert.equal(await page.evaluate(() => document.querySelector('.role-signals').getAnimations({ subtree: true }).length), 0, 'Reduced motion runs no command animation');
   assert.equal((await sample()).name, 'none', 'Reduced motion stops the galaxy');
-  await captureStage('conductor');
+  await captureStage('performer');
   // A live theme change must recolour both layers without reloading the page or replacing assets.
   await theme('vscode-dark', '#1f1f1f', '#cccccc', '#237b56');
   const green = await stage();
   assert.ok(green.figureSurface.includes(green.accent) && green.galaxyBackground.includes(green.accent), 'Green accent reaches both layers');
-  await page.screenshot({ path: path.join(artifactDir, 'welcome-conductor-green.png') });
+  await page.screenshot({ path: path.join(artifactDir, 'welcome-owner-green.png') });
   await theme('vscode-dark', '#1f1f1f', '#cccccc', '#a65b18');
   const amber = await stage();
   assert.notEqual(amber.figureSurface, green.figureSurface, 'The icon recolours when the theme changes');
   assert.notEqual(amber.galaxyBackground, green.galaxyBackground, 'The orbital light recolours when the theme changes');
   assert.ok(amber.figureSurface.includes(amber.accent) && amber.galaxyBackground.includes(amber.accent), 'Amber accent reaches both layers');
-  await page.screenshot({ path: path.join(artifactDir, 'welcome-conductor-amber.png') });
+  await page.screenshot({ path: path.join(artifactDir, 'welcome-owner-amber.png') });
   await theme('vscode-dark', '#1f1f1f', '#cccccc');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
 
-  await button.click();
-  assert.equal(await button.getAttribute('data-mode'), 'performer');
-  assert.equal(await page.locator('.role-signals[data-role-only="conductor"]').isVisible(), false, 'Single mode has no outgoing command signals');
-  assert.deepEqual(await shown(), { role: 'performer', art: ['role-soloist.svg'], loaded: true, artLabel: ['은은하게 빛나는 궤도 중심의 원 하나'],
-    tagline: ['한 에이전트가 이 대화에만 집중합니다.'], flow: ['요청 → 단독자 → 결과'], mode: [], eyebrow: [], prop: 0, shell: '단독자 채팅' });
-  assert.deepEqual((await roles()).slice(-2), ['conductor', 'performer'], 'Switching modes tells the host once per change');
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await captureStage('performer');
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await theme('vscode-dark', '#1f1f1f', '#cccccc');
+  assert.equal(await page.locator('.role-signals[data-role-only="conductor"]').isVisible(), false, 'An owner chat has no outgoing command signals');
   const count = (await roles()).length;
   await page.evaluate(() => window.postMessage({ type: 'run.state', running: false }, '*'));
   assert.equal((await roles()).length, count, 'An unchanged role is not told again');
 
-  // The chat still sends in performer mode, and a role report never renames the chat.
+  // The owner chat sends directly, and a role report never renames the chat.
   await page.locator('#prompt').fill('역할 아이콘 확인');
   await page.locator('#prompt').press('Enter');
   const sent = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').at(-1));
   assert.equal(sent.text, '역할 아이콘 확인');
   assert.equal(sent.execution.taskMode, 'direct');
   assert.equal(await page.evaluate(() => window.sentMessages.some(m => /rename|title/i.test(m.type))), false, 'The custom chat title is untouched');
-  await button.click();
-  assert.equal((await roles()).at(-1), 'conductor');
 
   // A performer chat is always a soloist; English names the same roles.
   await page.goto(new URL('/?lang=en', page.url()).href);
   await initialize({ panelId: 'role-artwork-work', role: 'work', agentId: 'work-one', locale: 'en' });
   const performer = await shown();
   assert.deepEqual([performer.role, performer.art, performer.artLabel, performer.flow], ['performer', ['role-soloist.svg'], ['A single circle framed by softly glowing orbits'], ['Request → Helper → Result']]);
-  assert.equal((await roles()).at(-1), 'performer');
+  assert.deepEqual(await roles(), []);
 
   // The tab icons at the real 16 px tab size, beside a title, on dark and light tab strips.
   const icon = name => 'data:image/svg+xml;base64,' + fs.readFileSync(path.join(__dirname, '../../static/images', name)).toString('base64');
   const strip = (background, foreground, active) => `<div style="display:flex;background:${background};font:13px system-ui">` +
-    [['tab-conductor.svg', 'Main Agent'], ['tab-soloist.svg', '수행자테스트'], ['tab-conductor.svg', '디버그센터']].map(([name, title], index) =>
+    [['tab-soloist.svg', '담당자'], ['tab-soloist.svg', '보조자 · 탐색'], ['tab-soloist.svg', '디버그센터']].map(([name, title], index) =>
       `<span style="display:flex;align-items:center;gap:6px;height:35px;padding:0 12px;color:${foreground};${index === 0 ? 'background:' + active : ''}"><img src="${icon(name)}" width="16" height="16" alt="">${title}</span>`).join('') + '</div>';
   const tabs = await page.context().browser().newPage({ deviceScaleFactor: 2 });
   await tabs.setViewportSize({ width: 420, height: 70 });

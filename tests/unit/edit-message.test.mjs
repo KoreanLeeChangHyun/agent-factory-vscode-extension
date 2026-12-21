@@ -21,11 +21,11 @@ test('editing targets the original session and run, retains attachments, and lea
   assert.equal(context.state.timeline[0].text, 'BANANA');
 });
 
-test('edit protocol requires a valid original session and forbids Goal or new-session combinations', async () => {
+test('edit protocol requires a valid original session and forbids Goal combinations', async () => {
   const { parseClientMessage } = await importTypeScript('src/protocol/validator.ts');
   const message = { type: 'chat.send', id: 'edit-1', text: 'DATE', attachments: [], execution: { taskMode: 'direct', fast: false, goal: false, sessionTarget: 'main-one', editRunId: 'run-2' } };
   assert.deepEqual(parseClientMessage(message), message);
-  for (const change of [{ sessionTarget: undefined }, { editRunId: '../run' }, { newSession: true }, { goal: true }, { docsAudit: true }]) {
+  for (const change of [{ sessionTarget: undefined }, { editRunId: '../run' }, { goal: true }, { docsAudit: true }]) {
     assert.equal(parseClientMessage({ ...message, execution: { ...message.execution, ...change } }), undefined);
   }
 });

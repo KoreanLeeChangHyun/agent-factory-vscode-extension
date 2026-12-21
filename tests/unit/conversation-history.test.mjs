@@ -494,46 +494,13 @@ test("report notifications recorded with earlier report guidance stay hidden in 
   }
 });
 
-test("the routed session is told its number and the role the Human assigned, outside the Human bubble", async () => {
-  const { mergePendingSends } = await importTypeScript("src/modules/chat/pending-sends.ts");
-  const execution = { messageId: "message-role", receivedAt: "2026-11-08T15:50:00.000Z", taskMode: "orchestrate", fast: false, goal: false,
-    agentPermissions: { main: "bypass" }, agentModels: {} };
-  const routing = { agentId: "main-a-c1", identity: { number: "A02", role: "익스텐션 화면" } };
-  const single = mergePendingSends([{ text: "작업 탭 정리해줘", attachments: [], execution, routing }], true);
-  assert.match(single.text, /This Main session is the owner "A02" \(Owner, 담당자\) of this conductor chat; the user may address it by that number\./);
-  assert.match(single.text, /The user assigned this session the role "익스텐션 화면": the area of work this session is responsible for\./);
-  assert.ok(single.text.indexOf("익스텐션 화면") < single.text.indexOf("[End Main conversation routing observation]"), "The role stays inside the routing observation");
-  const restored = historyPresentation(single.text + preparation, "orchestrate", false);
-  assert.equal(restored.text, "작업 탭 정리해줘", "The role never appears as the Human's words");
-  const unnamed = mergePendingSends([{ text: "확인", attachments: [], execution, routing: { agentId: "main-a" } }], true);
-  assert.doesNotMatch(unnamed.text, /This Main session is|assigned this session the role/);
-});
-
 test("session routing observations never leave captured guidance in the restored Human bubble", async () => {
-  const { mergePendingSends } = await importTypeScript("src/modules/chat/pending-sends.ts");
-  const execution = (messageId, extra = {}) => ({ messageId, receivedAt: "2026-10-17T09:10:32.904Z", taskMode: "orchestrate", fast: false, goal: false,
-    agentPermissions: { main: "bypass", work: "workspace-write" }, agentModels: { work: { model: "gpt-6-sol" } }, ...extra });
-  const send = (text, messageId, routing, extra) => ({ text, attachments: [], execution: execution(messageId, extra), routing });
-  {
-    for (const businessMode of ["maestro", "normal"]) {
-      const routing = { agentId: "main-d8e4d06a-deb7-4adb-84b3-b10280342c72-c1" };
-      const single = mergePendingSends([send("분산 확인 1번입니다.", "message-one", routing, { businessMode })], true);
-      assert.match(single.text, /\[End Main conversation routing observation\]/);
-      // The Router only distributes: the session is never told the message is just a delivery test (2026-11-09).
-      assert.doesNotMatch(single.text, /only tests or asks for message delivery/);
-      const recorded = single.text + preparation;
-      const restored = historyPresentation(recorded, "orchestrate", false);
-      assert.equal(restored.text, "분산 확인 1번입니다.", businessMode);
-      assert.equal(restored.text + restored.submission.guidance, recorded, "captured guidance keeps the exact request bytes");
-      assert.equal(restored.submission.businessMode, businessMode);
-    }
-  }
-  // Queued batches carry one routing observation inside each original envelope.
-  const batch = mergePendingSends(["첫 번째", "두 번째"].map((text, index) =>
-    send(text, "batch-" + index, { agentId: "main-d8e4d06a-deb7-4adb-84b3-b10280342c72" })), true);
-  const queued = historyPresentation(batch.text + preparation, "orchestrate", false);
-  assert.equal(queued.text, ["첫 번째", "두 번째"].map((text, index) => `--- 대기 메시지 ${index + 1} 시작 ---\n${text}\n--- 대기 메시지 ${index + 1} 끝 ---`).join("\n\n"));
-  assert.ok(!queued.text.includes("routing observation"));
+  // Conductor-era records carry the host's routing observation after the message reference (conductor removed 2026-12-20).
+  const observed = "분산 확인 1번입니다.\n[Message reference: message-one; receivedAt: 2026-10-17T09:10:32.904Z]\n" +
+    "\n[Main conversation routing observation]\nThe host has already routed this exact message to Main session \"main-d8e4d06a-c1\" of this chat. Routing to a Main conversation is not delegation to a performer.\n[End Main conversation routing observation]\n" + preparation;
+  const restored = historyPresentation(observed, "orchestrate", false);
+  assert.equal(restored.text, "분산 확인 1번입니다.");
+  assert.equal(restored.text + restored.submission.guidance, observed, "captured guidance keeps the exact request bytes");
   // Requests recorded before the reply rule was added used a two-line body.
   const legacy = "지휘자 랜덤 배정 테스트\n[Message reference: legacy; receivedAt: 2026-10-17T01:01:27.263Z]\n" +
     "\n[Main conversation routing observation]\nThe host has already routed this exact message to Main session \"main-legacy\" of this chat. Routing to a Main conversation is not delegation to a performer. Do not dispatch another Agent to repeat this message delivery.\n" +

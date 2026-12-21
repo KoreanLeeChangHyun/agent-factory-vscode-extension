@@ -46,8 +46,8 @@ test("tab icons are copied to version-independent storage under content-hashed n
 
   const icons = await prepareTabIcons({ fsPath: bundle }, { fsPath: storage });
   assert.equal(icons.root.fsPath, join(storage, "tab-icons"));
-  assert.deepEqual([...TAB_ICON_FILES], ["agent-factory.png", "tab-conductor.svg", "tab-soloist.svg", "tab-soloist-light.svg", "control-flow-light.svg", "control-flow-dark.svg",
-    ...["conductor", "soloist"].flatMap(role => ["asking", "unseen"].flatMap(attention => ["light", "dark"].map(theme => `tab-${role}-${attention}-${theme}.svg`))),
+  assert.deepEqual([...TAB_ICON_FILES], ["agent-factory.png", "tab-soloist.svg", "tab-soloist-light.svg",
+    ...["soloist"].flatMap(role => ["asking", "unseen"].flatMap(attention => ["light", "dark"].map(theme => `tab-${role}-${attention}-${theme}.svg`))),
     ...[0, 1, 2, 3, 4, 5].map(frame => `loading-squares-${frame}.svg`)]);
   for (const name of TAB_ICON_FILES) {
     assert.equal(icons.files[name], stored(name));
@@ -55,14 +55,9 @@ test("tab icons are copied to version-independent storage under content-hashed n
     assert.deepEqual(await readFile(join(icons.root.fsPath, icons.files[name])), await readFile(join(bundle, "static/images", name)));
   }
 
-  for (const [role, light, dark] of [
-    ["conductor", "control-flow-light.svg", "control-flow-dark.svg"],
-    ["performer", "tab-soloist-light.svg", "tab-soloist.svg"]
-  ]) {
-    const icon = resolveTabIcon(icons, idleTabIcon("main", role));
-    assert.equal(icon.light.fsPath, join(icons.root.fsPath, stored(light)));
-    assert.equal(icon.dark.fsPath, join(icons.root.fsPath, stored(dark)));
-  }
+  const idle = resolveTabIcon(icons, idleTabIcon());
+  assert.equal(idle.light.fsPath, join(icons.root.fsPath, stored("tab-soloist-light.svg")));
+  assert.equal(idle.dark.fsPath, join(icons.root.fsPath, stored("tab-soloist.svg")));
   assert.equal(resolveTabIcon(icons, "loading-squares-0.svg").fsPath, join(icons.root.fsPath, stored("loading-squares-0.svg")));
 
   const png = join(icons.root.fsPath, stored("agent-factory.png"));
@@ -161,20 +156,13 @@ test("revived chat tabs and running frames use stable icons that survive extensi
   const created = panels.at(-1);
   assert.equal(created.iconPath.dark.fsPath, join(stable, stored("tab-soloist.svg")), "+ creates a soloist");
   const managed = [...manager.panels.values()].find(candidate => candidate.panel === created);
-  // The project's chat identity owns the icon; a stale view cannot promote a soloist.
-  await manager.handleMessage(managed, { type: "chat.role", role: "performer" });
-  assert.equal(created.iconPath.dark.fsPath, join(stable, stored("tab-soloist.svg")));
   managed.controller = { running: true, dispose() {} };
   managed.runningTitle.refresh();
   assert.equal(created.iconPath.fsPath, join(stable, stored("loading-squares-0.svg")));
-  await manager.handleMessage(managed, { type: "chat.role", role: "conductor" });
-  assert.equal(created.iconPath.fsPath, join(stable, stored("loading-squares-0.svg")), "a running tab keeps its loading frames");
   managed.controller = undefined;
   managed.runningTitle.setRunning(false);
-  assert.equal(created.iconPath.dark.fsPath, join(stable, stored("tab-soloist.svg")), "the run end restores the soloist icon");
-  await manager.handleMessage(managed, { type: "chat.role", role: "soloist" });
-  assert.equal(created.iconPath.dark.fsPath, join(stable, stored("tab-soloist.svg")), "an unknown role is rejected");
-  for (const name of ["agent-factory.png", "tab-conductor.svg", "tab-soloist.svg", "loading-squares-0.svg"]) await stat(join(stable, stored(name)));
+  assert.equal(created.iconPath.dark.fsPath, join(stable, stored("tab-soloist.svg")), "the run end restores the owner icon");
+  for (const name of ["agent-factory.png", "tab-soloist.svg", "loading-squares-0.svg"]) await stat(join(stable, stored(name)));
 });
 
 test("revived Main tabs restore and poll aggregate child loading from durable status", async t => {
@@ -253,10 +241,10 @@ test("a tab that needs the Human shows the asking or unseen dot on its role icon
   assert.equal(tabAttention({}), undefined);
   assert.equal(tabAttention({ tabUnseen: true }), "unseen");
   assert.equal(tabAttention({ tabAsking: true, tabUnseen: true }), "asking", "An open question comes first");
-  assert.equal(idleTabIcon("main", "performer", "asking"), "tab-soloist-asking.svg");
-  assert.equal(idleTabIcon("main", "conductor", "unseen"), "tab-conductor-unseen.svg");
-  assert.equal(idleTabIcon("main", "performer"), "tab-soloist.svg");
-  for (const role of ["conductor", "soloist"]) for (const attention of ["asking", "unseen"]) {
+  assert.equal(idleTabIcon("asking"), "tab-soloist-asking.svg");
+  assert.equal(idleTabIcon("unseen"), "tab-soloist-unseen.svg");
+  assert.equal(idleTabIcon(), "tab-soloist.svg");
+  for (const role of ["soloist"]) for (const attention of ["asking", "unseen"]) {
     const icon = resolveTabIcon(icons, `tab-${role}-${attention}.svg`);
     for (const theme of ["light", "dark"]) {
       assert.equal(icon[theme].fsPath, `/icons/tab-${role}-${attention}-${theme}.svg`);

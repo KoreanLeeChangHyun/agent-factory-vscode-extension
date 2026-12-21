@@ -56,6 +56,10 @@ export async function readChildSessions(client: ClientCore, mainAgentId: string,
     if (!agent || typeof agent.agentId !== "string" || !referenced.has(agent.agentId) || (agent.role !== "work" && agent.role !== "verification")) continue;
     const reference = referenced.get(agent.agentId)!;
     const latest: LatestRunInfo = reference.pending ? { status: "unknown" } : await client.latestRunInfo(agent.agentId, reference.runId);
+    // What the helper and the helpers it started wait on the Human for (design-main-chat 26.6): only the Human-facing host
+    // can answer them, so they go with the helper to its owner's dock.
+    const requests = latest.status === "running" && latest.runId
+      ? [...latest.pendingPermissions ?? [], ...await nestedRequests(client, agent.agentId, latest.runId, new Set([mainAgentId, agent.agentId]))] : [];
     // Read-only status commands in later conversation turns are not dispatch authority.
     const parentRunId = latest.parentAgentId === mainAgentId && latest.parentRunId ? latest.parentRunId : reference.parentRunId;
     if (parentRunId && !parentModes.has(parentRunId)) {
@@ -86,6 +90,7 @@ export async function readChildSessions(client: ClientCore, mainAgentId: string,
       ...(latest.planProgress ? { planProgress: latest.planProgress } : {}),
       ...(latest.activity ? { activity: latest.activity } : {}),
       ...(latest.progressKey ? { progressKey: latest.progressKey } : {}),
+      ...(requests.length ? { pendingPermissions: requests } : {}),
       ...(typeof agent.updatedAt === "string" ? { updatedAt: agent.updatedAt } : {}),
       ...(latest.updatedAt ? { runUpdatedAt: latest.updatedAt } : {}),
       ...(latest.dispatchedAt ? { dispatchedAt: latest.dispatchedAt } : {})
@@ -113,7 +118,27 @@ export async function discoverChildAgents(client: ClientCore, mainAgentId: strin
   return childIds;
 }
 
-export async function discoverRunChildren(client: ClientCore, mainAgentId: string, runName: string): Promise<ReadonlyMap<string, ChildAgentReference>> {
+/**
+ * The open requests of the running helpers a helper's run started, and of theirs (a nested helper's approval or question
+ * waits for the same Human, design-main-chat 26.6). Each request names its own run, where the answer goes. A helper run
+ * without a child index started none: the plugin's older run records are not asked for it.
+ */
+async function nestedRequests(client: ClientCore, agentId: string, runId: string, visited: Set<string>): Promise<PermissionRequest[]> {
+  const found: PermissionRequest[] = [];
+  let children: ReadonlyMap<string, ChildAgentReference>;
+  try { children = await discoverRunChildren(client, agentId, runId, false); }
+  catch (error) { log.warn("children.nested.failed", { agentId, runId, error: describeError(error) }); return found; }
+  for (const child of children.values()) {
+    if (visited.has(child.agentId) || !child.runId) continue;
+    visited.add(child.agentId);
+    const run = await client.latestRunInfo(child.agentId, child.runId).catch(() => undefined);
+    if (run?.status !== "running") continue;
+    found.push(...run.pendingPermissions ?? [], ...await nestedRequests(client, child.agentId, child.runId, visited));
+  }
+  return found;
+}
+
+export async function discoverRunChildren(client: ClientCore, mainAgentId: string, runName: string, recorded = true): Promise<ReadonlyMap<string, ChildAgentReference>> {
   const childIds = new Map<string, ChildAgentReference>();
   // A missing children directory is common in legacy histories. Check the
   // containing directory signature, so a newly published index is discovered.
@@ -140,14 +165,15 @@ export async function discoverRunChildren(client: ClientCore, mainAgentId: strin
     }
   }
   // A run without a child index (older runs) has its children from the plugin's run records: the runs that name this
-  // owner as their parent (`background.py helpers --agent`, unit E7). The extension reads no shell command.
-  if (!hasReferences) {
-    for (const [agentId, reference] of (await ownerRecordedChildren(client, mainAgentId)).get(runName) ?? []) {
-      if (!childIds.has(agentId)) childIds.set(agentId, reference);
-    }
-  }
+  // owner as their parent (`background.py helpers --agent`, unit E7). The extension reads no shell command. A helper's
+  // own run (`recorded` false) is not asked: one that started helpers has the index.
+  if (!hasReferences && recorded) addRecordedChildren(childIds, (await ownerRecordedChildren(client, mainAgentId)).get(runName));
   publish(childIds);
   return childIds;
+}
+
+function addRecordedChildren(childIds: Map<string, ChildAgentReference>, recorded: ReadonlyMap<string, ChildAgentReference> | undefined): void {
+  for (const [agentId, reference] of recorded ?? []) if (!childIds.has(agentId)) childIds.set(agentId, reference);
 }
 
 /** Parent run → child agent → its latest run, from the plugin's run records; read once per owner (a recorded parent never changes). */

@@ -7,7 +7,7 @@ import type { ConversationHistory, HistoryClient, HistoryRequest, TimelinePanel,
 
 type SessionConversations = TimelinePanel["state"]["sessionConversations"];
 
-/** Messages keep the session they came from, so the chat's session tabs can show it (Human 2026-11-08). */
+/** Messages keep the session they came from. */
 export function withSession(history: ConversationHistory, agentId: string): ConversationHistory {
   // Messages inherited from a forked conversation keep the agent that holds them.
   return { ...history, messages: history.messages.map(message => ({ ...message, agentId: message.agentId ?? agentId })) };
@@ -18,28 +18,25 @@ export class TimelineHost<Panel extends TimelinePanel> {
 
   public handles(message: { readonly type: string }): message is HistoryRequest { return message.type === "history.request"; }
 
-  /** An earlier page, or a session tab's page, that the webview asks for. */
+  /** An earlier page that the webview asks for. */
   public async handle(panel: Panel, message: HistoryRequest): Promise<void> {
     switch (message.type) {
       case "history.request": {
         const connection = await this.ports.connect(panel);
-        if (connection.available) await this.restore(panel, connection.client, message.before, message.session);
+        if (connection.available) await this.restore(panel, connection.client, message.before);
         return;
       }
     }
   }
 
-  public async restore(panel: Panel, client: HistoryClient, before?: string, session?: string): Promise<void> {
+  public async restore(panel: Panel, client: HistoryClient, before?: string): Promise<void> {
     const agentId = panel.state.agentId;
     if (!agentId || !client.history) return;
     try {
-      // A session tab pages through exactly one Main session of this chat (Human 2026-11-08, "지휘자 세션 탭").
-      if (session && !(await client.chatSessionIds?.(agentId).catch(() => [agentId]) ?? [agentId]).includes(session)) return;
-      const history = session ? await this.sessionHistory(client, session, before, panel.state.conversationId, panel.state.sessionConversations?.[session])
-        : await this.chatHistory(client, agentId, before, panel.state.sessionConversations);
+      const history = await this.chatHistory(client, agentId, before, panel.state.sessionConversations);
       if (panel.disposed || panel.state.agentId !== agentId ||
           history.conversationId !== panel.state.conversationId) return;
-      await this.ports.post(panel, { type: "conversation.history", agentId, history, ...(session ? { session } : {}) });
+      await this.ports.post(panel, { type: "conversation.history", agentId, history });
     } catch (error) {
       if (panel.disposed || panel.state.agentId !== agentId) return;
       await this.ports.post(panel, { type: "host.notice", level: "error",
@@ -54,7 +51,7 @@ export class TimelineHost<Panel extends TimelinePanel> {
    */
   public async chatHistory(client: HistoryClient, agentId: string, before?: string, earlier?: SessionConversations): Promise<ConversationHistory> {
     const limit = 50, page = { limit, ...(before ? { before } : {}) };
-    // Each message keeps the session it came from, so the chat's session tabs can show it (Human 2026-11-08).
+    // Each message keeps the session it came from.
     const primary = withSession(await client.history!(agentId, page), agentId);
     const sessionIds = await client.chatSessionIds?.(agentId).catch(() => [agentId]) ?? [agentId];
     // A session reset alone started a new conversation; the chat's timeline still shows what it said before.
@@ -72,21 +69,5 @@ export class TimelineHost<Panel extends TimelinePanel> {
       .sort((left, right) => left.runId.localeCompare(right.runId));
     const nextBefore = more ? [...kept][0] : undefined;
     return { ...(primary.conversationId ? { conversationId: primary.conversationId } : {}), messages, ...(nextBefore ? { nextBefore } : {}) };
-  }
-
-  /** One page of a single Main session of this chat, under the chat's conversation, for that session's tab. */
-  public async sessionHistory(client: HistoryClient, session: string, before: string | undefined, conversationId: string | undefined, earlier: readonly string[] = []): Promise<ConversationHistory> {
-    const limit = 50, page = { limit, ...(before ? { before } : {}) };
-    const part = withSession(await client.history!(session, page), session);
-    if (!earlier.length) return { ...(conversationId ? { conversationId } : {}), messages: part.messages, ...(part.nextBefore ? { nextBefore: part.nextBefore } : {}) };
-    // The session's conversations before its own resets, newest page across all of them.
-    const parts = [part, ...(await Promise.all(earlier.map(id => client.history!(session, { ...page, conversationId: id }).then(value => withSession(value, session)).catch(() => undefined))))
-      .filter((value): value is ConversationHistory => Boolean(value))];
-    const runs = [...new Set(parts.flatMap(value => value.messages.map(message => message.runId)))].sort();
-    const kept = new Set(runs.slice(-limit));
-    const more = runs.length > kept.size || parts.some(value => value.nextBefore);
-    const messages = parts.flatMap(value => value.messages).filter(message => kept.has(message.runId)).sort((left, right) => left.runId.localeCompare(right.runId));
-    const nextBefore = more ? [...kept][0] : undefined;
-    return { ...(conversationId ? { conversationId } : {}), messages, ...(nextBefore ? { nextBefore } : {}) };
   }
 }

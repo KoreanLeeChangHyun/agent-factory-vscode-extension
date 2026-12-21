@@ -462,7 +462,7 @@ test("conversation reset uses the runtime command and requires retained-history 
 test("composer shows only supported controls across draft and bound sessions", async function () {
   const script = await readChatSource();
   const functions = script.slice(script.indexOf('  function agentSettingRole('), script.indexOf('  function renderAgentDefaults(')) + '\n' + script.slice(script.indexOf('  function currentCapabilities()'), script.indexOf('  function openSetting(setting)'))
-    + '\n' + script.slice(script.indexOf('  function conductorAllTab('), script.indexOf('  function workIsolationActive('));
+    + '\n' + script.slice(script.indexOf('  function isolationSession('), script.indexOf('  // The new chat\'s session is bound by its first message'));
   const iconFunction = script.slice(script.indexOf('  function executionModeExplanation(mode)'), script.indexOf('  function handleSettingMenuKeydown(event)'));
   const element = (namespaceURI, localName) => ({
     namespaceURI, localName, children: [], attributes: {}, dataset: {},
@@ -474,8 +474,7 @@ test("composer shows only supported controls across draft and bound sessions", a
   const button = () => {
     const node = Object.assign(element('http://www.w3.org/1999/xhtml', 'button'), { parentElement: {} });
     // The mode button's two labelled segments are its own children.
-    const segments = ['conductor', 'performer'].map(segment => Object.assign(element('http://www.w3.org/1999/xhtml', 'span'), { textContent: '', dataset: { segment } }));
-    node.querySelectorAll = () => segments;
+    node.querySelectorAll = () => [];
     return node;
   };
   let statusRenders = 0;
@@ -492,31 +491,28 @@ test("composer shows only supported controls across draft and bound sessions", a
     // Composer shell mode is off: the chat's own placeholder applies.
     chatUserShell: { shellActive: () => false, setShellMode() {}, shellPlaceholder: () => undefined },
     state: { role: 'main', businessMode: 'normal', taskMode: 'work', capabilities: { submit: { model: true }, send: {} }, model: 'gpt-6-astra', reasoning: 'medium', fastMode: true, goalMode: true },
-    modelButton: button(), reasoningButton: button(), fastModeSetting: button(), fastModeButton: button(), fastModeValue: {}, orchestrateModeButton: button(), workIsolationButton: button(), goalModeButton: button(), workLoopButton: button(),
+    modelButton: button(), reasoningButton: button(), fastModeSetting: button(), fastModeButton: button(), fastModeValue: {}, workIsolationButton: button(), goalModeButton: button(), workLoopButton: button(),
     // The screen row above a Main chat (Human 2026-11-30); the settings document and embedded owner chats never show it.
     panelBar: button(), settingsHome: false, embeddedChat: false,
-    orchestrateAvailable: () => true, enterAction: () => context.state.orchestrateMode === false ? "direct" : "orchestrate", singleSettings: () => context.state.orchestrateMode === false, conducting: () => context.state.orchestrateMode !== false,
+    enterAction: () => "direct", singleSettings: () => true,
     taskModeNames: { work: "Work" }, businessModeNames: { normal: "Normal" }, businessModeButton: button(),
     executionModeButton: button(), executionModeLabel: {}, modelLabel: {}, reasoningLabel: {}, openSettingId: undefined,
     goalPanel: { querySelectorAll() { return []; } }, goalStatus: {}, nativeGoal: null, goalError: undefined,
     // The welcome art and the tab icon follow the role once the host has initialized the view.
-    emptyState: { dataset: { role: 'conductor' }, querySelector() { return null; } }, chatShell: { dataset: {}, setAttribute() {} }, hostInitialized: true, reportedChatRole: undefined,
+    emptyState: { dataset: { role: 'performer' }, querySelector() { return null; } }, chatShell: { dataset: {}, setAttribute() {} }, hostInitialized: true,
     // The document is named after the role like the chat's label (timeline.js nameDocument).
     chatTimeline: { nameDocument(label) { context.documentNames.push(label); return label; } }, documentNames: [],
-    roleReports: [], vscode: { postMessage(message) { if (message.type === 'chat.role') context.roleReports.push(message.role); } }
+    vscode: { postMessage() {} }
   };
   runInNewContext(functions + iconFunction + clearControl + '\nupdateModeControls();', context);
   assert.equal(context.panelBar.hidden, false, 'a Main chat shows the screen row');
-  assert.deepEqual(context.roleReports, ['conductor']);
-  assert.deepEqual(context.documentNames, ['ui.main.agent.chat']);
+  assert.deepEqual(context.documentNames, ['ui.direct.chat']);
   assert.equal(clearButton.disabled, false);
   assert.equal(statusRenders, 1);
   assert.equal(context.modelButton.parentElement.hidden, false);
-  assert.equal(context.fastModeButton.hidden, true);
-  assert.equal(context.fastModeSetting.hidden, true);
-  assert.equal(context.orchestrateModeButton.hidden, false);
-  assert.equal(context.orchestrateModeButton.title.length > 0, true);
-  // Work isolation sits beside the mode toggle; it is off until the runtime supports it and the Human turns it on.
+  // An owner chat shows Fast when its model supports it, in the button and the setting alike.
+  assert.equal(context.fastModeButton.hidden, context.fastModeSetting.hidden);
+  // Work isolation sits in the composer; it is off until the runtime supports it and the Human turns it on.
   assert.equal(context.workIsolationButton.hidden, false);
   assert.equal(context.workIsolationButton.disabled, true);
   assert.equal(context.workIsolationButton.attributes['aria-pressed'], 'false');
@@ -525,44 +521,26 @@ test("composer shows only supported controls across draft and bound sessions", a
   runInNewContext('updateModeControls();', context);
   assert.equal(context.workIsolationButton.disabled, false);
   assert.equal(context.workIsolationButton.attributes['aria-pressed'], 'true');
+  // A new owner chat (no session yet) starts with isolation on whatever the project's value (design-main-chat 29.7).
   context.state.workIsolation = false;
   runInNewContext('updateModeControls();', context);
+  assert.equal(context.workIsolationButton.attributes['aria-pressed'], 'true');
+  context.state.newChatWorkIsolation = false;
+  runInNewContext('updateModeControls();', context);
   assert.equal(context.workIsolationButton.attributes['aria-pressed'], 'false');
-  statusRenders -= 2;
+  statusRenders -= 3;
   context.state.agentId = 'bound-session';
   runInNewContext('updateModeControls();', context);
   assert.equal(context.modelButton.parentElement.hidden, false);
   assert.equal(statusRenders, 2);
   assert.equal(clearButton.disabled, false);
   assert.equal(context.state.model, 'gpt-6-astra');
-  // A conductor chat's [전체] tab shows the conductor's model and no one session's Work isolation; a numbered tab shows
-  // that owner session's own isolation value (Human 2026-11-12, proposal "전체 탭을 지휘자 기준으로").
-  let tab = '';
-  Object.assign(context, { target: () => tab && !tab.startsWith('+') ? tab : undefined, newSession: () => tab === '+new', room: () => tab === '+room' });
-  Object.assign(context.state, { conductorChat: true, agentModels: { router: { model: 'gpt-6.1-terra', reasoningEffort: 'low' } }, sessionWorkIsolation: { 'owner-two': true } });
+  // A former conductor chat is history: it is read only, so no composer control acts on it.
+  context.state.readOnly = true;
   runInNewContext('updateModeControls();', context);
-  // The composer chooses the Conductor only (Human 2026-11-30): its chip names the Conductor's model on every tab.
-  assert.match(context.modelLabel.textContent, /^Conductor · gpt-6\.1-terra · /);
-  assert.match(context.modelButton.title, /^Conductor · /);
-  assert.equal(context.workIsolationButton.hidden, true);
-  tab = 'owner-two';
-  runInNewContext('updateModeControls();', context);
-  assert.match(context.modelLabel.textContent, /^Conductor · gpt-6\.1-terra · /, 'An owner tab never shows the composer\'s owner model as that owner\'s');
-  assert.equal(context.workIsolationButton.hidden, false);
-  assert.equal(context.workIsolationButton.attributes['aria-pressed'], 'true');
-  tab = 'owner-three';
-  runInNewContext('updateModeControls();', context);
-  assert.equal(context.workIsolationButton.attributes['aria-pressed'], 'false');
-  tab = '+new';
-  runInNewContext('updateModeControls();', context);
-  assert.equal(context.workIsolationButton.hidden, false);
-  tab = '+room';
-  runInNewContext('updateModeControls();', context);
-  assert.equal(context.workIsolationButton.hidden, true);
-  context.state.conductorChat = undefined;
+  context.state.readOnly = undefined;
   context.state.role = 'work';
   runInNewContext('updateModeControls();', context);
-  assert.equal(context.orchestrateModeButton.hidden, true);
   assert.equal(context.workIsolationButton.hidden, true);
   assert.equal(context.panelBar.hidden, true, 'a performer chat shows no screen row');
   assert.equal(clearButton.hidden, false);
@@ -586,7 +564,7 @@ test("chat panel restoration preserves composer settings and context usage", asy
     fiveHourResetsAt: -1
   }), {
     panelId: "panel-one",
-    title: "단독자",
+    title: "담당자",
     model: "gpt-5.6-terra",
     reasoning: "high",
     fastMode: true,
@@ -881,7 +859,7 @@ test("runtime client invokes official commands and reads the bounded managed res
   assert.deepEqual(await client.updates("main-test", "run-fake", 0), {
     cursor: 10,
     updates: [
-      { kind: "status", text: "Conductor is analyzing the request" },
+      { kind: "status", text: "Owner is analyzing the request" },
       { kind: "activity", id: "command-1", category: "command", phase: "started", text: "npm run check" },
       { kind: "status", text: "Running command" },
       { kind: "activity", id: "command-1", category: "command", phase: "completed", text: "npm run check" },
@@ -891,7 +869,7 @@ test("runtime client invokes official commands and reads the bounded managed res
       { kind: "status", text: "Recording response" },
       { kind: "activity", id: "skill-1", category: "command", phase: "started", text: "sed -n '1,240p' /home/test/.codex/plugins/cache/personal/agent-factory/0.1.0/skills/agent/SKILL.md", title: "Read Skill · agent-factory:agent" },
       { kind: "status", text: "Running command" },
-      { kind: "status", text: "Conductor is analyzing the request" },
+      { kind: "status", text: "Owner is analyzing the request" },
       { kind: "status", text: "Finalizing response" },
       { kind: "activity", id: "mcp-1", category: "tool", phase: "started", text: "codex/list_mcp_resources" },
       { kind: "status", text: "Running connected tool" },
@@ -1095,7 +1073,7 @@ test("runtime client refreshes changed context usage during a turn and forces th
   assert.deepEqual(await client.updates("main-test", "run-live", 0), {
     cursor: 1,
     updates: [
-      { kind: "status", text: "Conductor is analyzing the request" },
+      { kind: "status", text: "Owner is analyzing the request" },
       { kind: "usage", usedTokens: 10_000, contextWindowTokens: 258_400, weeklyUsedPercent: 12.5,
         weeklyResetsAt: 1_790_953_200, fiveHourUsedPercent: 25, fiveHourResetsAt: 1_790_506_200 },
       { kind: "accountLimits", limits: { provider: "codex", weeklyUsedPercent: 12.5, weeklyResetsAt: 1_790_953_200,

@@ -24,7 +24,7 @@ async function checkModelCandidates(page) {
   const close = () => page.keyboard.press('Escape');
   await open();
   assert.equal(await menu.locator('.agent-candidate-add, .agent-model-candidate, .agent-candidate-footer').count(), 0);
-  const workRow = menu.locator('.agent-model-row[data-agent-role="work"]');
+  const workRow = menu.locator('.agent-model-row[data-agent-role="direct"]'); // the owner's own row; helper rows live in the settings
   assert.equal(await workRow.locator('button[data-field="model"]').count(), 1);
   await close();
   // Previously saved candidates must not recreate the removed controls.

@@ -159,7 +159,6 @@ export interface MainSessionSummary {
   readonly lastActivity?: string;
   readonly firstQuestion?: string;
   readonly workingHelpers: number;
-  readonly joinedChat?: string;
 }
 
 /** One page of restored conversation; the timeline module owns its shape (refactoring unit E4). */
@@ -210,6 +209,8 @@ export interface ChildAgentSession {
   readonly activity?: string;
   /** Localizable current phase from this exact run’s provider events. */
   readonly progressKey?: string;
+  /** A running helper's approvals, plans and questions waiting for the Human, its nested helpers' included (design-main-chat 26.6). */
+  readonly pendingPermissions?: readonly import("../../../../common/permission-modes").PermissionRequest[];
 }
 
 export interface PlanProgress { readonly completed: number; readonly total: number; }

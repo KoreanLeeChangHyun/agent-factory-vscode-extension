@@ -259,15 +259,15 @@ test("host derives the objective from chat text and rejects blank goals before d
   assert.equal(calls[5].workIsolation, false);
 });
 
-test("ordinary sends follow the orchestrator switch while menu actions keep their route", () => {
+test("ordinary sends go to the owner directly while menu actions keep their route", () => {
+  // The conductor's orchestrator switch was removed with the conductor (2026-12-20).
   const capabilities = { taskModes: ["orchestrate", "direct", "work"], goal: true, fast: true };
-  for (const [orchestrateMode, taskModes, action, expected] of [
-    [true, capabilities.taskModes, "direct", "orchestrate"],
-    [false, capabilities.taskModes, "direct", "direct"],
-    [true, ["direct", "work"], "direct", "direct"],
-    [true, capabilities.taskModes, "work", "work"]
+  for (const [taskModes, action, expected] of [
+    [capabilities.taskModes, "direct", "direct"],
+    [["direct", "work"], "direct", "direct"],
+    [capabilities.taskModes, "work", "work"]
   ]) {
-    const { context, sent, run } = harness({ orchestrateMode });
+    const { context, sent, run } = harness({ orchestrateMode: true });
     context.currentCapabilities = () => ({ ...capabilities, taskModes });
     run(`submit("${action}")`);
     assert.equal(sent[0].execution.taskMode, expected);

@@ -1,6 +1,6 @@
 /**
  * What the chat panels feature needs from outside: the window's workspace storage, the live panels, the project runtime
- * that lists and deletes Main sessions, and the decisions other features own (running, busy, conductor listing).
+ * that lists and deletes Main sessions, and the decisions other features own (running, busy).
  * The VS Code panel manager provides them; this feature imports neither vscode nor an adapter.
  */
 import type { ChatPanelState } from "./restore/state";
@@ -28,7 +28,7 @@ export interface PanelSession {
 /**
  * One Main session as the plugin summarizes it for the sidebar (`screen.py sessions`): the person's first question of
  * its conversation, its run count, whether a run is running or waits for the person, its last activity, its working
- * helpers and the conductor chat it joined as an owner.
+ * helpers.
  */
 export interface PanelSessionSummary {
   readonly agentId: string;
@@ -38,7 +38,6 @@ export interface PanelSessionSummary {
   readonly lastActivity?: string;
   readonly firstQuestion?: string;
   readonly workingHelpers: number;
-  readonly joinedChat?: string;
 }
 
 /**
@@ -88,10 +87,6 @@ export interface ChatPanelsPorts<TPanel extends PanelRecord> {
   running(panel: TPanel): boolean;
   /** The chat has work in flight (a run, waiting messages, a session change) that deletion must not cut off. */
   busy(panel: TPanel): boolean;
-  /** Whether the sidebar lists this chat: a conductor chat is listed only while the project's conductor mode is on. */
-  listed(state: ChatPanelState): boolean;
-  /** A chat the sidebar lists even before it has a run (the project's conductor chat). */
-  pinned?(state: ChatPanelState): boolean;
   /** An internal session a chat starts for concurrent answers; it has no window of its own. */
   internalSession(agentId: string, known: ReadonlySet<string>): boolean;
   /** A Main session was deleted: drop what other features cached for it (agent refreshes, task history). */
@@ -116,7 +111,6 @@ export interface SidebarAgent {
   readonly lastActivity?: string;
   readonly firstQuestion?: string;
   readonly workingHelpers?: number;
-  readonly joinedChat?: string;
 }
 
 /** What the Agent sidebar asks of the chat panels (the panel manager provides it). */
@@ -128,7 +122,8 @@ export interface SidebarPanels {
   openSidebarAgent(state: ChatPanelState, background?: boolean): Promise<void>;
   renameSidebarAgent(state: ChatPanelState, title: string): Promise<void>;
   openControlCenter(state?: ChatPanelState): Promise<void>;
-  isConductorChat(state: ChatPanelState): boolean;
+  /** A chat recorded as the former conductor: it opens as read-only history. */
+  isFormerConductorChat(state: ChatPanelState): boolean;
 }
 
 /** Revives a chat panel VS Code restored from its serialized state. */

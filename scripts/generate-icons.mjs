@@ -13,7 +13,7 @@ const COLOURS = { light: "#424242", dark: "#c5c5c5" };
 /** Tab icon files: [file name without colour suffix, icon, colours]. */
 export const TAB_ICONS = [
   ["control-home", "gear"], ["control-performers", "performers"], ["control-dashboard", "dashboard"],
-  ["control-owners", "owner"], ["control-flow", "conductor"], ["control-logs", "logs"],
+  ["control-owners", "owner"], ["control-logs", "logs"],
   ["control-docs", "docs"], ["control-notes", "notes"], ["control-tools", "tools"], ["control-connections", "connections"],
   ["control-secrets", "secrets"], ["tab-soloist", "soloist"]
 ];
@@ -36,8 +36,7 @@ export function tabIconFiles() {
     files[`${name}-light.svg`] = tabIconSvg(icon, COLOURS.light);
     files[dark] = tabIconSvg(icon, COLOURS.dark);
   }
-  files["tab-conductor.svg"] = tabIconSvg("conductor", COLOURS.dark);
-  for (const role of ["conductor", "soloist"]) for (const [attention, dots] of Object.entries(ATTENTION_DOTS)) {
+  for (const role of ["soloist"]) for (const [attention, dots] of Object.entries(ATTENTION_DOTS)) {
     for (const theme of ["light", "dark"]) files[`tab-${role}-${attention}-${theme}.svg`] = tabIconSvg(role, COLOURS[theme], dots[theme]);
   }
   return files;

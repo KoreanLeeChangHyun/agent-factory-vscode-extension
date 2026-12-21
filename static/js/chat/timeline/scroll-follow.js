@@ -11,10 +11,9 @@ globalThis.AgentFactoryChat.scrollFollow = function (host) {
   let timelineViewportHeight;
   let timelineScrollTop = 0;
   let timelineScrollHeight = 0;
-  // The conductor chat leaves the transcript's position to the reader and the browser's own scroll anchoring: no following
-  // and no anchor correction (Human 2026-11-15: "지휘자에 대해서 스크롤 조작 스크립트를 전부 제거 하면 안되나?"). Only the
-  // reader's own actions move it there (the jump button, revealing a query from the work view, the quick jump).
-  function readerOwnsScroll() { return state.role === "main" && state.conductorChat === true; }
+  // A former conductor chat, read as history, leaves the transcript's position to the reader and the browser's own scroll
+  // anchoring (Human 2026-11-15): no following and no anchor correction. Only the reader's own actions move it there.
+  function readerOwnsScroll() { return state.role === "main" && state.readOnly === true; }
   function followingLatest() { return state.autoScroll && host.followLatest && !readerOwnsScroll(); }
   // The scroll handler passes the position and height it already read: each read can force a layout of the whole page.
   function captureAnchor(scrollTop = timeline.scrollTop, scrollHeight = timeline.scrollHeight) {
@@ -456,13 +455,11 @@ globalThis.AgentFactoryChat.timelineWindow = function (host) {
   }
   // Older history from the host, asked for as the reader moves up at the first message the chat holds.
   function requestOlder() {
-    const { state, chatSessionTabs } = host;
-    // A session tab loads that session's own older pages; [전체] loads the chat's (Human 2026-11-08).
-    const sessionPage = chatSessionTabs.olderRequest?.();
-    if (sessionPage === null || !(sessionPage || state.historyNextBefore) || state.historyFeedback?.pending) return;
+    const { state } = host;
+    if (!state.historyNextBefore || state.historyFeedback?.pending) return;
     state.historyFeedback = { pending: true, agentId: state.agentId, conversationId: state.conversationId };
     state.historyBrowsing = true;
-    vscode.postMessage({ type: "history.request", before: sessionPage ? sessionPage.before : state.historyNextBefore, session: sessionPage?.session });
+    vscode.postMessage({ type: "history.request", before: state.historyNextBefore });
     scheduleTimelineRender();
   }
   /** The host's older page has been merged: the window takes in the messages above it, keeping the reader's place. */

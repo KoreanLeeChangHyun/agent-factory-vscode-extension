@@ -1931,25 +1931,6 @@ test("a reopened chat restores the turns of every Main session of the chat, in r
     "a runtime without internal sessions keeps its page and names the primary session");
 });
 
-test("a session tab loads that one session's history under the chat's conversation, and only a session of this chat", async () => {
-  // Human 2026-11-08 ("지휘자 세션 탭"): older messages of a session that was quiet for a while load in its own tab.
-  const lane = { conversationId: "lane-conversation", nextBefore: "run-20261018T005900000000Z-bbbb0000",
-    messages: [{ type: "user", id: "history-user-lane", runId: "run-20261018T010100000000Z-bbbb0002", text: "lane" }] };
-  const requested = [];
-  const client = { async chatSessionIds(primary) { return [primary, primary + "-c1"]; }, async history(agentId, page) { requested.push(JSON.parse(JSON.stringify([agentId, page]))); return lane; } };
-  const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({ available: false }));
-  const posted = [];
-  manager.post = async (panel, message) => { posted.push(JSON.parse(JSON.stringify(message))); };
-  const managed = { state: { agentId: "main-one", conversationId: "conversation-one" }, panel: {} };
-  await manager.restoreConversationHistory(managed, client, undefined, "main-one-c1");
-  assert.deepEqual(requested, [["main-one-c1", { limit: 50 }]], "only that session is read, from its newest page");
-  assert.deepEqual(posted, [{ type: "conversation.history", agentId: "main-one", session: "main-one-c1", history: { conversationId: "conversation-one",
-    messages: [{ ...lane.messages[0], agentId: "main-one-c1" }], nextBefore: lane.nextBefore } }]);
-  await manager.restoreConversationHistory(managed, client, "run-20261018T005900000000Z-bbbb0000", "main-other");
-  assert.equal(requested.length, 1, "a session outside this chat is never read");
-  assert.equal(posted.length, 1);
-});
-
 test("chats with messages still waiting resume in the background after a restart, once and only when not open", async () => {
   // Observed 2026-10-18: queued messages waited until the Human showed the chat tab.
   const stored = new Map([

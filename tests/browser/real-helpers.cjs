@@ -13,7 +13,10 @@ const { artifactDirectory } = require('../support/artifact-output.cjs');
 //   AF_REAL_COLUMN_SCRIPT  another helper-dock.js to serve in place of the current one
 //   AF_REAL_WIDTH / AF_REAL_HEIGHT, AF_REAL_THEME (dark | light | high-contrast), AF_REAL_OUT (the PNG to write),
 //   AF_REAL_SAVED (JSON merged into the saved chat state), AF_REAL_CLICK (a selector to press before the capture),
-//   AF_REAL_SCROLL_TO (a selector to bring into view before the capture)
+//   AF_REAL_SCROLL_TO (a selector to bring into view before the capture), AF_REAL_CHANGES (a JSON array of `changes.result`
+//   messages to give after the list), AF_REAL_INIT (JSON merged into `host.initialize`, e.g. `{"readOnly":true}` for a former
+//   conductor chat), AF_REAL_TYPE (text typed into the composer before the capture, e.g. `@` for the owner list) and
+//   AF_REAL_MESSAGES (a JSON array of host messages given after typing, e.g. the host's `owners.list`)
 // The question, failed and starting scenes change one real helper's state the way the runtime records it (a question with its
 // id, hash and time as tasks/decisions.py writes them), because the
 // records hold no helper in that state; the report of each capture says which helper was changed.
@@ -199,11 +202,14 @@ async function renderRealHelpers(page) {
     window.dispatchEvent(new MessageEvent('message', { data: message }));
     return new Promise(resolve => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(resolve)), 0));
   }, message);
-  await emit({ type: 'host.initialize', panelId: 'real-helpers', role: 'main', conductorChat: false, runtimeAvailable: true, running: false, agentId: data.agentId,
-    ...(data.history.conversationId ? { conversationId: data.history.conversationId } : {}) });
+  await emit({ type: 'host.initialize', panelId: 'real-helpers', role: 'main', runtimeAvailable: true, running: false, agentId: data.agentId,
+    ...(data.history.conversationId ? { conversationId: data.history.conversationId } : {}), ...(process.env.AF_REAL_INIT ? JSON.parse(process.env.AF_REAL_INIT) : {}) });
   if (restored) await emit({ type: 'conversation.history', agentId: data.agentId, history: data.history });
   if (scene === 'notify') await emit({ type: 'agents.list', agents: data.agents, workflows: data.workflows, workflowsComplete: true, helperNumbers: data.helperNumbers });
   await emit({ type: 'agents.list', agents, workflows, workflowsComplete: true, helperNumbers: data.helperNumbers });
+  // AF_REAL_CHANGES: the host's answers for the ended helpers' runs (`changes.result`, design-main-chat 29.3), read with
+  // `exec.py changes`, so their rows show what they changed (helper screen B).
+  if (process.env.AF_REAL_CHANGES) for (const message of JSON.parse(fs.readFileSync(process.env.AF_REAL_CHANGES, 'utf8'))) await emit(message);
   // interview: the chat's last answer asks an interview question, so its dock opens under the helper dock.
   if (scene === 'interview') await emit({ type: 'chat.assistant', runId: 'real-helpers-interview', phase: 'final',
     text: '**질문 [2/4]:** 보조자 도크의 행 수를 몇 줄까지 보이게 할까요?\n\n| 선택지 | 결정 | 장점 | 단점 |\n|---|---|---|---|\n| 1 | 5줄 | 대화가 넓음 | 스크롤 잦음 |\n| 2 | 8줄 | 한눈에 봄 | 대화가 좁음 |\n\n**권고:** 1번' });
@@ -233,6 +239,8 @@ async function renderRealHelpers(page) {
   const reach = process.env.AF_REAL_SCROLL_TO && page.locator(process.env.AF_REAL_SCROLL_TO).first();
   if (reach && await reach.count()) await reach.scrollIntoViewIfNeeded();
   else if (reach) console.log('AF_REAL_SCROLL_TO matched nothing: ' + process.env.AF_REAL_SCROLL_TO);
+  if (process.env.AF_REAL_TYPE) { await page.locator('#prompt').click(); await page.keyboard.type(process.env.AF_REAL_TYPE); }
+  if (process.env.AF_REAL_MESSAGES) for (const message of JSON.parse(fs.readFileSync(process.env.AF_REAL_MESSAGES, 'utf8'))) await emit(message);
   // A selector the screen does not have (an earlier version's) is reported and the capture taken as it is.
   const click =process.env.AF_REAL_CLICK && page.locator(process.env.AF_REAL_CLICK).first();
   if (click && await click.count()) { await click.click(); await page.waitForTimeout(300); }

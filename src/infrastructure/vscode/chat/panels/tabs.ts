@@ -3,7 +3,7 @@
  * their panel revived, and closing stale restored copies of a chat. Moved from the panel manager unchanged.
  */
 import * as vscode from "vscode";
-import { PERFORMER_CHAT_TITLE, restoreChatState, type ChatPanelState } from "../../../../modules/chat-panels/index";
+import { LEGACY_CHAT_TITLES, PERFORMER_CHAT_TITLE, restoreChatState, type ChatPanelState } from "../../../../modules/chat-panels/index";
 import { diagnostics } from "../../../../common/diagnostics";
 
 const hostLog = diagnostics("host.chat");
@@ -32,12 +32,12 @@ export class ChatPanelTabs {
 
   /** Editor tabs titled as this chat, live or restored-but-not-revived. */
   public chatTabs(title: string): vscode.Tab[] {
-    if (["Main Agent", "수행자"].includes(title)) title = PERFORMER_CHAT_TITLE;
+    if (LEGACY_CHAT_TITLES.includes(title)) title = PERFORMER_CHAT_TITLE;
     const viewType = this.ports.viewType();
     return (vscode.window.tabGroups?.all ?? []).flatMap(group => group.tabs).filter(tab => {
       const type = (tab.input as { viewType?: unknown } | undefined)?.viewType;
       return typeof type === "string" && type.endsWith(viewType)
-        && (tab.label === title || (title === PERFORMER_CHAT_TITLE && ["Main Agent", "수행자"].includes(tab.label)));
+        && (tab.label === title || (title === PERFORMER_CHAT_TITLE && LEGACY_CHAT_TITLES.includes(tab.label)));
     });
   }
 

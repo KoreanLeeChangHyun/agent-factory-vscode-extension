@@ -9,6 +9,8 @@ globalThis.AgentFactoryChat.markdown = function (host) {
   const markdown = typeof globalThis.markdownit === "function"
     ? globalThis.markdownit({ html: false, linkify: true, typographer: false }).use(markdownMath).use(markdownSafeMarkup).use(markdownCjkEmphasis).use(markdownCodeBlocks).use(markdownTables)
     : undefined;
+  // markdown-it 15 (linkify-it 6) stopped linking bare domains such as `example.com` by default; keep linking them.
+  markdown?.linkify.set({ fuzzyLink: true });
   // Heavy renderers load beside markdown-it only when a message needs them.
   const vendorBase = document.querySelector('script[src*="markdown-it.min.js"]')?.src;
   const scriptNonce = document.currentScript?.nonce;

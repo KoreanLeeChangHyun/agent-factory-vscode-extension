@@ -5,7 +5,7 @@ import type { AttachmentReference } from "../../common/types/attachment";
 import { wasRefusedBeforeSend, type ExecutionOptions, type GoalAction } from "../../common/types/agent-runtime";
 import type { MessageSubmission } from "../../protocol/messages";
 import { inputDispatchId, LedgerRefusal, pluginLedger, type LedgerBatch, type LedgerInput, type LedgerItem, type QueueLedger } from "./ledger";
-import { takeQueuedSend, type RoutedSend } from "./queued-withdrawal";
+import { takeQueuedSend } from "./queued-withdrawal";
 import type { QueueEvents, QueueLane, QueueOptions, QueueRouteChange, QueueRuntime, QueuedMessage } from "./ports";
 
 // The queue writes under the controller's diagnostics scope, as it did inside the controller.
@@ -36,10 +36,6 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
   protected primaryRequest: { readonly text: string; readonly runId?: string } | undefined;
   /** This window's inputs waiting for the primary session, in arrival order (the ledger holds their record). */
   protected readonly queuedSends: TItem[] = [];
-  /** flexible: an independent message; its target is only the preferred topical owner and any free session may take it. */
-  protected readonly routedSends: RoutedSend<TItem>[] = [];
-  /** Assignment ends the router's responsibility. Session mailboxes drain independently of the input queue. */
-  protected readonly assignedSends: RoutedSend<TItem>[] = [];
   /** Set by the session right before it hands a batch to `exec.py`, which then records its own refusal. */
   protected dispatchHandedOver = false;
   private pluginLedger?: QueueLedger;
@@ -69,8 +65,6 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
   protected abstract clearDecision(): void;
   protected abstract flushCancellation(): Promise<void>;
   protected abstract pollUntilTerminal(agentId: string, runId: string): Promise<void>;
-  /** A session of the chat may have become free: the messages routed to it start (unit E8, plugin routing). */
-  protected abstract sessionFreed(): void;
   protected abstract recordHandoffInputs(items: readonly TItem[]): Promise<string[]>;
   protected abstract traceRoute(execution: ExecutionOptions, change: QueueRouteChange): void;
   protected abstract traceFollow(execution: ExecutionOptions, runId: string | undefined, kind: "answer" | "continue"): void;
@@ -79,7 +73,7 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
   /** A batch's dispatch or observation failed: release what waits for this session's binding and mark its run uncertain. */
   protected abstract batchInterrupted(): void;
 
-  public get queueLength(): number { return this.routedSends.length + this.assignedSends.length + this.queuedSends.length + this.lanes.reduce((count, lane) => count + lane.followUps.length, 0); }
+  public get queueLength(): number { return this.queuedSends.length + this.lanes.reduce((count, lane) => count + lane.followUps.length, 0); }
 
   /** The ledger this input waits in: a Human input of a bound primary session whose runtime has the ledger. */
   private ledgerFor(item: TItem | undefined): QueueLedger | undefined {
@@ -221,27 +215,10 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
         return false;
       }
     }
-    // A message routed to another session waits in that session's ledger; the ledger judges it there too.
-    const assigned = this.assignedSends.find(queued => queued.item.execution.messageId === messageId);
-    const assignedId = (assigned?.item as Waiting<TItem> | undefined)?.ledgerId;
-    const assignedLedger = assigned?.target && assignedId ? this.ledger() : undefined;
-    if (assigned && assignedLedger) {
-      try { await assignedLedger.withdraw(assigned.target!, assignedId!); }
-      catch (error) {
-        log.info("queue.withdraw.refused", { agentId: assigned.target, messageId, reason: error instanceof LedgerRefusal ? error.code : describeError(error) });
-        return false;
-      }
-    }
-    const removed = takeQueuedSend(messageId, this.routedSends, this.assignedSends, this.queuedSends, this.lanes);
-    if (!removed) return false;
-    const { item } = removed;
-    const routed = "abort" in removed ? removed : undefined;
-    if (routed) {
-      routed.abort.abort();
-      item.resolve?.();
-    }
+    const item = takeQueuedSend(messageId, this.queuedSends, this.lanes);
+    if (!item) return false;
     this.traceRoute(item.execution, { status: "cancelled" });
-    if (!routed) item.resolve?.();
+    item.resolve?.();
     this.events.onQueueChanged?.(this.queueLength);
     return true;
   }
@@ -306,7 +283,6 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
     } else {
       for (const item of this.queuedSends.splice(0)) item.resolve?.();
     }
-    this.sessionFreed();
   }
 
   protected enqueueSend(send: Omit<TItem, "resolve">): Promise<void> {
@@ -561,7 +537,6 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
     }
     this.busy = false;
     if (!this.disposed) this.emitRunning(false);
-    this.sessionFreed();
     // Inputs another run or window holds wait for it: check again later. An open decision waits for its answer.
     if (interrupted || (held && held !== "decision_pending")) this.scheduleQueueRecovery(retryAt);
     await Promise.all(retainedCompletions);

@@ -13,7 +13,7 @@
     try { vscode.postMessage({ type: "client.log", level: "error", event: "page.unhandledrejection", detail: String(event.reason && event.reason.stack || event.reason || "").slice(0, 2000) }); } catch {}
   });
   // Stalled frames and slow interactions in real use reach the same log as "ui.performance.slow" (read after startup).
-  globalThis.AgentFactoryPerfMonitor?.(message => vscode.postMessage(message), () => settingsHome ? "settings" : "chat:" + state.role + (state.orchestrateMode ? ":conductor" : ""));
+  globalThis.AgentFactoryPerfMonitor?.(message => vscode.postMessage(message), () => settingsHome ? "settings" : "chat:" + state.role);
   globalThis.AgentFactoryChat.generalSettings({ vscode });
   let conversationClearing = false;
   // Saving the webview state (chat/timeline/persistence.js); the instance is made once `state` exists.
@@ -57,8 +57,6 @@
     decision: () => ({ runId: state.pendingDecisionRunId, approval: state.pendingDecisionCanApprove })
   });
   const emptyState = document.getElementById("empty-state");
-  // The host renders the welcome art for the chat's role, so a new soloist never flashes the Conductor's art.
-  const initialChatRole = emptyState.dataset.role === "performer" ? "performer" : "conductor";
   const chatShell = document.querySelector(".chat-shell");
   // A Main chat opens the screens and settings from its top row; the settings document and owner chats embedded in
   // another screen keep their own frames, and performer chats have no row.
@@ -70,8 +68,7 @@
     const settings = event.target.closest("button[data-home-settings]");
     if (settings) vscode.postMessage({ type: "control.home.settings", section: settings.dataset.homeSettings });
   });
-  // The role last told to the host for the tab icon; told only after host.initialize supplies the capabilities.
-  let hostInitialized = false, reportedChatRole;
+  let hostInitialized = false;
   const prompt = document.getElementById("prompt");
   const promptSurface = prompt.closest(".prompt-surface");
   const sendButton = document.getElementById("send-button");
@@ -91,7 +88,6 @@
   const fastModeSetting = document.getElementById("agent-fast-setting");
   const fastModeButton = document.getElementById("fast-mode-button");
   const fastModeValue = document.getElementById("fast-mode-value");
-  const orchestrateModeButton = document.getElementById("orchestrate-mode-button");
   const workIsolationButton = document.getElementById("work-isolation-button");
   const taskModeNames = () => ({ orchestrate: t("ui.orchestrate.mode"), plan: t("ui.plan"), verification: t("ui.verification"), direct: t("ui.direct"), work: t("ui.work"), "plan-work": t("ui.plan.work"), "work-verification": t("ui.work.verification"), "plan-work-verification": t("ui.plan.work.verification") });
   let nativeGoal = null;
@@ -107,23 +103,22 @@
   const runElapsed = document.getElementById("run-elapsed");
   const attachmentList = document.getElementById("attachment-list");
   const {
-    conducting, conductorAllTab, currentCapabilities, enterAction, hasComposerContent, isolationSession, openSetting,
+    currentCapabilities, enterAction, hasComposerContent, isolationSession, openSetting,
     resizePrompt, saveComposerSettings, singleSettings, startDocsAudit, updateComposerControls,
     updateExecutionControl, updateModeControls, updateRunControls, updateSendButton, workIsolationActive,
     workIsolationValue
   } = globalThis.AgentFactoryChat.composerControls({
     chatShell, embeddedChat, emptyState, fastModeButton, fastModeSetting, fastModeValue, goalSendIcon,
-    initialChatRole, modelButton, modelLabel, modelMenu, orchestrateModeButton, panelBar, prompt, promptSurface,
+    modelButton, modelLabel, modelMenu, panelBar, prompt, promptSurface,
     reasoningDisplayLabel, sendButton, sendIcon, settingsHome, stopIcon, t, timeline, vscode, workIsolationButton,
     get chatAgentSettings() { return chatAgentSettings; }, get chatComposer() { return chatComposer; }, get chatNavigation() { return chatNavigation; },
-    get chatPendingQueue() { return chatPendingQueue; }, get chatSessionTabs() { return chatSessionTabs; }, get chatShortcuts() { return chatShortcuts; },
+    get chatPendingQueue() { return chatPendingQueue; }, get chatShortcuts() { return chatShortcuts; },
     get chatStatusBar() { return chatStatusBar; }, get chatTimeline() { return chatTimeline; }, get chatUserShell() { return chatUserShell; },
     get chatWorkUnits() { return chatWorkUnits; }, get closeSettingMenu() { return closeSettingMenu; },
     get conversationClearing() { return conversationClearing; }, get executionModeExplanation() { return executionModeExplanation; },
     get goalError() { return goalError; }, get hostInitialized() { return hostInitialized; }, get nativeGoal() { return nativeGoal; },
     get openSettingId() { return openSettingId; }, set openSettingId(value) { openSettingId = value; }, get renderRunStatus() { return renderRunStatus; },
     get renderSettingMenu() { return renderSettingMenu; },
-    get reportedChatRole() { return reportedChatRole; }, set reportedChatRole(value) { reportedChatRole = value; },
     get settingButton() { return settingButton; }, get settingMenu() { return settingMenu; }, get state() { return state; },
     get updateConversationClearControl() { return updateConversationClearControl; }
   });
@@ -165,7 +160,7 @@
   const defaultStatusItems = ["status", "project", "branch", "fiveHourRemaining", "weeklyRemaining", "queue"];
   // A performer works one session: where it works, how long and how much of its context is left
   // (Human request 2026-10-18, message 80459e29).
-  const defaultPerformerStatusItems = ["status", "project", "branch", "elapsed", "context", "fiveHourRemaining", "weeklyRemaining"];
+  const defaultPerformerStatusItems = ["status", "project", "branch", "elapsed", "context", "conversationUsage", "fiveHourRemaining", "weeklyRemaining"];
   let accountUsage = {};
   const statusCatalog = () => ({
     status: [t("ui.run.status"), t("ui.current.running.queued.or.decision.status")],
@@ -197,7 +192,8 @@
     goal: [t("ui.goal.status"), t("ui.main.agent.goal.setting.and.latest.reported.goal.status")],
     goalTokens: [t("ui.goal.tokens.used"), t("ui.cumulative.tokens.used.as.reported.by.the.goal")],
     goalTime: [t("ui.goal.time.used"), t("ui.cumulative.time.used.as.reported.by.the.goal")],
-    goalBudget: [t("ui.goal.token.budget"), t("ui.token.budget.assigned.to.the.goal.if.available")]
+    goalBudget: [t("ui.goal.token.budget"), t("ui.token.budget.assigned.to.the.goal.if.available")],
+    conversationUsage: [t("usage.status.catalog"), t("usage.status.catalog.description")]
   });
   const statusSettings = document.getElementById("status-settings");
   const statusCatalogList = document.getElementById("status-catalog");
@@ -220,8 +216,8 @@
   }
   // The conversation timeline (chat/timeline/timeline.js); collapseCancellationNotices and collapseAdjacentReads restore `state`.
   const { cancelRun, formatElapsed, renderRunStatus } = globalThis.AgentFactoryChat.progressLine({
-    conducting, localizedText, runElapsed, runStatusLabel, statusBar, t, vscode,
-    get chatPipelineStatus() { return chatPipelineStatus; }, get chatStatusBar() { return chatStatusBar; },
+    localizedText, runElapsed, runStatusLabel, statusBar, t, vscode,
+    get chatStatusBar() { return chatStatusBar; },
     get elapsedTimerId() { return elapsedTimerId; }, set elapsedTimerId(value) { elapsedTimerId = value; }, get state() { return state; }
   });
   const chatTimeline = globalThis.AgentFactoryChat.timeline({
@@ -259,11 +255,9 @@
     get chatPendingQueue() { return chatPendingQueue; },
     get chatActivities() { return chatActivities; }, get chatHelperDock() { return chatHelperDock; }, chatHelperSession,
     get chatInterview() { return chatInterview; },
-    get chatSessionTabs() { return chatSessionTabs; },
-    get chatSessionMentions() { return chatSessionMentions; },
+    get chatOwnerMentions() { return chatOwnerMentions; },
     get chatUserShell() { return chatUserShell; },
     get chatOutputPresenter() { return chatOutputPresenter; },
-    get chatConductorUi() { return chatConductorUi; },
     get chatComposer() { return chatComposer; },
     get followLatest() { return followLatest; }, set followLatest(value) { followLatest = value; },
     get selectionRenderPending() { return selectionRenderPending; }, set selectionRenderPending(value) { selectionRenderPending = value; },
@@ -330,7 +324,7 @@
     modelButton, safeCountOrUndefined, currentCapabilities, safePercentOrUndefined,
     safeResetsAtOrUndefined, chatWorkUnits, contextStatusLabel, contextUsedStatusLabel,
     contextRemainingTokensLabel, contextUsedPercentLabel, formatPercent, formatResetsAt,
-    formatElapsed, reasoningDisplayLabel, taskModeNames, enterAction, singleSettings, conducting, conductorAllTab, chatHelperSession,
+    formatElapsed, reasoningDisplayLabel, taskModeNames, enterAction, singleSettings, chatHelperSession,
     get chatHelperDock() { return chatHelperDock; }, get statusDragId() { return statusDragId; },
     set statusDragId(value) { statusDragId = value; },
     get statusRenderPending() { return statusRenderPending; },
@@ -340,9 +334,7 @@
     get statusRenderKeys() { return statusRenderKeys; },
     get goalError() { return goalError; },
     get nativeGoal() { return nativeGoal; },
-    get chatAgentSettings() { return chatAgentSettings; },
-    get conductorUI() { return chatConductorUi; },
-    get pipelineStatus() { return chatPipelineStatus; }
+    get chatAgentSettings() { return chatAgentSettings; }
   });
   const chatAgents = globalThis.AgentFactoryChat.agents({
     agentsMenu, state, renderStatusBar: chatStatusBar.renderStatusBar, vscode, agentsList, t,
@@ -431,9 +423,7 @@
     onDraftChanged: function () { state.draft = prompt.value; inputFeedback.hidden = true; resizePrompt(); updateComposerControls(); persist(false, 150); }
   });
   const chatPendingQueue = globalThis.AgentFactoryChat.pendingQueue({
-    filterPending: items => chatSessionTabs.filterPending(items),
     renderAssignment: (...args) => chatOutputPresenter.renderAssignment(...args),
-    sessionLabel: agentId => chatSessionTabs.label(agentId),
     renderFlow: (...args) => chatOutputPresenter.renderFlow(...args),
     flowKey: (...args) => chatOutputPresenter.flowKey(...args),
     state, t, pendingQueueRows, vscode, cancelRun, uiLocale, submissionFromExecution: chatTimeline.submissionFromExecution, chatShortcuts,
@@ -448,28 +438,26 @@
   const chatActivities = globalThis.AgentFactoryChat.activities({
     state, t, uiLocale, vscode, chatTerminal, taskModeNames, chatAgents, chatTaskFlow, chatMarkdown, get chatHelperDock() { return chatHelperDock; }
   });
-  // The soloist's helpers above the composer (Human 2026-12-05, chat/helpers/helper-dock.js).
+  // Approval, plan and question cards (design-main-chat 26); a helper's are drawn in the helper dock below.
+  const chatPermissions = globalThis.AgentFactoryChat.permissions({ state, t, vscode, prompt, persist, appendNotice: chatTimeline.appendNotice,
+    scheduleTimelineRender: () => chatTimeline.scheduleTimelineRender(), helpersChanged: () => chatHelperDock.render(), helperName: agentId => chatHelperDock.nameOf(agentId) });
+  // The owner's helpers above the composer (Human 2026-12-05, chat/helpers/helper-dock.js).
   const chatHelperDock = globalThis.AgentFactoryChat.helperDock({ state, t, persist, uiLocale, vscode, chatActivities, chatTaskFlow, helperIdentity: chatTimeline.helperIdentity,
-    appendNotice: chatTimeline.appendNotice, enabled: () => !settingsHome && state.role === "main" && state.conductorChat !== true });
-  // The interview (unit E2) names the session of a reply through submit.resendTo before it calls submit; both reach
-  // the composer's own submit, which is created below once the features it reads exist.
-  const submit = Object.defineProperty((...args) => chatComposer.submit(...args), "resendTo", {
-    get: () => chatComposer.submit.resendTo, set: value => { chatComposer.submit.resendTo = value; } });
+    appendNotice: chatTimeline.appendNotice, enabled: () => !settingsHome && state.role === "main" && state.readOnly !== true,
+    get chatPermissions() { return chatPermissions; }, markdown: (node, text) => chatMarkdown.renderAssistantText(node, text, "final") });
+  // The interview (unit E2) reaches the composer's own submit, which is created below once the features it reads exist.
+  const submit = (...args) => chatComposer.submit(...args);
   const chatInterview = globalThis.AgentFactoryChat.interview({
     indexedTimeline: chatTimeline.indexedTimeline, state, submit, renderAll: chatTimeline.renderAll, persist, dock: document.getElementById("interview-dock"), toggle: document.getElementById("interview-button"),
     // The decision and interview messages from the host (unit E2) redraw these.
     createId, renderRunStatus, updateConversationClearControl, renderPendingQueue: () => chatPendingQueue.renderPendingQueue(),
     scheduleTimelineRender: () => chatTimeline.scheduleTimelineRender(), renderStatusBar: () => chatStatusBar.renderStatusBar(),
-    sessionLabel: agentId => chatSessionTabs.label?.(agentId), t, focusPrompt: () => prompt.focus(),
-    // The [전체] tab and the tab of the session conducting the interview show it; other tabs do not (Human 2026-11-11).
-    tabShows: owner => !chatSessionTabs.room?.() && !chatSessionTabs.newSession?.() && (!chatSessionTabs.target?.() || chatSessionTabs.target?.() === owner),
+    t, focusPrompt: () => prompt.focus(),
     // A decision asked in prose: the box links to that answer in the timeline.
     revealAnswer: runIds => revealRequest(undefined, runIds, true),
-    get conductorUI() { return chatConductorUi; }, get providerQuestions() { return chatPermissions.questions; }
+    get providerQuestions() { return chatPermissions.questions; }
   });
-  const chatPermissions = globalThis.AgentFactoryChat.permissions({ state, t, vscode, prompt, persist, appendNotice: chatTimeline.appendNotice,
-    scheduleTimelineRender: () => chatTimeline.scheduleTimelineRender() });
-  // The conductor screen can ask this chat to show a request's original message or its pending question.
+  // The owner window can ask this chat to show a request's original message or its pending question.
   const chatRequestTracker = globalThis.AgentFactoryChat.requestTracker({
     t,
     focusComposer: () => prompt.focus(),
@@ -481,15 +469,15 @@
   // The original message (or the answer that asks a decision), moving the mounted window to it when it is not mounted.
   function revealRequest(messageId, runIds, decision, helper) {
     if (typeof helper === "string" && chatHelperDock.select(helper, { reveal: true, read: true })) return true;
-    const everything = chatConductorUi.events?.(state.timeline) || state.timeline;
+    const everything = state.timeline;
     const matches = item => decision
       ? item.type === "assistant" && runIds.some(id => item.runId === id || item.presentation?.runs?.some(run => run.runId === id))
       : item.type === "user" && (item.id === messageId || runIds.some(id => item.id === "history-user-" + id));
     const found = decision ? everything.findLast(matches) : everything.find(matches);
     if (!found) return false;
-    // A conductor session tab that hides the message gives way to the tab that shows it (Human 2026-11-08).
-    chatSessionTabs.showEvent?.(found, everything);
-    const projected = chatSessionTabs.filter?.(everything) || everything;
+    // An open one-to-one room gives way to the conversation that shows the message.
+    chatSessionTabs.showEvent?.(found);
+    const projected = everything;
     const index = projected.indexOf(found);
     if (index < 0) return false;
     followLatest = false;
@@ -515,8 +503,7 @@
     setTimeout(() => element.classList.remove("request-revealed"), 2400);
     return true;
   }
-  const chatSessionTabs = globalThis.AgentFactoryChat.sessionTabs({ state, t, persist, scheduleTimelineRender: chatTimeline.scheduleTimelineRender, onChange: () => { updateModeControls(); syncOwnerRoom(); chatInterview.renderInterviewDock?.(); },
-    vscode, models: () => settingOptions.model, modelLabel: model => chatAgentSettings.modelOptionLabel(model),
+  const chatSessionTabs = globalThis.AgentFactoryChat.sessionTabs({ state, onChange: () => { updateModeControls(); syncOwnerRoom(); chatInterview.renderInterviewDock?.(); },
     // A reset binding starts the view over: the Goal, the timeline window, message views and scroll-follow are chat.js's.
     resetConversationView: () => {
       nativeGoal = null; goalError = undefined; timelineEndId = undefined;
@@ -525,15 +512,11 @@
     },
     bound: () => { updateModeControls(); chatNavigation.closeSessionMenu(false); renderRunStatus(); persist(); },
     renamed: () => { chatStatusBar.renderStatusBar(); persist(); } });
-  // "@A03" in the composer names the session a message goes to, on every tab of a conductor chat (Human 2026-11-10,
-  // messages 416c3716 and 11765da7: "@2" did nothing on a session tab).
-  const chatSessionMentions = globalThis.AgentFactoryChat.sessionMentions({ t, prompt, menu: document.getElementById("session-mention-menu"),
-    sessions: () => state.role === "main" ? chatSessionTabs.list?.() || [] : [],
+  // "@이름" in the composer mentions another owner (사용자님 2026-12-20, answer "3"; chat/owners/owner-mentions.js).
+  const chatOwnerMentions = globalThis.AgentFactoryChat.ownerMentions({ t, vscode, prompt, menu: document.getElementById("owner-mention-menu"),
+    enabled: () => state.role === "main" && state.readOnly !== true && Boolean(state.agentId),
     isComposing: event => chatShortcuts.shortcutComposing(event),
-    onDraftChanged: function () { resizePrompt(); updateComposerControls(); persist(); } });
-  // "#N" holds the conductor chat's message target until "#0" (사용자님 2026-12-05); the composer shows it as one chip.
-  const chatOwnerTarget = globalThis.AgentFactoryChat.ownerTarget({ state, t, vscode, components: globalThis.AgentFactoryComponents, toolbar: document.querySelector(".composer-actions-start"), onChanged: () => updateComposerControls() });
-  globalThis.AgentFactoryChat.joinChat({ state, t, vscode, anchor: document.getElementById("direct-button") }); // A single joins a conductor chat.
+    onDraftChanged: function () { state.draft = prompt.value; resizePrompt(); updateComposerControls(); persist(); } });
   const chatSecureKeyPicker = globalThis.AgentFactoryChat.secureKeyPicker({ t, vscode, prompt,
     menu: document.getElementById("secure-key-menu"),
     enabled: () => state.role === "main", attached: () => state.secureKeyReferences || [],
@@ -543,7 +526,7 @@
   // "!" at the start of the composer: shell mode, run by the extension host without a model (Human 2026-11-15).
   const chatUserShell = globalThis.AgentFactoryChat.userShell({ t, vscode, prompt, composer: document.querySelector(".composer"), state, createId,
     persist: (...args) => persist(...args), scheduleTimelineRender: () => chatTimeline.scheduleTimelineRender(), terminal: () => chatTerminal,
-    menuOpen: () => chatPromptShortcuts.open || chatSessionMentions.open || chatSecureKeyPicker.open,
+    menuOpen: () => chatPromptShortcuts.open || chatOwnerMentions.open || chatSecureKeyPicker.open,
     isSend: event => chatShortcuts.matchesShortcut(event, chatShortcuts.shortcuts.send) || (chatShortcuts.shortcuts.send === "Enter" && chatShortcuts.shortcutFromEvent(event) === "Enter"),
     isComposing: event => chatShortcuts.shortcutComposing(event),
     onModeChanged: () => { updateModeControls(); updateComposerControls(); },
@@ -551,11 +534,10 @@
     feedback: text => { inputFeedback.textContent = text; inputFeedback.hidden = false; },
     reveal: () => { followLatest = true; } });
   chatUserShell.restoreShell();
-  // The owners' room replaces the conversation while open, under its "← 대화로" bar (Human 2026-11-16, message 97be03b0,
-  // back from the modal of 4c0d54c8); the conversation is kept as it is under it. The two-bubble button, "← 대화로" or
-  // Escape close it. Only the conversation region is covered: the composer below keeps writing to the room.
-  const singleChat = () => state.role === "main" && state.conductorChat === false && Boolean(state.agentId);
-  const chatOwnerRoom = globalThis.AgentFactoryChat.ownerRoom({ t, vscode, sessions: () => chatSessionTabs.list?.() || [], direct: singleChat,
+  // The one-to-one room floats over the conversation while open (Human 2026-11-16, message 97be03b0); the conversation is
+  // kept as it is under it. The two-bubble button, "← 대화로" or Escape close it.
+  const ownerChat = () => state.role === "main" && state.readOnly !== true && Boolean(state.agentId);
+  const chatOwnerRoom = globalThis.AgentFactoryChat.ownerRoom({ t, vscode, direct: ownerChat,
     toggle: () => chatSessionTabs.showRoom?.(!chatSessionTabs.roomShown?.()) });
   const ownerRoomModal = document.getElementById("owner-room-modal");
   const ownerRoomDialog = document.getElementById("owner-room-dialog");
@@ -591,17 +573,9 @@
     hideOwnerRoomModal();
   }
   const chatOutputPresenter = globalThis.AgentFactoryChat.outputPresenter({
-    state, t, vscode, sessionName: agentId => chatSessionTabs.label?.(agentId), sessionDetail: agentId => chatSessionTabs.detail?.(agentId),
-    sessionChoices: agentId => chatSessionTabs.choices?.(agentId), resendTo: (messageId, agentId) => chatComposer.resendToSession(messageId, agentId),
+    state, t, vscode,
     revealOutput: id => { chatTimeline.showAround(id); },
     renderAssistant: (content, event) => event.streaming ? chatTimeline.renderPreviewMarkdown(content, event.text, event) : chatTimeline.renderAssistantContent(content, event)
-  });
-  const chatPipelineStatus = globalThis.AgentFactoryChat.pipelineStatus({ state, t, formatElapsed });
-  const chatConductorUi = globalThis.AgentFactoryChat.conductorUi({
-    state, timeline, vscode, persist, renderAll: chatTimeline.renderAll, uiLocale, t,
-    models: () => ({ main: chatAgentSettings.effectiveAgentValue("main", "model"), work: chatAgentSettings.effectiveAgentValue("work", "model") }),
-    renderQuestion: (content, event) => chatTimeline.renderAssistantContent(content, event),
-    submitAnswer: text => chatComposer.submit("direct", "normal", false, text)
   });
   const chatAgentSettings = globalThis.AgentFactoryChat.agentSettings({
     state, t, settingsHome, fastModeButton, currentCapabilities, settingOptions, reasoningDisplayLabel, createId,
@@ -610,14 +584,13 @@
     executionModeExplanation, renderStatusBar: chatStatusBar.renderStatusBar,
     get openSettingId() { return openSettingId; },
     get chatProviders() { return chatProviders; },
-    get conductorUI() { return chatConductorUi; },
     singleSettings: () => singleSettings()
   });
   const chatEvidence = globalThis.AgentFactoryChat.evidence({ state, container: document.getElementById("composer-evidence"), t, persist });
   const chatBlockComments = globalThis.AgentFactoryChat.blockComments({ state, t, persist, prompt, container: document.getElementById("composer-comments"), onChange: updateSendButton });
   const chatComposer = globalThis.AgentFactoryChat.composer({
     state, t, vscode, prompt, inputFeedback, chatBlockComments,
-    chatSessionTabs, chatSessionMentions, chatOwnerTarget, chatUserShell, chatInterview, chatWorkUnits, chatConductorUi, chatEvidence,
+    chatOwnerMentions, chatUserShell, chatInterview, chatWorkUnits, chatEvidence,
     chatAgentSettings, chatSecureInput, chatPermissions, chatComposerInput,
     taskModeNames, enterAction, currentCapabilities, singleSettings, workIsolationActive, appendNotice: chatTimeline.appendNotice, secureMessage: chatTimeline.secureMessage,
     createId, saveComposerSettings, renderAll: chatTimeline.renderAll, resizePrompt, persist,
@@ -676,9 +649,9 @@
 
   globalThis.AgentFactoryChat.composerEvents({
     attachButton, cancelRun, chatAgents, chatAgentSettings, chatAttachments, chatBot, chatComposer, chatInputHistory,
-    chatNavigation, chatPromptShortcuts, chatScrollFollow, chatSecureKeyPicker, chatSessionMentions, chatSessionTabs,
+    chatNavigation, chatPromptShortcuts, chatScrollFollow, chatSecureKeyPicker, chatOwnerMentions, chatSessionTabs,
     chatShortcuts, chatUserShell, factoryBot, fastModeButton, hasComposerContent, inputFeedback, isolationSession,
-    modelButton, openSetting, orchestrateModeButton, persist, prompt, questionButton, questionMenu, renderRunStatus,
+    modelButton, openSetting, persist, prompt, questionButton, questionMenu, renderRunStatus,
     resizePrompt, saveComposerSettings, sendButton, singleSettings, state, t, updateComposerControls,
     updateModeControls, vscode, workIsolationButton, workIsolationValue,
     get composerLayoutFrame() { return composerLayoutFrame; }, set composerLayoutFrame(value) { composerLayoutFrame = value; }
@@ -706,6 +679,7 @@
     if (chatInterview.receive(message) || chatPermissions.receive(message)) return;
     if (chatSetupMessages.receive(message)) return;
     if (chatConversationMessages.receive(message)) return;
+    if (chatArtifacts.receive(message)) return;
     chatRunMessages.receive(message);
   });
 
@@ -777,9 +751,9 @@
     get nativeGoal() { return nativeGoal; }, set nativeGoal(value) { nativeGoal = value; }, get openSettingId() { return openSettingId; }
   });
   const chatConversationMessages = globalThis.AgentFactoryChat.conversationMessages({
-    chatAgents, chatEvidence, chatHistory, chatNavigation, chatOutputPresenter, chatOwnerRoom, chatOwnerTarget, chatPendingQueue,
+    chatAgents, chatEvidence, chatHistory, chatNavigation, chatOutputPresenter, chatOwnerMentions, chatOwnerRoom, chatPendingQueue,
     chatRequestTracker, chatSessionTabs, chatStatusBar, chatTaskFlow, chatTimeline, persist, prompt, chatHelperDock, chatHelperSession,
-    renderContractList, renderRunStatus, resetConversationState, resizePrompt, setConversationClearing, state,
+    inputFeedback, renderContractList, renderRunStatus, resetConversationState, resizePrompt, setConversationClearing, state,
     syncOwnerRoom, updateExecutionControl, updateModeControls, updateSendButton,
     get contractListMessage() { return contractListMessage; }, set contractListMessage(value) { contractListMessage = value; },
     get followLatest() { return followLatest; }, set followLatest(value) { followLatest = value; },
@@ -795,4 +769,8 @@
     updateSendButton, vscode,
     get followLatest() { return followLatest; }, set followLatest(value) { followLatest = value; }, get openSettingId() { return openSettingId; }
   });
+  // Artifacts beside the conversation (design-main-chat 33); a comment on one is sent as this chat's request.
+  const chatArtifacts = globalThis.AgentFactoryChat.artifacts({ state, t, vscode, persist, uiLocale, chatMarkdown, chatSyntax,
+    components: globalThis.AgentFactoryComponents, icons: globalThis.AgentFactoryIcons, artifactList: globalThis.AgentFactoryArtifactList,
+    submitRequest: text => chatComposer.submit("direct", "normal", false, text) });
 })();

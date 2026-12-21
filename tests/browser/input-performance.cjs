@@ -46,7 +46,7 @@ async function checkInputPerformance(page) {
     window.postMessage({ type: 'host.initialize', role: 'main', panelId: 'typing', runtimeAvailable: true,
       capabilities: { submit: capability, send: capability } }, '*');
   });
-  await page.waitForFunction(() => !document.querySelector('#orchestrate-mode-button').hidden);
+  await page.waitForFunction(() => !document.querySelector('#send-button').disabled);
 
   // Plain Enter commits the native composition and sends its final input once.
   await page.locator('#prompt').fill('한글 조하');

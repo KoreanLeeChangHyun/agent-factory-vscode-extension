@@ -109,17 +109,11 @@ async function checkPermissionModes(page) {
   assert.equal(await orphan.locator('.permission-card-actions').count(), 0);
   assert.match(await orphan.locator('.permission-card-decision').textContent(), /닫힘/);
 
-  // A helper's request arrives with its run in the agent list and is answered to the helper's run.
+  // A helper's request is drawn in its detail in the helper dock, not in the conversation (tests/browser/helper-requests.cjs).
   await emit({ type: 'agents.list', agents: [{ agentId: 'work-helper-1', role: 'work', status: 'running', runId: 'run-helper', title: '보조자 1',
     pendingPermissions: [request('perm-help1', { agentId: 'work-helper-1', runId: 'run-helper', command: 'git status' })] }] });
-  const helperCard = page.locator('.permission-card', { hasText: 'git status' });
-  await helperCard.waitFor();
-  assert.equal(await helperCard.locator('.permission-card-agent').textContent(), '보조자 1');
-  await helperCard.getByRole('button', { name: '허용', exact: true }).click();
-  assert.deepEqual((await sent('permission.respond')).at(-1), { type: 'permission.respond', agentId: 'work-helper-1', runId: 'run-helper', requestId: 'perm-help1', decision: 'allow' });
-  await emit({ type: 'agents.list', agents: [{ agentId: 'work-helper-1', role: 'work', status: 'running', runId: 'run-helper', title: '보조자 1', pendingPermissions: [] }] });
   await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 50)));
-  assert.match(await helperCard.locator('.permission-card-decision').textContent(), /허용함/);
+  assert.equal(await page.locator('#timeline .permission-card', { hasText: 'git status' }).count(), 0);
 
   // A provider without per-tool prompts: "ask" is disabled with its reason, skipped by Shift+Tab, and "always" is disabled.
   await emit({ type: 'capabilities.updated', capabilities: { submit: capability, send: capability, permissions: PRINT_ONLY } });

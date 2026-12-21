@@ -530,11 +530,10 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     return createModeIcon(icons.paths[icons.roles[role] || "owner"], "agent-role-icon");
   }
 
-  // Global presets contain every role. A chat shows only the roles used by its Conductor or Soloist identity.
-  // Sessions: the conductor distributes, owners (main) and singles (direct) work; experts are their helpers
-  // (Human decision 2026-11-10, messages 117a5866 and eabc2758).
+  // Global presets list the owner (direct) and its helpers (사용자님 2026-12-20: the conductor and its router were removed;
+  // their saved settings stay in the presets unread). A chat shows only its own row.
   // The roles are listed in this order without group headings (Human 2026-11-09, message c84f435c: "구분자를 없애자").
-  const ROLE_GROUPS = [["conductor", "conductorGroup", ["router", "main", "direct"]],
+  const ROLE_GROUPS = [["owner", "ownerGroup", ["direct"]],
     // The Resolver row is hidden for now (Human, 2026-11-10: "해결사는 일단 필요없고"); its saved setting and default stay.
     // Helpers in working order (Human 2026-11-10, messages b85a1870, f8809aaa): explore, fix, build, docs, image, verify.
     ["performer", "performerGroup", ["explore", "workLight", "work", "scribe", "designer", "verification"]]];
@@ -594,7 +593,6 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     if (state.role === "main") state.agentModels = {...state.agentModels, ...currentSemanticModels()};
     const changedEditor = settingsEditor !== globalEditor;
     settingsEditor = globalEditor;
-    const conductor = state.conductorChat ?? state.orchestrateMode;
     if (changedEditor) presetNode("agent-preset-select").value = "";
     // Scope and default controls are persistent nodes; park them so they stay in the document.
     presetNode("agent-scope-parts").append(presetNode("agent-scope-row"), presetNode("agent-defaults-content"));
@@ -636,15 +634,10 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       return;
     }
     const section = menu;
-    menu.dataset.chatRole = state.role === "main" ? (conductor ? "conductor" : "direct") : state.role;
-    // A conductor chat's composer chooses the Conductor only (Human 2026-11-30: "지휘자만 선택하게 바꾸고 세션의 모델은 다르게
-    // 설정이 되야"): each owner keeps its own model, set in the owner window's model menu, and helpers follow the settings.
-    // A chat the host has not marked (no conductorChat flag) keeps the former conductor-mode rows.
-    const chatRoles = state.conductorChat === true ? ["router"]
-      : conductor ? ROLE_GROUPS.flatMap(([, , members]) => members).filter(role => role !== "direct") : ["direct"];
-    const roles = state.role === "main" ? chatRoles.map(role => [role, rowName(role)]) : [["main", state.role === "work" ? t("ui.work") : t("ui.verification.role")]];
-    for (const [role, originalLabel] of roles) {
-      const label = host.conductorUI?.roleLabel?.(role) || originalLabel;
+    menu.dataset.chatRole = state.role === "main" ? "direct" : state.role;
+    // An owner chat's menu sets the owner's own model; helpers follow the settings.
+    const roles = state.role === "main" ? [["direct", rowName("direct")]] : [["main", state.role === "work" ? t("ui.work") : t("ui.verification.role")]];
+    for (const [role, label] of roles) {
       const row = document.createElement("div");
       row.className = "agent-model-row";
       row.dataset.agentRole = role;
@@ -654,8 +647,6 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       legend.className = "agent-model-name";
       legend.textContent = state.role !== "main" && state.capturedRun ? t("ui.next.message.model") : label;
       legend.prepend(createAgentRoleIcon(state.role === "main" ? role : state.role));
-      // Owners keep their own models (Human 2026-11-30): a ? tip on the Conductor row says it sets the Conductor only.
-      if (state.role === "main" && state.conductorChat === true && role === "router") legend.append(globalThis.AgentFactoryComponents.helpTip(t("ui.conductor.ownerModels"), { label: t("helpTip.label") }));
       row.append(legend);
       for (const field of ["model", "reasoningEffort", "fast"]) {
         const own = role === "main" ? (field === "model" ? state.model : field === "reasoningEffort" ? state.reasoning : state.fastMode) : state.agentModels?.[role]?.[field];
@@ -682,7 +673,8 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
           saveComposerSettings();
           if (field === "model" && (role === "main" || role === "direct")) requestMigration(role, value);
           if ((field === "model" || field === "fast") && host.openSettingId === "model") renderModelSettings(modelMenu, true);
-        }, role !== "direct" && !SEMANTIC_ROLES.includes(role)));
+        // The owner's own row runs this chat's session, so it follows the session's provider lock like a helper chat's row.
+        }, !SEMANTIC_ROLES.includes(role)));
       }
       // With no set picker in the chat menu a chat that once applied a named set is never locked: editing a row makes
       // the settings the chat's own (Human 2026-11-09, message 8a51785c).

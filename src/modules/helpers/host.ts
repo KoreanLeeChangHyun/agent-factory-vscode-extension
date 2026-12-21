@@ -15,6 +15,7 @@ import type { TaskStopTarget } from "../../common/types/agent-runtime";
 import type { ChatPanelState } from "../chat-panels/index";
 import type { BackgroundOutcome } from "./background";
 import { workflowHelpers } from "./numbers";
+import { helperRequestChanges, waitingRequests, type HelperRequestChange } from "./requests";
 
 // The chat manager's log, as before the move: helpers.*, reports.* events.
 const hostLog = diagnostics("host.chat");
@@ -45,6 +46,8 @@ export interface HelperChild {
   readonly updatedAt?: string;
   readonly finishedAt?: string;
   readonly runUpdatedAt?: string;
+  /** Its approvals, plans and questions waiting for the Human, its nested helpers' included (design-main-chat 26.6). */
+  readonly pendingPermissions?: readonly unknown[];
 }
 
 /** The runtime commands the helper list uses; an optional one missing means that part is unavailable. */
@@ -115,6 +118,8 @@ export interface HelperPanel {
   backgroundContinuation?: boolean;
   reportsWaiting?: Set<string>;
   reportsSeeded?: boolean;
+  /** The helpers' waiting requests of the last list, each notified once (design-main-chat 26.6, 32.2). */
+  helperRequests?: ReadonlySet<string>;
 }
 
 /** The chat's requests this part answers (protocol ClientMessage members of the same shape; the module does not import the protocol). */
@@ -160,8 +165,8 @@ export interface HelpersPort<P extends HelperPanel, C extends HelperRuntime<Help
   providerSwitch(panel: P): Promise<Pick<Partial<ExecutionOptions>, "model" | "reasoningEffort"> | undefined>;
   /** The owners the plugin's reservations job started (modules/owners host.ts). */
   reservationStarts(projectRoot: string, outcome: BackgroundOutcome): readonly string[];
-  /** The editor's notification of a helper's question, failure or end; its action selects the helper (modules/settings). */
-  notifyHelper?(panel: P, change: HelperChange): void;
+  /** The editor's notification of a helper's question, request, failure or end; its action selects the helper (modules/settings). */
+  notifyHelper?(panel: P, change: HelperChange | HelperRequestChange): void;
 }
 
 export class HelpersHost<P extends HelperPanel, C extends HelperRuntime<HelperChild>> {
@@ -220,6 +225,10 @@ export class HelpersHost<P extends HelperPanel, C extends HelperRuntime<HelperCh
       const helperNumbers = workflows ? await connection.client.helperNumbers?.(workflowHelpers(workflows))
         .catch(error => { hostLog.warn("helpers.numbers.failed", { error: describeError(error) }); return undefined; }) : undefined;
       await this.host.post(managed, { type: "agents.list", agents, workflows, ...(workflows ? { workflowsComplete: true, ...(helperNumbers ? { helperNumbers } : {}) } : {}) });
+      // A helper's approval, plan or question waits for 사용자님 here: each new one is told once (design-main-chat 26.6).
+      const listed = workflows ?? managed.contractWorkflows, waiting = waitingRequests(agents, listed);
+      for (const change of helperRequestChanges(managed.helperRequests, waiting, listed)) this.host.notifyHelper?.(managed, change);
+      managed.helperRequests = new Set(waiting.keys());
       if (workflows) {
         for (const change of helperChanges(managed.contractWorkflows, workflows)) this.host.notifyHelper?.(managed, change);
         managed.contractWorkflows = workflows;
@@ -293,7 +302,7 @@ export class HelpersHost<P extends HelperPanel, C extends HelperRuntime<HelperCh
   }
 
   /** The chats whose sessions' ledgers the plugin just gave a report or a reservation start take it. */
-  private async collectQueued(projectRoot: string, queued: readonly string[]): Promise<void> {
+  public async collectQueued(projectRoot: string, queued: readonly string[]): Promise<void> {
     if (!queued.length) return;
     for (const managed of this.host.panels()) {
       const agentId = managed.state.agentId;
@@ -320,8 +329,9 @@ export class HelpersHost<P extends HelperPanel, C extends HelperRuntime<HelperCh
       const sessions = await client.chatSessionIds?.(agentId) ?? [agentId];
       for (const session of sessions) {
         const items = await client.queueView?.(session).catch(() => []) ?? [];
-        // A report carries its deliveryId; a reservation start the plugin queued is `dispatch-reservation-<id>` (unit E9).
-        if (items.some(item => item.status !== "failed" && (item.execution?.deliveryId || item.id.startsWith("dispatch-reservation-")))) {
+        // A report carries its deliveryId; another owner's `@` message is `dispatch-mention-<id>` (`messages.py mention`), and a
+        // former conductor's reservation start `dispatch-reservation-<id>` (unit E9) may still wait on an old ledger.
+        if (items.some(item => item.status !== "failed" && (item.execution?.deliveryId || /^dispatch-(?:mention|reservation)-/.test(item.id)))) {
           managed.reportsWaiting = new Set([...managed.reportsWaiting ?? [], session]);
         }
       }

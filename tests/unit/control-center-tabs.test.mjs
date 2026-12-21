@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
-import { createTypeScriptBuilder, importTypeScript } from "../support/import-typescript.mjs";
-import { pluginOwnerCommands } from "../support/plugin-owners.mjs";
+import { createTypeScriptBuilder } from "../support/import-typescript.mjs";
 
 const require = createRequire(import.meta.url);
 const prepare = createTypeScriptBuilder({ format: "cjs", external: ["vscode"] });
@@ -12,8 +11,6 @@ const localization = require("../../static/js/localization.js");
 const titles = { home: "control.home", performers: "domainCenter.tab", dashboard: "dashboard.tab", flow: "messageFlow.tab", docs: "docs.tab", notes: "notes.title" };
 const type = "agentFactory.controlCenter";
 const root = "/projects/A";
-// The owner set (numbers, closed owners, the display count) is the plugin's record since unit E9.
-const { pluginOwnerSet } = await importTypeScript("src/modules/owners/index.ts");
 
 test("conductor and performer entrypoints reuse one work editor without a separate management mode", async t => {
   const f = fixture(); t.after(() => f.windows.dispose());
@@ -26,7 +23,7 @@ test("conductor and performer entrypoints reuse one work editor without a separa
   assert.ok(!f.created[0].messages.some(message => message.type === "work.management.open"));
 });
 
-function fixture({ folders = [root], close, activate, render = async () => "<html></html>", readTasks = async () => [], documents, notes, store, openSettings, team, workers, settingsAccess, owners } = {}) {
+function fixture({ folders = [root], close, activate, render = async () => "<html></html>", readTasks = async () => [], documents, notes, store, openSettings, team, workers, settingsAccess } = {}) {
   const created = [], closed = [], groups = [], timers = [], actions = [], notices = [];
   let activeGroup;
   const group = column => {
@@ -115,7 +112,6 @@ function fixture({ folders = [root], close, activate, render = async () => "<htm
     require: name => name === "vscode" ? vscode : require(name)
   });
   const windows = new module.exports.ControlCenterWindows({ localResourceRoots: [], render }, readTasks, async (...args) => { actions.push(args); }, workers, store, team, notes, undefined, documents, undefined, openSettings, settingsAccess);
-  if (owners) windows.setOwnerSetPort(async project => project === root ? pluginOwnerSet(owners.command) : undefined);
   return { windows, panel, created, closed, groups, timers, actions, notices, tabs: () => groups.flatMap(value => value.tabs) };
 }
 
@@ -137,50 +133,6 @@ test("query confirmation changes only the exact delivered request and survives r
   assert.equal(restored.windows.trackedRequests(root).find(item => item.messageId === 'done').stage, 'completed');
   assert.equal(restored.windows.trackedRequests(root).find(item => item.messageId === 'running').stage, 'unconfirmed', 'Restored live work is rechecked, never marked completed by another query’s confirmation');
   assert.equal(f.actions.length, 0, 'Confirmation starts no task and modifies no execution');
-});
-
-test('session label messages persist per project and session, and failed saves retain the previous label', async t => {
-  const data = new Map(); let fail = false, gate;
-  const store = { get: key => data.get(key), async update(key, value) {
-    if (gate) await gate;
-    if (fail) throw new Error('label storage unavailable');
-    data.set(key, structuredClone(value));
-  } };
-  const owners = pluginOwnerCommands(); t.after(() => owners.dispose());
-  const f = fixture({ store, owners }); t.after(() => f.windows.dispose());
-  for (const agentId of ['main-a', 'main-a-c1']) {
-    f.windows.recordFlow(root, 'chat-a', '지휘자', { route: { messageId: agentId, request: agentId, agentId, status: 'completed', producer: 'host', revision: 1 } }, 'conductor');
-    await f.windows.refreshOwners(root);
-  }
-  await f.windows.flowHost.owners.numberRecorded(root, 'chat-a');
-  await f.windows.open(root, undefined, 'flow');
-  const panel = f.created[0]; panel.send({ type: 'client.ready' });
-  const edit = (agentId, label, chatId = 'chat-a') => panel.send({ type: 'work.session.label', chatId, agentId, label });
-  edit('main-a', '화면'); edit('main-a-c1', '런타임');
-  await f.windows.flowHost.labelWrite;
-  assert.equal(panel.messages.filter(message => message.type === 'work.session.label.result' && !message.error).length, 2);
-  const restored = fixture({ store, owners }); t.after(() => restored.windows.dispose());
-  await restored.windows.refreshOwners(root);
-  assert.equal(restored.windows.sessionLabel(root, 'chat-a', 'main-a'), 'A01 · 화면');
-  assert.equal(restored.windows.sessionLabel(root, 'chat-a', 'main-a-c1'), 'A02 · 런타임');
-  assert.equal(restored.windows.sessionLabel('/projects/B', 'chat-a', 'main-a'), undefined);
-  let release;
-  gate = new Promise(resolve => { release = resolve; });
-  edit('main-a', '화면 수정'); await new Promise(resolve => setImmediate(resolve));
-  assert.equal(f.windows.sessionLabel(root, 'chat-a', 'main-a'), 'A01 · 화면', 'Routing cannot read an uncommitted label');
-  release(); await f.windows.flowHost.labelWrite; gate = undefined;
-  assert.equal(f.windows.sessionLabel(root, 'chat-a', 'main-a'), 'A01 · 화면 수정');
-  edit('main-a', 'unknown chat', 'not-chat'); await f.windows.flowHost.labelWrite;
-  assert.ok(panel.messages.at(-1).error);
-  fail = true; edit('main-a', 'unsaved'); await f.windows.flowHost.labelWrite; fail = false;
-  assert.match(panel.messages.at(-1).error, /label storage unavailable$/);
-  assert.equal(f.windows.sessionLabel(root, 'chat-a', 'main-a'), 'A01 · 화면 수정');
-  edit('main-a', ''); await f.windows.flowHost.labelWrite;
-  const removed = fixture({ store, owners }); t.after(() => removed.windows.dispose());
-  await removed.windows.refreshOwners(root);
-  assert.equal(removed.windows.sessionLabel(root, 'chat-a', 'main-a'), 'A01', 'Only the fixed number remains');
-  assert.equal(removed.windows.sessionLabel(root, 'chat-a', 'main-a-c1'), 'A02 · 런타임');
-  assert.equal(f.actions.length, 0, 'Label edits do not start execution');
 });
 
 test("missing query conversations produce a short native toast instead of a hidden screen error", async t => {
@@ -659,33 +611,4 @@ test("explicit sandbox reset replaces its stale work tab beside the chat without
   assert.ok(f.closed.includes(oldTab));
   assert.ok(!f.closed.some(tab => tab.panel === unrelated));
   assert.equal(f.tabs().filter(tab => tab.panel === f.created[0]).length, 1);
-});
-
-test("session display count persists per project and broadcasts one ordered identity set", async t => {
-  // The count is the plugin's one project limit (`messages.py owner-limit`, unit E9); the window's earlier numbers and
-  // closed owners are handed to the plugin once.
-  const sessions = Array.from({ length: 17 }, (_, i) => [i ? 'main-sync-c' + i : 'main-sync', 'A' + String(i + 1).padStart(2, '0')]);
-  const data = new Map([["agentFactory.controlCenter.messageFlows", { [root]: [{ chatId: "sync", title: "Sync", sessionRole: "conductor", sessionNumbers: Object.fromEntries(sessions), routes: [], outputs: [], closedSessions: { 'main-sync-c1': 'closed' } }] }]]);
-  const store = { get: key => data.get(key), async update(key, value) { data.set(key, value); } };
-  const owners = pluginOwnerCommands(); t.after(() => owners.dispose());
-  const f = fixture({ store, owners }); t.after(() => f.windows.dispose());
-  await f.windows.refreshOwners(root);
-  await f.windows.open(root, undefined, "flow");
-  f.created[0].send({ type: "client.ready" });
-  await new Promise(resolve => setTimeout(resolve, 0));
-  const changed = [];
-  f.windows.sessionsChanged = (project, chat) => changed.push([project, chat]);
-  f.created[0].send({ type: "control.flow.sessionLimit", count: 6 });
-  for (let wait = 0; wait < 200 && f.windows.sessionDisplay(root).count !== 6; wait++) await new Promise(resolve => setTimeout(resolve, 10));
-  const expected = ['main-sync', 'main-sync-c2', 'main-sync-c3', 'main-sync-c4', 'main-sync-c5', 'main-sync-c6'];
-  const display = JSON.parse(JSON.stringify(f.windows.sessionDisplay(root)));
-  assert.deepEqual({ count: display.count, agentIds: display.agentIds, open: display.open, canAdd: display.canAdd }, { count: 6, agentIds: expected, open: 16, canAdd: false });
-  assert.equal(owners.view().limit.count, 6, "the plugin records the count");
-  assert.ok(changed.some(([project, chat]) => project === root && chat === 'sync'));
-  const message = f.created[0].messages.findLast(m => m.type === 'control.flow.snapshot');
-  assert.deepEqual(JSON.parse(JSON.stringify(message.sessionDisplay.agentIds)), expected);
-  const restored = fixture({ store, owners }); t.after(() => restored.windows.dispose());
-  await restored.windows.refreshOwners(root);
-  assert.equal(restored.windows.sessionDisplay(root).count, 6);
-  assert.equal(restored.windows.sessionDisplay('/projects/B').count, 5);
 });

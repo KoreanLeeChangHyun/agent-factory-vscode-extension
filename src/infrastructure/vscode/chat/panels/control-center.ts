@@ -8,8 +8,9 @@
 import type * as WorkChatTypes from "../../../../protocol/features/work-chat";
 import type * as MessagesTypes from "../../../../protocol/messages";
 import type { RequestTrackingMessage } from "../../../../protocol/features/control-center";
+import type { ArtifactCallArguments } from "../../../../protocol/features/artifacts";
+import { listArguments as artifactListArguments } from "../../../../modules/artifacts/index";
 import { isControlSettingsMessage } from "../../../../modules/control-center";
-import { pluginOwnerSet } from "../../../../modules/owners";
 import { createDraftChatState, type ChatPanelState } from "../../../../modules/chat-panels/index";
 import { unclassifiedFailure } from "../../../../modules/chat-queue/index";
 import { localize } from "../../../../common/localization";
@@ -128,7 +129,8 @@ export class ChatCenters {
         if (!client.superviseProject) throw new Error("Supervision is unavailable in this runtime");
         return client.superviseProject();
       },
-      models: async () => (await modelSelectionCatalog()).candidates.map(candidate => ({ id: candidate.id, provider: candidate.provider }))
+      models: async () => (await modelSelectionCatalog()).candidates.map(candidate => ({ id: candidate.id, provider: candidate.provider })),
+      artifacts: (projectRoot, op, args) => this.artifacts(projectRoot, op, args)
     }, this.host.context.globalState, {
       // Team records come from the bound runtime's own loop.py; an installed plugin without them reports "unsupported".
       roster: async projectRoot => {
@@ -262,11 +264,13 @@ export class ChatCenters {
         if (message.type === "docsAudit.set") await this.host.post(panel, { ...this.host.docsAudits.schedule(root), type: "docsAudit.updated" });
         return true;
       },
-      dispose: panel => { const context = this.host.settingsPanels.get(panel); if (context) context.disposed = true; this.host.settingsPanels.delete(panel); this.host.disposedPanels.add(panel); }
+      dispose: panel => {
+        const context = this.host.settingsPanels.get(panel);
+        if (context) context.disposed = true;
+        this.host.settingsPanels.delete(panel);
+        this.host.disposedPanels.add(panel);
+      }
     });
-    // Restore roles for closed chats too; a message's direct mode does not identify a soloist session.
-    for (const state of this.host.savedAgents()) this.host.conductors.renameFlowChat(state);
-    for (const managed of this.host.panels.values()) if (!managed.disposed) this.host.conductors.renameFlowChat(managed.state);
     this.current.setWorkChatBridge((root, panel, request) => {
       if (request.type === "work.chat.message") return this.workChatMessage(root, panel, request);
       const opened = this.workChatOpening.then(() => this.workChatMessage(root, panel, request));
@@ -280,18 +284,18 @@ export class ChatCenters {
       },
       reveal: (projectRoot, request) => this.revealTrackedRequest(projectRoot, request)
     });
-    this.current.ownerMarks = root => this.host.ownerModels.ownerMarks(root);
-    // The owner set is the plugin's (`messages.py owners|owner-*`, unit E9).
-    this.current.setOwnerSetPort(async root => {
-      const connection = await this.runtime(root);
-      const command = connection.available ? connection.client.ownerSetCommand?.bind(connection.client) : undefined;
-      return command ? pluginOwnerSet(command) : undefined;
+    // The owner window stops an owner's run, withdraws one of its waiting queries or compacts its conversation; each runs
+    // as that owner chat's own request.
+    this.current.setOwnerSessionBridge(async (root, request) => {
+      const managed = [...this.host.panels.values()].find(item => !item.disposed && item.state.projectRoot === root && item.state.panelId === request.chatId);
+      if (!managed || this.host.isFormerConductorChat(managed.state)) throw new Error(localize("requests.chatClosed"));
+      if (request.type === "work.query.cancel") { await this.host.chatQueue.cancelQuery(managed, request.messageId); return; }
+      if (request.type === "work.session.stop") {
+        if (managed.controller?.running) await this.host.dispatchMessage(managed, { type: "run.cancel" });
+        return;
+      }
+      await this.host.dispatchMessage(managed, { type: "conversation.compact" });
     });
-    this.current.setOwnerSessionBridge((root, request) => this.host.ownerSessions.windowRequest(root, request));
-    this.current.sessionsChanged = (root, chatId) => {
-      // A change of the shown owners also moves messages waiting for an owner that was just hidden (Human 2026-11-25).
-      for (const managed of this.host.panels.values()) if (managed.state.projectRoot === root && managed.state.panelId === chatId) { this.host.ownerSessions.postSessions(managed); managed.controller?.ownersChanged(); }
-    };
     return this.current;
   }
 
@@ -348,11 +352,11 @@ export class ChatCenters {
     try {
       const managed = await this.workChatOwner(root, panel, request);
       const id = managed.state.panelId;
-      const canWrite = (managed.state.role ?? "main") === "main" && !managed.state.capturedRun;
+      const canWrite = (managed.state.role ?? "main") === "main" && !managed.state.capturedRun && !this.host.isFormerConductorChat(managed.state);
       const writable = canWrite && request.writable === true;
       peers.set(id, { managed, writable });
       const nonce = panel.webview.html.match(/nonce="([^"]+)"/)?.[1];
-      const html = await this.host.templates.render(panel.webview, "chat.html", { nonce, initialRole: this.host.isConductorChat(managed.state) ? "conductor" : "performer", embedded: { chatId: id, state: managed.state, writable } });
+      const html = await this.host.templates.render(panel.webview, "chat.html", { nonce, embedded: { chatId: id, state: managed.state, writable } });
       await panel.webview.postMessage({ type: "work.chat.view", requestId: request.requestId, chatId: id, title: managed.state.title, html, writable, canWrite });
     } catch (error) {
       await panel.webview.postMessage({ type: "work.chat.view", requestId: request.requestId, chatId: "", error: error instanceof Error ? error.message : String(error) });
@@ -517,6 +521,21 @@ export class ChatCenters {
     if (message.type !== "requests.request") return;
     await this.host.post(managed.panel, { type: "requests.state", requests: centers.trackedRequests(root).filter(request => request.chatId === managed.state.panelId) });
     await centers.refreshRequests(root);
+  }
+
+  /** The documents tab's artifact list; an artifact opens in its owner chat, which is opened first when it is closed. */
+  private async artifacts(projectRoot: string, op: "list" | "reveal", args: ArtifactCallArguments): Promise<Record<string, unknown> | undefined> {
+    const client = await this.client(projectRoot);
+    if (!client.artifacts) throw new Error("Artifacts are unavailable in this runtime");
+    if (op === "list") return client.artifacts(artifactListArguments(args));
+    const id = String(args.id ?? "");
+    if (await this.host.artifacts.reveal(projectRoot, id, args.ownerAgentId, args.version)) return { delivered: true };
+    if (args.ownerAgentId) { await this.openPerformerChat(projectRoot, args.ownerAgentId, ""); return { delivered: true }; }
+    // A plain file with no chat open opens in the editor.
+    const shown = await client.artifacts(["show", "--id", id]);
+    if (typeof shown.absolutePath !== "string") return { delivered: false };
+    await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(shown.absolutePath));
+    return { delivered: true };
   }
 
   public async openPerformerChat(projectRoot: string, agentId: string, runId: string): Promise<void> {

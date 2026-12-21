@@ -25,21 +25,17 @@
 //      scripts/playwright-module.cjs.)
 // While a scenario run (scripts/debug-scenario.mjs) holds <bridge>/lease.json, send, clear and reload from anyone else wait
 // for it to end (several AI sessions share one sandbox); status, snapshot, capture and result never wait.
+// The bridge: --host ai (scripts/sandbox-host.mjs, the AI's own sandbox) or --host f5 (the Human's F5 window); without it
+// the one live sandbox is used and, when both run, the command asks for --host. --bridge <dir> names a bridge directly.
 // Add --json to print the full result. Exit codes: 0 finished, 1 failed or no bridge, 2 still running when the wait ended,
 // 3 the captured chat shows runtime guidance inside a user message.
 import { existsSync, readFileSync } from "node:fs";
 import { rename, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
+import { LIVE_SECONDS, processAlive, selectBridge } from "./debug-bridge-location.mjs";
 
-const STORAGE = "agent-factory.agent-factory-main-chat";
-const candidates = [
-  process.env.AGENT_FACTORY_DEBUG_BRIDGE,
-  join(homedir(), ".vscode-server", "data", "User", "globalStorage", STORAGE, "debug-bridge"),
-  join(homedir(), ".config", "Code", "User", "globalStorage", STORAGE, "debug-bridge")
-].filter(Boolean);
 
 const args = process.argv.slice(2);
 const command = args.shift();
@@ -51,6 +47,7 @@ for (let index = 0; index < args.length; index++) {
   else if (arg === "--gap-ms") options.gapMs = Number(args[++index]);
   else if (arg === "--wait-sec") options.waitSec = Number(args[++index]);
   else if (arg === "--bridge") options.bridge = args[++index];
+  else if (arg === "--host") options.host = args[++index];
   else if (arg === "--json") options.json = true;
   else if (arg === "--click") options.clicks.push(args[++index]);
   else if (arg === "--select" || arg === "--fill") options.controls.push({ kind: arg.slice(2), selector: args[++index], value: args[++index] });
@@ -63,11 +60,13 @@ for (let index = 0; index < args.length; index++) {
   else positional.push(arg);
 }
 
-const bridge = options.bridge ?? candidates.find(path => existsSync(join(path, "bridge.json")));
 const fail = text => { console.error(text); process.exit(1); };
+const selected = selectBridge({ bridge: options.bridge, host: options.host });
+const bridge = selected.path;
 if (!["status", "send", "snapshot", "clear", "result", "reload", "capture", "quota", "close", "reset-sandbox-view"].includes(command)) fail("Unknown debug action (see the header of this file)");
 if (command === "reset-sandbox-view" && !options.authorizationReference?.trim()) fail("reset-sandbox-view requires --authorization-reference");
-if (!bridge) fail(`No chat test bridge found (looked in ${candidates.join(", ")}). Build the extension and reload the sandbox development host.`);
+if (!bridge) fail(selected.error);
+if (command === "status") console.log(`bridge ${selected.host} ${bridge} (${selected.reason})`);
 const read = path => JSON.parse(readFileSync(path, "utf8"));
 
 /**
@@ -91,7 +90,8 @@ const FONT_ALIASES = [
 
 const heartbeat = read(join(bridge, "bridge.json"));
 const age = (Date.now() - Date.parse(heartbeat.heartbeatAt)) / 1000;
-if (!(age < 15)) fail(`The bridge heartbeat is ${Math.round(age)}s old: the development host is closed or runs a build without the bridge.`);
+if (!(age < LIVE_SECONDS)) fail(`The bridge heartbeat is ${Math.round(age)}s old: the development host is closed or runs a build without the bridge.`);
+if (!processAlive(heartbeat.pid)) fail(`The extension host ${heartbeat.pid} that wrote the bridge heartbeat has exited: the development host is closed.`);
 
 if (command === "result") {
   if (!positional[0]) fail("result needs a test id");

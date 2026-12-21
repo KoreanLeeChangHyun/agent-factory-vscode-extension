@@ -151,5 +151,5 @@ globalThis.AgentFactoryChat.providerQuestions = function (host) {
     return [...requests.values()].filter(value => !value.closed && !value.sent && predicate(value.request)).map(value => value.request.id);
   }
 
-  return { upsert, canAnswer, closed, selected, answer, resolve, close, failed, open, has: id => requests.has(id) };
+  return { upsert, canAnswer, closed, selected, answer, resolve, close, failed, open, has: id => requests.has(id), request: id => requests.get(id)?.request };
 };

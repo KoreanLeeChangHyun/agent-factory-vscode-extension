@@ -6,7 +6,7 @@ globalThis.AgentFactoryChat.sessionCommands = function (host) {
   "use strict";
 
   const { state, t, vscode, prompt, menu, components, isComposing, appendNotice, appendEntry, createId, persist, uiLocale, openModelMenu } = host;
-  const single = () => state.role === "main" && state.conductorChat !== true;
+  const single = () => state.role === "main" && state.readOnly !== true;
   const settings = () => host.agentSettings();
   const styles = () => state.capabilities?.outputStyles;
   const side = () => state.capabilities?.sideQuestions;
@@ -207,6 +207,9 @@ globalThis.AgentFactoryChat.sessionCommands = function (host) {
   }
   const percent = value => value.toLocaleString(uiLocale(), { maximumFractionDigits: 0 }) + "%";
   function usage() {
+    // `/cost` (Claude Code): this conversation's tokens and cost first (design-main-chat 32.4), then the account limits.
+    const spent = globalThis.AgentFactoryRunUsage?.total(state);
+    if (spent) appendNotice("info", t("usage.total.line", globalThis.AgentFactoryRunUsage.text(spent, t)));
     const found = windows();
     if (!found.length) { appendNotice("info", t("usage.none")); return; }
     // A window whose refill time has passed has no current reading; it is named so, not shown with an old percentage.

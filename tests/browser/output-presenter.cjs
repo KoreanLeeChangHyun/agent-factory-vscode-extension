@@ -376,7 +376,7 @@ async function checkDirectSessionOutput(page) {
   const directory = artifactDirectory('performer-session-output', process.env.AF_DIRECT_OUTPUT_ARTIFACT_DIR);
   fs.mkdirSync(directory, { recursive: true });
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify({ ...window.saved,
-    timeline: [], pendingRequests: [], messageRoutes: {}, pendingDecisionRunId: null, orchestrateMode: true })));
+    timeline: [], pendingRequests: [], messageRoutes: {}, pendingDecisionRunId: null })));
   await page.goto(new URL('/?lang=ko', page.url()).href);
   const emit = data => page.evaluate(data => {
     window.dispatchEvent(new MessageEvent('message', { data }));
@@ -466,22 +466,21 @@ async function checkHistoricalEmptySessions(page) {
   const chats = Array.from({ length: 30 }, (_, i) => ({ chatId: 'internal-chat-' + i, title: '지휘자', routes: [],
     outputs: [{ id: 'internal-output-' + i, producer: 'old', revision: 1, runs: [{ agentId: 'main-internal-' + i,
       runId: 'internal-run-' + i, request: '', messageIds: [], status: 'running', text: '', final: false, conflicts: [] }] }] }));
-  const own = (id, sessionRole = 'conductor') => ({ chatId: 'chat-' + id, title: '지휘자', sessionRole,
+  const own = id => ({ chatId: 'chat-' + id, title: '담당자', sessionRole: 'soloist', agentId: 'main-' + id,
     routes: [{ messageId: id, agentId: 'main-' + id, status: 'completed', request: '원문 질문 ' + id }],
     outputs: [{ id: 'output-' + id, producer: 'host', revision: 1, editor: { status: 'running' }, delivery: 'pending',
       synthesis: { status: 'ready', text: 'Changed answer' }, runs: [{ agentId: 'main-' + id, runId: 'run-' + id,
         messageIds: [id], request: '원문 질문 ' + id, status: 'completed', text: 'Original ' + id, final: true, conflicts: [], taskMode: 'direct' }] }] });
-  chats.push(own('a'), own('b'), own('solo', 'soloist'));
+  chats.push(own('a'), own('b'), own('c'));
   await emit({ type: 'control.flow.snapshot', chats });
   await emit({ type: 'project.tasks', entries: [], team: { status: 'ok', workers: [] } });
   const rows = page.locator('.flow-graph .work-session[data-kind="conductor"]');
-  // Internal records never create rows. The owner list shows owners only: a single chat's session stays in its own chat
-  // (사용자님 2026-12-05, message 7e505fb8: "담당자 탭에서 단독자 번호 안보이게").
-  assert.equal(await rows.count(), 2, 'Only owner sessions with a user query appear; internal records do not create waiting rows');
+  // Internal records never create rows; each owner chat with a user query is one owner row.
+  assert.equal(await rows.count(), 3, 'Only owner sessions with a user query appear; internal records do not create waiting rows');
   assert.equal(await page.locator('.flow-graph [data-session-id^="main-internal-"]').count(), 0);
   const titles = await rows.locator('.work-session-name').allTextContents();
   // Every session remains distinct even though their saved names match.
-  assert.equal(new Set(titles).size, 2);
+  assert.equal(new Set(titles).size, 3);
   const recorded = await page.evaluate(chats => {
     const model = window.AgentFactoryConductorFlowModel({ chats });
     return { sessions: model.nodes.filter(item => item.kind === 'conductor').length,

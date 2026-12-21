@@ -40,7 +40,7 @@ async function setup(page, provider, options = {}) {
     await page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), message);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   };
-  await post({ type: 'host.initialize', panelId: 'session-commands', role: 'main', conductorChat: false, agentId: options.agentId === undefined ? 'single-style' : options.agentId,
+  await post({ type: 'host.initialize', panelId: 'session-commands', role: 'main', agentId: options.agentId === undefined ? 'single-style' : options.agentId,
     title: '스타일 검사', conversationId: 'conversation-style', runtimeAvailable: true, botsEnabled: false, botsAvailable: false, companionAvailable: false,
     executionMode: 'workspace-write', model: PROVIDERS[provider].model, capabilities: capabilities(provider, options.capabilities) });
   if (options.history) await post({ type: 'conversation.history', agentId: 'single-style', history: { conversationId: 'conversation-style', messages: options.history } });

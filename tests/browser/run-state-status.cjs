@@ -9,7 +9,7 @@ async function checkRunStateStatus(page) {
   }), data);
   await page.goto(new URL('/?lang=ko', page.url()).href);
   await post({ type: 'host.initialize', panelId: 'run-state-status', agentId: 'main-run-state', role: 'main',
-    runtimeAvailable: true, running: false, orchestrateMode: false, conductorChat: false });
+    runtimeAvailable: true, running: false });
   const item = page.locator('#status-bar [data-item-id="status"]');
   const status = async () => ({ text: (await item.textContent()).trim(), state: await item.getAttribute('data-state'), title: await item.getAttribute('title') });
   const label = page.locator('#run-status-label');

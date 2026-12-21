@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { artifactDirectory } = require('../support/artifact-output.cjs');
+const { ownerChats } = require('../support/owner-chats.cjs');
 
 async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   await page.setViewportSize({ width: 1400, height: 950 });
@@ -722,7 +723,7 @@ async function checkSessionModels(page) {
     { id: 'known', runs: [{ agentId, runId: 'run-20261025T080000000000Z-known', messageIds: ['known'], request: '모델이 기록된 질의', model: 'gpt-6-astra', reasoningEffort: 'high', status: 'completed', final: true }] },
     { id: 'unknown', runs: [{ agentId, runId: 'run-20261025T081000000000Z-unknown', messageIds: ['unknown'], request: '모델 정보 없는 후속 실행', status: 'completed', final: true }] }
   ];
-  const chat = { chatId: 'model-chat', title: '지휘자', sessionRole: 'conductor', sessionLabels: { [agentId]: '화면 담당' }, routes: [], outputs };
+  const chat = { chatId: 'model-chat', title: '담당자', sessionRole: 'soloist', sessionLabels: { [agentId]: '화면 담당' }, routes: [], outputs };
   const snapshot = () => emit({ type: 'control.flow.snapshot', chats: [chat] });
   await emit({ type: 'control.center.project', view: 'flow' });
   await emit({ type: 'project.tasks', entries: [], modelAliases: { 'gpt-6-astra': '6-astra', 'claude-opus-5-5': 'opus-5.5' } });
@@ -750,65 +751,14 @@ async function checkSessionModels(page) {
   assert.equal(await model.evaluate(el => el.firstChild.textContent), '-', 'A session with no model evidence remains unknown');
   console.log('Session model retention, restored ordering, updates and unknown execution details passed.');
 }
-async function checkOwnerSessionLimit(page) {
-  await page.setViewportSize({ width: 1400, height: 950 });
-  await page.goto(new URL('/center?lang=ko&view=flow', page.url()).href);
-  const emit = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
-  const chats = [{ chatId: 'limit-chat', title: '담당자 표시', sessionRole: 'conductor', routes:
-    Array.from({ length: 8 }, (_, owner) => Array.from({ length: 7 }, (_, query) => ({
-      messageId: owner + '-' + query, producer: 'host', revision: 1, request: '질의 ' + owner + '-' + query,
-      agentId: 'limit-owner-' + owner, status: 'completed'
-    }))).flat() }];
-  await emit({ type: 'control.center.project', view: 'flow' });
-  await emit({ type: 'control.flow.snapshot', chats });
-  const owners = page.locator('.flow-graph [data-kind="conductor"]');
-  const queries = page.locator('.flow-graph [data-kind="request"]');
-  // Every query is listed; "세션당 질의 수" is how many lines each owner shows at once, the rest scrolled to (Human
-  // 2026-11-30, message b3bc1ad2).
-  const shown = { count: () => page.evaluate(() => [...document.querySelectorAll('.flow-graph [data-kind="request"]')].filter(row => {
-    const area = row.closest('.work-owner-scroll')?.getBoundingClientRect(), box = row.getBoundingClientRect();
-    return area && box.height > 0 && box.top >= area.top - 0.5 && box.bottom <= area.bottom + 0.5; }).length) };
-  const limit = page.getByRole('spinbutton', { name: '담당자 세션 수', exact: true });
-  const questions = page.getByRole('spinbutton', { name: '세션당 질의 수', exact: true });
-  assert.equal(await limit.inputValue(), '5');
-  assert.equal(await owners.count(), 5);
-  assert.equal(await queries.count(), 35);
-  assert.equal(await shown.count(), 25);
-  await limit.fill('2');
-  assert.equal(await owners.count(), 2);
-  assert.equal(await shown.count(), 10);
-  await questions.fill('3');
-  assert.equal(await shown.count(), 6);
-  for (const invalid of ['', '0', '-1', '1.5']) {
-    await limit.fill(invalid);
-    assert.equal(await owners.count(), 2);
-    await questions.focus();
-    assert.equal(await limit.inputValue(), '2');
-  }
-  await emit({ type: 'control.flow.snapshot', chats });
-  assert.equal(await owners.count(), 2);
-  const saved = await page.evaluate(() => window.saved);
-  assert.equal(saved.flowSessionCount, 2);
-  await page.evaluate(saved => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(saved)), saved);
-  await page.reload();
-  await emit({ type: 'control.center.project', view: 'flow' });
-  await emit({ type: 'control.flow.snapshot', chats });
-  assert.equal(await limit.inputValue(), '2');
-  assert.equal(await owners.count(), 2);
-  await limit.fill('8');
-  assert.equal(await owners.count(), 8, 'All sessions remain available after raising the display limit');
-  assert.equal(await shown.count(), 24);
-  await page.screenshot({ animations: 'disabled', path: path.join(artifactDirectory('owner-session-limit'), 'owner-session-limit.png') });
-  console.log('Owner session limit, independent query count, invalid input, persistence and restoration passed.');
-}
-module.exports = { checkUnifiedWork, checkSessionModels, checkOwnerSessionLimit };
+module.exports = { checkUnifiedWork, checkSessionModels };
 
 async function checkWorkQueueBar(page) {
   await page.setViewportSize({ width: 900, height: 650 });
   await page.goto(new URL('/center?lang=ko&view=flow', page.url()).href);
   const emit = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
   await emit({ type: 'control.center.project', view: 'flow' });
-  const chats = [{ chatId: 'queue-chat', title: '대기 질문', sessionRole: 'conductor', routes: [
+  const chats = [{ chatId: 'queue-chat', title: '대기 질문', sessionRole: 'soloist', sessionNumbers: { 'owner-a': 'A01' }, routes: [
     { messageId: 'first', producer: 'host', revision: 1, request: '첫 번째 대기 질문', status: 'queued' },
     { messageId: 'second', producer: 'host', revision: 1, request: '긴 대기 질문 '.repeat(40), status: 'completed', agentId: 'owner-a' }
   ] }];
@@ -886,42 +836,26 @@ async function checkSessionDisplaySync(page) {
   const base = new URL(page.url());
   const emit = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
   const sessions = Array.from({ length: 17 }, (_, i) => ({ agentId: 'sync-owner-' + (i + 1), number: 'A' + String(i + 1).padStart(2, '0') }));
-  const chats = [{ chatId: 'sync-chat', title: '담당자', sessionRole: 'conductor',
-    sessionNumbers: Object.fromEntries(sessions.map(s => [s.agentId, s.number])), routes: [] }];
+  const chats = ownerChats([{ chatId: 'sync-chat', title: '담당자', sessionRole: 'conductor',
+    sessionNumbers: Object.fromEntries(sessions.map(s => [s.agentId, s.number])), routes: [] }]);
   await page.setViewportSize({ width: 1000, height: 700 });
   await page.goto(new URL('/center?lang=ko&view=flow', base).href);
-  await emit({ type: 'control.center.project', view: 'flow', flowSessionCount: 6 });
-  let display = { count: 6, agentIds: sessions.slice(0, 6).map(s => s.agentId) };
-  await emit({ type: 'control.flow.snapshot', chats, sessionDisplay: display });
+  await emit({ type: 'control.center.project', view: 'flow' });
+  await emit({ type: 'control.flow.snapshot', chats });
   const ids = () => page.locator('.flow-graph [data-kind="conductor"]').evaluateAll(rows => rows.map(row => JSON.parse(JSON.parse(row.dataset.treeKey)[1])[1]));
-  assert.deepEqual(await ids(), display.agentIds, 'Registered sessions without loaded queries still match the tabs');
+  assert.deepEqual(await ids(), sessions.slice(0, 5).map(s => s.agentId), 'Owners without loaded queries are listed up to the owner count (5 by default)');
+  // The owner count is the window's own filter; it asks the host for nothing.
   await page.getByRole('spinbutton', { name: '담당자 세션 수', exact: true }).fill('17');
-  assert.ok(await page.evaluate(() => window.sentMessages.some(m => m.type === 'control.flow.sessionLimit' && m.count === 17)));
-  display = { count: 17, agentIds: sessions.map(s => s.agentId) };
-  await emit({ type: 'control.flow.snapshot', chats, sessionDisplay: display });
-  assert.deepEqual(await ids(), display.agentIds);
-  chats[0].closedSessions = { 'sync-owner-2': 'closed' };
-  display = { count: 6, agentIds: sessions.filter(s => s.agentId !== 'sync-owner-2').slice(0, 6).map(s => s.agentId) };
-  await emit({ type: 'control.flow.snapshot', chats, sessionDisplay: display });
-  const right = await ids();
-  assert.deepEqual(right, display.agentIds);
-  // The closed owners open from the owner bar (Human 2026-11-15); owners past the count have no list (Human 2026-11-25).
-  assert.equal(await page.locator('[data-owner-action="group:more"]').count(), 0, 'No hidden-owner toggle');
-  await page.locator('[data-owner-action="group:closed"]').click();
-  assert.equal(await page.locator('[data-kind="closed-session"]').count(), 1);
-  await page.locator('[data-kind="closed-session"]').first().getByRole('button', { name: '기록 보기' }).click();
-  assert.ok(await page.evaluate(() => window.sentMessages.some(m => m.type === 'work.chat.open' && m.agentId === 'sync-owner-2')));
-  await emit({ type: 'control.flow.snapshot', chats, sessionDisplay: display });
-  assert.equal(await page.locator('#work-detail').isVisible(), true, 'Explicit session history survives snapshot refresh');
-  assert.equal(await page.locator('[data-kind="more-session"]').count(), 0);
-  await page.locator('[data-kind="closed-session"]').getByRole('button', { name: 'A02 다시 열기' }).click();
-  assert.ok(await page.evaluate(() => window.sentMessages.some(m => m.type === 'work.session.reopen' && m.agentId === 'sync-owner-2')));
-
+  assert.deepEqual(await ids(), sessions.map(s => s.agentId));
+  assert.equal(await page.evaluate(() => window.sentMessages.some(m => m.type === 'control.flow.sessionLimit')), false);
+  // A closed owner leaves the list.
+  for (const chat of chats) if (chat.sessionNumbers['sync-owner-2']) chat.closedSessions = { 'sync-owner-2': 'closed' };
+  await emit({ type: 'control.flow.snapshot', chats });
+  assert.deepEqual(await ids(), sessions.filter(s => s.agentId !== 'sync-owner-2').map(s => s.agentId));
   await page.screenshot({ animations: 'disabled', path: path.join(artifactDirectory('session-display-sync'), 'right.png') });
-  // The chat has no session tabs or pickers any more; the owner window is the one place that lists the owners.
+  // The chat has no session tabs or pickers; the owner window is the one place that lists the owners.
   await page.goto(new URL('/?lang=ko', base).href);
-  await emit({ type: 'chat.sessions', sessions: sessions.map(s => ({ ...s, visible: display.agentIds.includes(s.agentId), ...(s.agentId === 'sync-owner-2' ? { closed: true } : {}) })) });
   assert.equal(await page.locator('#session-tabs, [data-session-tab], [data-session-picker]').count(), 0, 'The chat lists no sessions of its own');
-  console.log('Shared session display: 17 sessions, limit changes, empty sessions, hidden and closed owners from the owner bar passed.');
+  console.log('Owner display: 17 owners, the owner count filter, empty owners and closed owners passed.');
 }
 module.exports.checkSessionDisplaySync = checkSessionDisplaySync;

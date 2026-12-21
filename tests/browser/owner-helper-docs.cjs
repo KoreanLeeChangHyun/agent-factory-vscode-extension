@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { artifactDirectory } = require('../support/artifact-output.cjs');
+const { ownerChats } = require('../support/owner-chats.cjs');
 
 // A helper's request and result open together from the owner window (Human 2026-11-18, message 993f673e; before, 2026-11-16,
 // two marks opened editor tabs): one document mark at the end of a helper's line opens a modal in this screen, the request
@@ -31,7 +32,7 @@ async function checkOwnerHelperDocs(page) {
       { id: 't2', title: '이전 변경 조사', workStatus: 'completed', runs: [helper('explore-a04-notes', 'run-notes-1', 'run-q0', 'explore', 37, 33)] },
       { id: 't3', title: '보조자 요청서·보고서 아이콘', workStatus: 'running', runs: [helper('work-a04-helper-docs', 'run-docs-1', 'run-q2', 'work', 5)] }] }],
     team: { status: 'ok', workers: [] } };
-  await emit({ type: 'control.flow.snapshot', chats: [chat] });
+  await emit({ type: 'control.flow.snapshot', chats: ownerChats([chat]) });
   await emit(tasks);
   const tree = page.locator('.work-tree.work-queries');
   const settled = () => page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity), null, { timeout: 15000 });
@@ -160,7 +161,7 @@ async function checkOwnerHelperDocs(page) {
     new MutationObserver(records => { for (const record of records) { window.__changes.added += record.addedNodes.length; window.__changes.removed += record.removedNodes.length; } })
       .observe(document.querySelector('.work-tree'), { childList: true, subtree: true });
   });
-  await emit({ type: 'control.flow.snapshot', chats: [chat] });
+  await emit({ type: 'control.flow.snapshot', chats: ownerChats([chat]) });
   await emit(tasks);
   await page.waitForTimeout(100);
   const kept = await page.evaluate(() => ({ changes: window.__changes, fresh: [...document.querySelectorAll('.work-tree [data-tree-key]')].filter(row => !row.__kept).length,
@@ -168,7 +169,7 @@ async function checkOwnerHelperDocs(page) {
   assert.deepEqual(kept, { changes: { added: 0, removed: 0 }, fresh: 0, dots: true }, 'The same records change no node: ' + JSON.stringify(kept));
   // Ten minutes later only the time text moves (a text node swap inside the time span), and the dots keep running.
   await page.evaluate(() => { const now = Date.now.bind(Date); Date.now = () => now() + 600000; window.__changes = { added: 0, removed: 0 }; });
-  await emit({ type: 'control.flow.snapshot', chats: [chat] });
+  await emit({ type: 'control.flow.snapshot', chats: ownerChats([chat]) });
   await page.waitForTimeout(100);
   const later = await page.evaluate(() => ({ fresh: [...document.querySelectorAll('.work-tree [data-tree-key]')].filter(row => !row.__kept).length,
     dots: window.__dots === document.querySelector('.work-tree [data-kind="helper"] .work-pulse > i')?.getAnimations()[0],

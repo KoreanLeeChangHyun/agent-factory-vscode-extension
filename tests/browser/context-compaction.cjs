@@ -37,7 +37,7 @@ async function setup(page, provider, timeline = []) {
     await page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), message);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   };
-  await post({ type: 'host.initialize', panelId: 'context-compaction', role: 'main', conductorChat: false, agentId: 'single-ctx', title: '컨텍스트 검사',
+  await post({ type: 'host.initialize', panelId: 'context-compaction', role: 'main', agentId: 'single-ctx', title: '컨텍스트 검사',
     conversationId: 'conversation-ctx', runtimeAvailable: true, botsEnabled: false, botsAvailable: false, companionAvailable: false,
     executionMode: 'workspace-write', capabilities: capabilities(provider) });
   return post;

@@ -10,7 +10,7 @@
  *   display-prefs.ts      worker and tab order, hidden workers, folding and editor columns (VS Code storage)
  *   docs-audit.ts         the periodic documents check: the timer's offer to one Main chat and the records it shows
  *   documents.ts          the documents tab: list, text pinned to its revision, diagrams, sync and evidence selection
- *   flow-records.ts       the work tab's flow records, the owner set and the tracked requests, settled from run records
+ *   flow-records.ts       the work tab's flow records and the tracked requests, settled from run records; old conductor chats
  *   links.ts              links in chat text: which local paths may open, their line, and the `link.open` request
  *   notes.ts              the notes screen: notes, folders, chat drafts and attachments
  *   request-ledger.ts     the request cards' projection of the flow records, tasks and the plugin's stall verdicts
@@ -32,7 +32,7 @@ export { DOCS_TREE_KEY, DisplayPrefs, EDITOR_POSITIONS_KEY, FLOW_COLLAPSED_KEY, 
 export type { DisplayPrefsPort, PrefsScreen, PrefsStorage } from "./display-prefs";
 export { ProjectTaskTracker } from "./task-delta";
 export type { ProjectTasksPost, TaskFields } from "./task-delta";
-export { FlowRecordsHost } from "./flow-records";
+export { FlowRecordsHost, MESSAGE_FLOWS_KEY, formerConductorChat } from "./flow-records";
 export type { FlowRecordsPort, FlowRuns, FlowScreen, FlowStorage, RequestBridge } from "./flow-records";
 export { NotesHost } from "./notes";
 export type { NoteAttachmentRequest, NotesAttachments, NotesPort, NotesRequest, NotesScreen, NotesSelection, NotesStore } from "./notes";

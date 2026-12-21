@@ -76,8 +76,6 @@ export interface ScreenSession {
   readonly lastActivity: string | null;
   readonly requests: readonly ConversationRequest[];
   readonly workingHelpers: number;
-  /** The primary session of the conductor chat this session joined as its owner. */
-  readonly joinedChat?: string;
 }
 
 /** The run a forked conversation starts from, and the source page (conversation, `before`) that ends at it. */

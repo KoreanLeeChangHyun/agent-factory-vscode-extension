@@ -18,18 +18,6 @@ export function modelProvider(model: string | undefined): "codex" | "claude" | "
 }
 
 export interface ManagedPanel {
-  /** The session tab list last posted to this chat, so an unchanged list is not posted again. */
-  sessionsSignature?: string;
-  /** Starts idle owners other owners name in the owners' room, within limits (modules/owners mentions.ts). */
-  ownerWaker?: import("../../../../modules/owners").OwnerMentionWaker;
-  /** The owners' pending reservations last posted to the chat (the plugin's `background.py reservations`, unit E9). */
-  reservationsSignature?: string;
-  /** Owners whose run ended since the last owners' room scan. */
-  ownersFinished?: Set<string>;
-  /** A pending owners' room scan, so finished runs close together read the room once. */
-  ownerScan?: ReturnType<typeof setTimeout>;
-  /** Owner sessions whose provider move is running; their model choice waits until it ends. */
-  migratingSessions?: Set<string>;
   /** The provider switch last told to the Human in this chat (role → model), so each change is told once. */
   providerSwitchSignature?: string;
   composerReady?: boolean;
@@ -64,7 +52,6 @@ export interface ManagedPanel {
   deployPolling?: boolean;
   disposed?: boolean;
   /** The role the view last reported for the tab icon; unset until the view initializes. */
-  tabRole?: "conductor" | "performer";
   /** The chat waits for the Human's answer (the view reports it); the tab shows the asking dot. */
   tabAsking?: boolean;
   /** A run ended while the tab was not active; cleared when the tab becomes active. */

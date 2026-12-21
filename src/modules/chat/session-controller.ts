@@ -10,7 +10,7 @@ import type { ConversationCompaction } from "../../infrastructure/agent-factory/
 import { mergePendingSends, runtimeImages, type PendingSend } from "./pending-sends";
 import { diagnostics } from "../../common/diagnostics";
 import { ChatOutputPresenter, type ChatOutput, type MessageRoute, type OutputAppend } from "./output-presenter";
-import { internalSessionPrimary, type SessionLane, type SessionOptions } from "../conductor/index";
+import { internalSessionPrimary, OwnerLanes, presentedRequest, startedExecution, type DelegationCapabilities, type SessionLane, type SessionOptions } from "../owners/index";
 
 const log = diagnostics("controller");
 
@@ -18,10 +18,9 @@ export { withAttachmentReferences, runtimeImages } from "./pending-sends";
 export { delegatedModelGuidance, orchestratorGuidance, orchestratorModeGuidance, taskWorkspaceGuidance, workIsolationUnavailableGuidance } from "./delegation-guidance";
 import type { ExecutionOptions, NativeGoal, GoalAction, AccountLimits } from "../../common/types/agent-runtime";
 import { modelProvider } from "../composer-settings/index";
-import { OwnerLanes, presentedRequest, startedExecution, type DelegationCapabilities } from "../owners/index";
-// The session's options, its routing among owner sessions and its owner lanes are modules/conductor and modules/owners.
-export { isInternalMainSession } from "../conductor/index";
-export type { SessionOptions as SessionControllerOptions } from "../conductor/index";
+// The session's options and its internal sessions are modules/owners.
+export { isInternalMainSession } from "../owners/index";
+export type { SessionOptions as SessionControllerOptions } from "../owners/index";
 
 
 export interface SessionControllerEvents {
@@ -63,13 +62,12 @@ export interface SessionControllerEvents {
   readonly onError: (message: string, level?: "error" | "cancelled") => void;
 }
 
-/** Another internal Main session of this chat (modules/conductor `SessionLane`). */
+/** Another internal Main session of this chat (modules/owners `SessionLane`). */
 type ConcurrentLane = SessionLane<PendingSend>;
 
 /**
- * A chat's session: its primary session's sends, queue, decisions, goal, stop and reconnection. Routing among the chat's
- * owner sessions is `RoutedSessions` (modules/conductor) and their runs are `OwnerLanes` (modules/owners), which this
- * class extends.
+ * An owner chat's session: its primary session's sends, queue, decisions, goal, stop and reconnection. The chat's
+ * internal sessions and their runs are `SessionLanes` and `OwnerLanes` (modules/owners), which this class extends.
  */
 export class ChatSessionController extends OwnerLanes<PendingSend, ConversationCompaction> {
   protected agentId: string | undefined;
@@ -222,7 +220,6 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
   public conversationChanged(): void {
     this.clearDecision(); this.laneDecision = undefined;
     this.output.clear(); this.routes.clear(); this.recentTurns.splice(0);
-    this.topics.clear(); this.historicalOutputs.clear(); this.topicsLoaded = false;
   }
 
   public async resetConversation(): Promise<{ readonly conversationId: string; readonly startedAt: string }> {
@@ -232,10 +229,6 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
     this.conversationResetInFlight = reset;
     try {
       const result = await reset;
-      if (this.options.router) {
-        for (const lane of this.lanes.filter(value => value.created)) await this.runtime.resetConversation(lane.agentId);
-        this.topics.clear(); this.historicalOutputs.clear(); this.topicsLoaded = true;
-      }
       this.clearDecision();
       this.laneDecision = undefined;
       this.output.clear();
@@ -276,9 +269,6 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
     this.disposed = true;
     for (const ready of this.bindingWaiters) ready();
     for (const waiter of [...this.idleWaiters]) waiter();
-    for (const queued of [...this.routedSends.splice(0), ...this.assignedSends.splice(0)]) {
-      queued.abort.abort(); queued.item.resolve?.();
-    }
     this.output.clear();
     this.routes.clear();
     clearTimeout(this.queueRecoveryTimer);
@@ -292,10 +282,7 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
     log.info("reconnect", { agentId: this.agentId, busy: this.busy, runId: this.currentRunId, queued: this.queuedSends.length });
     if (this.worktreeInFlight) await this.worktreeInFlight;
     if (this.conversationResetInFlight) await this.conversationResetInFlight;
-    if (this.sessionLimit > 1) {
-      if (this.options.router) await this.restoreTopics();
-      await this.recoverLanes();
-    }
+    if (this.sessionLimit > 1) await this.recoverLanes();
     if (this.disposed || this.busy || (this.goalControlPending && this.pendingGoalAction === "reopen")) return this.running;
     clearTimeout(this.queueRecoveryTimer);
     this.queueRecoveryTimer = undefined;
@@ -370,8 +357,6 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
         this.events.onQueueChanged?.(this.queueLength);
       });
     }
-    // A message sent from a session's tab runs on that session's own model when the Human chose one.
-    if (execution.sessionTarget) execution = this.withSessionModel(execution.sessionTarget, execution);
     // Explicit model selection and quota fallback both use the requested provider. The primary session keeps its
     // provider, so the message continues on a session of the requested one.
     const wanted = execution.model ? modelProvider(execution.model) : undefined;
@@ -383,22 +368,10 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
         return this.sendOnProvider(wanted, primary, { text, attachments, execution, onStarted, onFailure });
       }
     }
-    // The plugin routes a session-tab, "+" or distributed message (unit E8); without its router every message stays here.
-    const routed = Boolean(this.options.router && !execution.intentAnswer && ((execution.sessionTarget || execution.newSession) && this.agentId
-      || this.distributable(execution) && (this.agentId || this.busy)));
     const workflow = execution.businessMode && execution.businessMode !== "normal" ? { businessMode: execution.businessMode } : {};
-    const skipped = !this.options.router ? "unavailable" : !this.agentId && !this.busy ? "first-message" : "fixed-target";
     // A message sent again (the Human's retry) starts a new attempt: an earlier attempt's failure no longer describes it.
     const attempt = { sessionStatus: undefined, sessionError: undefined, startFailure: undefined, explanation: undefined };
-    this.traceRoute(execution, routed ? { status: "waiting", request: text, ...workflow, ...attempt } : { status: "skipped", request: text, ...workflow, ...attempt, reason: skipped });
-    if (routed) return this.routeMessage({ text, attachments, execution, onStarted, onFailure });
-    // The owner window hides this chat's first owner: a new message of the Human never falls through to it. Its own work
-    // (an answer to its question, a background report, a Verification result, Main's own message, its provider move) still does.
-    const ownWork = Boolean(execution.intentAnswer || execution.deliveryId || execution.verifiedWorkRunId || execution.actor === "main" || execution.ownerWork);
-    // The plugin places it on a shown owner, or refuses a Goal or document message that runs only on the first owner.
-    if (this.options.router && this.options.conductorChat === true && !ownWork && this.agentId && !this.primaryAssignable()) {
-      return this.routeMessage({ text, attachments, execution, onStarted, onFailure });
-    }
+    this.traceRoute(execution, { status: "skipped", request: text, ...workflow, ...attempt, reason: "unavailable" });
     // A background report continues the internal session that dispatched the reported work, which holds its
     // delegation context; it waits there behind that session's own request.
     const reportLane = execution.deliveryId ? this.deliveryLane(execution.sessionAgentId) : undefined;
@@ -440,8 +413,7 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
   /** One batch of the primary queue as one run of the primary session. */
   protected async dispatchBatch(next: PendingSend[], started: () => void, dispatchId?: string): Promise<void> {
     const advertised = await this.delegationCapabilities(next[0]!.execution);
-    const owner = this.agentId;
-    const merged = mergePendingSends(owner ? next.map(item => ({ ...item, execution: this.withSessionHelpers(owner, item.execution) })) : next, advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.modelRecommendation, advertised.conductorGuidance);
+    const merged = mergePendingSends(next, advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.modelRecommendation, advertised.conductorGuidance);
     if (next.length > 1) this.events.onProgress(localize("ui.submitting.0.queued.messages.as.one.request.task.mode.model.and.reasoning.use.the.first.message.settings.permissions.use.their.common.allowed.scope", next.length));
     // An older runtime rejects the unknown flag; the guidance then reports the limitation instead.
     const { workIsolation, ...withoutIsolation } = merged.execution;
@@ -455,7 +427,6 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
       this.primaryRequest = { text: this.primaryRequest?.text ?? "", runId: this.currentRunId };
       this.output.start(this.currentRunAgentId!, this.currentRunId!, this.primaryRequest.text,
         next.flatMap(item => item.execution.messageId ? [item.execution.messageId] : []), startedExecution(execution, startedWith));
-      this.noteTopic(this.currentRunAgentId!, "user", this.primaryRequest.text, this.currentRunId);
       for (const item of next) if (!item.execution.deliveryId) this.remember("human", item.text);
       next.forEach((item, index) => {
         const submission = merged.submissions[index]!;
@@ -516,7 +487,6 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
       this.events.onBound(this.agentId);
     } else {
       await this.handoffAtBoundary();
-      execution = this.withSessionModel(this.agentId, execution);
       execution = await this.ensureProvider(this.agentId, execution);
       this.dispatchHandedOver = true;
       accepted = await this.runtime.send(this.agentId, request, execution, images);
@@ -666,7 +636,7 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
         return true;
       },
       clearCancellation: () => { if (laneRun) laneRun.lane.cancelRequested = false; else this.cancelRequested = false; },
-      noteTopic: (topicAgent, text, topicRun) => this.noteTopic(topicAgent, "assistant", text, topicRun), remember: text => this.remember("assistant", text),
+      remember: text => this.remember("assistant", text),
       decisionEnded: run => this.decisionEnded({ ...run, ...(laneRun ? { lane: laneRun } : {}) })
     }, agentId, runId);
   }

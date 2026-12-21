@@ -92,7 +92,7 @@ async function checkLongHistory(page) {
 
   // At the chat's first message the host's older page was asked for by itself, once, and joins above the reader.
   const requests = await page.evaluate(() => window.sentMessages.filter(message => message.type === 'history.request'));
-  assert.deepEqual(requests, [{ type: 'history.request', before: 'long-older', session: undefined }]);
+  assert.deepEqual(requests, [{ type: 'history.request', before: 'long-older' }]);
   assert.equal(await page.locator('#timeline .history-feedback').textContent(), 'Waiting for history response');
   const older = await page.evaluate(async () => {
     const timeline = document.getElementById('timeline');

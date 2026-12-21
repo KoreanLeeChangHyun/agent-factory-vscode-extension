@@ -9,13 +9,13 @@ import { importTypeScript } from "../support/import-typescript.mjs";
 const script = await readChatSource();
 const section = (from, to) => script.slice(script.indexOf(from), script.indexOf(to, script.indexOf(from)));
 const clean = value => JSON.parse(JSON.stringify(value));
-// The status settings grid: [conductor shown, performer shown, conductor available, performer available].
-const scopeColumn = (catalog, scope) => catalog.children[0].children.find(column => column.className === "status-scope-column" && column.dataset.scope === scope);
-const availableIds = (catalog, scope) => catalog.children[0].children.find(column => column.className === "status-available-column" && column.dataset.scope === scope).children[1].children.map(node => node.dataset.itemId);
-const shownIds = (catalog, scope) => scopeColumn(catalog, scope).children.filter(node => node.dataset.itemId).map(node => node.dataset.itemId);
-const shownRow = (catalog, scope, id) => scopeColumn(catalog, scope).children.find(node => node.dataset.itemId === id);
+// The status settings: the shown list, the available list and the list's actions (one list since the conductor was removed, 2026-12-20).
+const column = (catalog, className) => catalog.children[0].children.find(node => node.className === className);
+const shownIds = catalog => column(catalog, "status-scope-column").children.filter(node => node.dataset.itemId).map(node => node.dataset.itemId);
+const availableIds = catalog => column(catalog, "status-available-column").children[1].children.map(node => node.dataset.itemId);
+const shownRow = (catalog, id) => column(catalog, "status-scope-column").children.find(node => node.dataset.itemId === id);
 const shownBox = row => row.children[1].children[0].children[0];
-const availableRow = (catalog, scope, id) => catalog.children[0].children.find(column => column.className === "status-available-column" && column.dataset.scope === scope).children[1].children.find(node => node.dataset.itemId === id);
+const availableRow = (catalog, id) => column(catalog, "status-available-column").children[1].children.find(node => node.dataset.itemId === id);
 const availableBox = row => row.children[0].children[0].children[0];
 function harness() {
   const sent = [], persisted = [], elements = [];
@@ -51,12 +51,12 @@ function harness() {
   const nodes = new Map();
   const context = {
     document: { createElement: element, createElementNS: (_namespace, _tag) => element(), getElementById(id) { if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id); }, querySelectorAll: () => elements },
-    state: { childAgents: [], statusItems: ["project", "branch", "queue"], title: "Main", projectName: "fixture-project", branch: "fixture-branch", role: "main", runtimeAvailable: true, workUnitsKnown: true, workUnits: { workActive: 1, verificationActive: 2, totalCalled: 3 }, queueCount: 0 },
+    state: { childAgents: [], statusItems: ["project", "branch", "queue"], performerStatusItems: ["project", "branch", "queue"], title: "Main", projectName: "fixture-project", branch: "fixture-branch", role: "main", runtimeAvailable: true, workUnitsKnown: true, workUnits: { workActive: 1, verificationActive: 2, totalCalled: 3 }, queueCount: 0 },
     nativeGoal: null, goalError: undefined, taskModeNames: { work: "Work" }, enterAction: () => "orchestrate",
     conversationWorktree: undefined, worktreeLocationDescription: () => "Workspace", receiveBotPrompt() {}, receiveBotCharacter() {}, renderBotModels() {}, renderShortcuts() {}, botMenu: { querySelectorAll: () => [] }, factoryBot: { classList: { toggle() {} } },
     currentCapabilities: () => ({ model: true, reasoning: true, fast: true }),
     renderStatusBar() {},
-    persist() { persisted.push(clean(context.state.statusItems)); },
+    persist() { persisted.push(clean(context.state.performerStatusItems ?? null)); },
     vscode: { postMessage(message) { sent.push(clean(message)); } }
   };
   runInNewContext([
@@ -86,94 +86,57 @@ test("selection preserves empty arrays, order and legacy IDs without injecting h
   assert.deepEqual(persisted, [["weekly", "model"], []]);
 });
 
-test("the performer status bar is kept apart from the conductor's and never offers conductor-only items", () => {
+test("the owner status bar is saved apart from the former conductor list and offers the owner's items", () => {
   const { run, sent, context, nodes } = harness();
   context.state.statusItems = ["status", "agents", "queue"];
-  assert.equal(run('statusScope()'), "conductor");
-  // Performer mode in a Main chat: until it is changed the performer bar shows its own defaults.
-  context.enterAction = () => "direct";
-  assert.equal(run('statusScope()'), "performer");
-  assert.deepEqual(clean(run('activeStatusItems()')), ["status", "project", "branch", "elapsed", "context", "fiveHourRemaining", "weeklyRemaining"]);
-  run('setStatusItems(["model", "elapsed"])');
-  assert.deepEqual(sent.at(-1), { type: "status.reorder", items: ["model", "elapsed"], scope: "performer" });
-  assert.deepEqual(clean(context.state.statusItems), ["status", "agents", "queue"], "the conductor list is untouched");
+  context.state.performerStatusItems = undefined;
+  // Until it is changed the bar shows its own defaults; the conversation's tokens and cost (design-main-chat 32.4) are on it.
+  assert.deepEqual(clean(run('activeStatusItems()')), ["status", "project", "branch", "elapsed", "context", "conversationUsage", "fiveHourRemaining", "weeklyRemaining"]);
+  run('setStatusItems(["model", "elapsed", "agents"])');
+  assert.deepEqual(sent.at(-1), { type: "status.reorder", items: ["model", "elapsed", "agents"] });
+  assert.deepEqual(clean(context.state.statusItems), ["status", "agents", "queue"], "the former conductor list is untouched");
   run('renderStatusCatalog()');
   const catalog = nodes.get('status-catalog');
-  assert.deepEqual(shownIds(catalog, "performer"), ["model", "elapsed"]);
-  assert.equal(availableRow(catalog, "performer", "agentsTotal"), undefined, "conductor-only items are never offered to the performer list");
-  assert.match(scopeColumn(catalog, "performer").children[0].textContent, /^Single and helper status bar · 2$/);
-  // Back in conductor mode the conductor list returns and edits go to it.
-  context.enterAction = () => "orchestrate";
-  assert.deepEqual(clean(run('activeStatusItems()')), ["status", "agents", "queue"]);
-  run('setStatusItems(["queue"])');
-  assert.deepEqual(sent.at(-1), { type: "status.reorder", items: ["queue"] });
-  assert.deepEqual(clean(context.state.performerStatusItems), ["model", "elapsed"]);
-  // A performer chat also drops the items only a Main chat can show.
+  assert.deepEqual(shownIds(catalog), ["model", "elapsed", "agents"]);
+  assert.ok(availableRow(catalog, "agentsTotal"), "the Work-unit counts that open the owner's menu stay offered");
+  assert.ok(availableRow(catalog, "queue"), "an owner chat offers its own items");
+  assert.match(column(catalog, "status-scope-column").children[0].textContent, /^Status bar · 3$/);
+  // A helper chat also drops the items only an owner chat can show.
   context.state.role = "work";
   run('setStatusItems(["queue", "task", "model"])');
   assert.deepEqual(sent.at(-1).items, ["model"]);
+  run('renderStatusCatalog()');
+  assert.equal(availableRow(nodes.get('status-catalog'), "queue"), undefined);
 });
 
-// Both status bars are edited side by side from any chat (Human requests 2026-10-19, message 5a31f38b, and
-// 2026-10-28, message 6b9c1eda); editing never changes the chat's role or mode and each list is kept apart.
-test("settings show both role status bars side by side with numbered order, per-side available lists and actions", () => {
+// Settings edit the one status bar with numbered order, the items it can still add and its actions.
+test("settings show the status bar with numbered order, an available list and actions", () => {
   const { run, sent, context, nodes } = harness();
-  context.state.statusItems = ["status", "agents", "queue"];
   context.state.performerStatusItems = ["status", "model"];
   const catalog = () => nodes.get('status-catalog');
   run('renderStatusCatalog()');
-  assert.deepEqual(catalog().children[0].children.map(column => column.dataset.scope), ["conductor", "performer", "conductor", "performer", "conductor", "performer"]);
-  assert.deepEqual(shownIds(catalog(), "conductor"), ["status", "agents", "queue"]);
-  assert.deepEqual(shownIds(catalog(), "performer"), ["status", "model"]);
+  assert.deepEqual(shownIds(catalog()), ["status", "model"]);
   // The number is the item's place in the status bar, from the left.
-  assert.deepEqual(scopeColumn(catalog(), "conductor").children.slice(1).map(row => row.children[0].textContent), ["1", "2", "3"]);
-  // Each side's available list holds only what that bar can still add, unchecked; a selected item is listed once.
-  assert.equal(availableIds(catalog(), "conductor").includes("queue"), false);
-  assert.equal(availableIds(catalog(), "performer").includes("model"), false);
-  assert.equal(availableIds(catalog(), "conductor").includes("model"), true);
-  assert.equal(availableBox(availableRow(catalog(), "conductor", "model")).checked, false);
-  // Previews show this chat's values in both columns instead of a placeholder for the other role.
-  assert.equal(shownRow(catalog(), "performer", "model").children[2].textContent, run('statusLabel("model")'));
-  const branch = availableBox(availableRow(catalog(), "performer", "branch"));
+  assert.deepEqual(column(catalog(), "status-scope-column").children.slice(1).map(row => row.children[0].textContent), ["1", "2"]);
+  // The available list holds only what the bar can still add, unchecked; a selected item is listed once.
+  assert.equal(availableIds(catalog()).includes("model"), false);
+  assert.equal(availableIds(catalog()).includes("branch"), true);
+  assert.equal(availableBox(availableRow(catalog(), "branch")).checked, false);
+  assert.equal(shownRow(catalog(), "model").children[2].textContent, run('statusLabel("model")'));
+  const branch = availableBox(availableRow(catalog(), "branch"));
   branch.checked = true;
   branch.handlers.change();
-  assert.deepEqual(sent.at(-1), { type: "status.reorder", items: ["status", "model", "branch"], scope: "performer" });
-  assert.deepEqual(scopeColumn(catalog(), "performer").children.slice(1).map(row => row.children[0].textContent), ["1", "2", "3"]);
-  shownRow(catalog(), "performer", "branch").children[3].children[0].handlers.click();
-  assert.deepEqual(sent.at(-1), { type: "status.reorder", items: ["status", "branch", "model"], scope: "performer" });
-  assert.deepEqual(clean(context.state.statusItems), ["status", "agents", "queue"], "the conductor list is kept");
-  assert.equal(run('statusScope()'), "conductor", "the chat still shows the conductor status bar");
-  assert.equal(context.enterAction(), "orchestrate", "the chat's mode is unchanged");
-  const queue = shownBox(shownRow(catalog(), "conductor", "queue"));
-  queue.checked = false;
-  queue.handlers.change();
-  assert.deepEqual(sent.at(-1), { type: "status.reorder", items: ["status", "agents"] });
-  assert.deepEqual(clean(context.state.performerStatusItems), ["status", "branch", "model"], "the performer list is kept");
-  // A performer chat edits the conductor's list too, with every item offered there.
-  context.state.role = "work";
-  run('renderStatusCatalog()');
-  const agents = shownBox(shownRow(catalog(), "conductor", "agents"));
-  agents.checked = false;
-  agents.handlers.change();
-  assert.deepEqual(sent.at(-1), { type: "status.reorder", items: ["status"] });
-  assert.ok(availableRow(catalog(), "conductor", "agents"), "conductor-only items stay offered to the conductor list");
-  assert.equal(run('statusScope()'), "performer");
-  assert.equal(context.state.role, "work");
-  // Each side's actions (Human request 2026-10-28, message dd014674): copy drops what the other bar never offers.
-  context.state.role = "main";
-  context.state.statusItems = ["agents", "queue", "model"];
-  run('renderStatusCatalog()');
-  const action = (scope, name) => catalog().children[0].children.find(node => node.className === "status-side-actions" && node.dataset.scope === scope).children.find(button => button.dataset.action === name);
-  action("conductor", "copy").handlers.click();
-  assert.deepEqual(sent.at(-1), { type: "status.reorder", items: ["queue", "model"], scope: "performer" });
-  assert.equal(action("conductor", "copy").disabled, true, "nothing left to copy once both match");
-  action("performer", "clear").handlers.click();
-  assert.deepEqual(sent.at(-1), { type: "status.reorder", items: [], scope: "performer" });
-  assert.equal(action("performer", "clear").disabled, true);
-  action("conductor", "defaults").handlers.click();
-  assert.deepEqual(sent.at(-1), { type: "status.reorder", items: ["status", "project", "branch", "fiveHourRemaining", "weeklyRemaining", "queue"] });
-  assert.equal(action("conductor", "defaults").disabled, true);
-  assert.deepEqual(clean(context.state.performerStatusItems), [], "the other side is kept");
+  assert.deepEqual(sent.at(-1), { type: "status.reorder", items: ["status", "model", "branch"] });
+  assert.deepEqual(column(catalog(), "status-scope-column").children.slice(1).map(row => row.children[0].textContent), ["1", "2", "3"]);
+  shownRow(catalog(), "branch").children[3].children[0].handlers.click();
+  assert.deepEqual(sent.at(-1), { type: "status.reorder", items: ["status", "branch", "model"] });
+  const action = name => column(catalog(), "status-side-actions").children.find(button => button.dataset.action === name);
+  action("clear").handlers.click();
+  assert.deepEqual(sent.at(-1), { type: "status.reorder", items: [] });
+  assert.equal(action("clear").disabled, true);
+  action("defaults").handlers.click();
+  assert.deepEqual(sent.at(-1).items, ["status", "project", "branch", "elapsed", "context", "conversationUsage", "fiveHourRemaining", "weeklyRemaining"]);
+  assert.equal(action("defaults").disabled, true);
 });
 
 test("the 5-hour and weekly items show the chat provider's account windows ahead of the chat's last report", () => {
@@ -205,28 +168,28 @@ test("catalog checkboxes toggle fields and keyboard buttons persist ordered choi
   context.state.weeklyUsedPercent = 0;
   run('renderStatusCatalog()');
   const catalog = () => nodes.get('status-catalog');
-  const checkbox = shownBox(shownRow(catalog(), 'conductor', 'branch'));
+  const checkbox = shownBox(shownRow(catalog(), 'branch'));
   checkbox.checked = false;
   checkbox.handlers.change();
-  assert.deepEqual(clean(context.state.statusItems), ['project', 'queue']);
-  const weekly = availableBox(availableRow(catalog(), 'conductor', 'weekly'));
+  assert.deepEqual(clean(context.state.performerStatusItems), ['project', 'queue']);
+  const weekly = availableBox(availableRow(catalog(), 'weekly'));
   weekly.checked = true;
   weekly.handlers.change();
-  shownRow(catalog(), 'conductor', 'weekly').children[3].children[0].handlers.click();
+  shownRow(catalog(), 'weekly').children[3].children[0].handlers.click();
   assert.deepEqual(sent.at(-1).items, ['project', 'weekly', 'queue']);
-  assert.equal(shownRow(catalog(), 'conductor', 'project').children[3].children[0].disabled, true);
+  assert.equal(shownRow(catalog(), 'project').children[3].children[0].disabled, true);
 });
 
 test("catalog lists every item regardless of metrics and marks unavailable ones", () => {
   const { run, context, nodes } = harness();
-  context.state.statusItems = ['project', 'context', 'weekly'];
+  context.state.performerStatusItems = ['project', 'context', 'weekly'];
   const catalog = () => nodes.get('status-catalog');
-  const ids = () => shownIds(catalog(), 'conductor');
-  const availability = id => shownRow(catalog(), 'conductor', id).dataset.available;
+  const ids = () => shownIds(catalog());
+  const availability = id => shownRow(catalog(), id).dataset.available;
   run('renderStatusCatalog()');
   const all = run('Object.keys(statusCatalog())');
-  const listed = new Set([...ids(), ...availableIds(catalog(), 'conductor')]);
-  assert.deepEqual([...listed].sort(), [...all].sort(), 'every item stays reachable for the conductor list');
+  const listed = new Set([...ids(), ...availableIds(catalog())]);
+  assert.deepEqual([...listed].sort(), clean(all).sort(), 'every offered item stays reachable');
   assert.deepEqual(ids(), ['project', 'context', 'weekly']);
   assert.equal(availability('context'), 'false');
   assert.equal(availability('weekly'), 'false');
@@ -235,7 +198,7 @@ test("catalog lists every item regardless of metrics and marks unavailable ones"
   assert.deepEqual(ids(), ['project', 'context', 'weekly']);
   assert.equal(availability('context'), 'true');
   assert.equal(availability('weekly'), 'true');
-  assert.deepEqual(clean(context.state.statusItems), ['project', 'context', 'weekly']);
+  assert.deepEqual(clean(context.state.performerStatusItems), ['project', 'context', 'weekly']);
 });
 
 test("native drag inserts before/after target and ignores external drags", () => {
@@ -421,9 +384,8 @@ test("host config and protocol accept the complete catalog and reject malformed 
   assert.equal(parseClientMessage({ type: 'status.reorder', items: ['queue', 'queue'] }), undefined);
   assert.equal(parseClientMessage({ type: 'status.reorder', items: ['bad'] }), undefined);
   assert.deepEqual(parseClientMessage({ type: 'status.reorder', items: [] }).items, []);
-  assert.deepEqual(parseClientMessage({ type: 'status.reorder', items: ['queue'], scope: 'performer' }), { type: 'status.reorder', items: ['queue'], scope: 'performer' });
-  assert.deepEqual(parseClientMessage({ type: 'status.reorder', items: ['queue'], scope: 'conductor' }), { type: 'status.reorder', items: ['queue'] });
-  assert.equal(parseClientMessage({ type: 'status.reorder', items: ['queue'], scope: 'other' }), undefined);
+  // The former scope field is ignored: one list remains (conductor removed 2026-12-20).
+  assert.deepEqual(parseClientMessage({ type: 'status.reorder', items: ['queue'], scope: 'performer' }), { type: 'status.reorder', items: ['queue'] });
   assert.deepEqual(parseClientMessage({ type: 'status.reorder', items: catalog }).items, catalog);
   const manifest = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
   assert.deepEqual([...manifest.contributes.configuration.properties['agentFactory.mainChat.statusItems'].items.enum].sort(), catalog.sort());
@@ -472,8 +434,8 @@ test("the host's performer list has its own defaults until it is saved once", as
   const { resolvePerformerStatusItems } = await importTypeScript("src/core/config/resolver.ts");
   const defaults = ["status", "project", "branch", "elapsed", "context", "fiveHourRemaining", "weeklyRemaining"];
   assert.deepEqual(resolvePerformerStatusItems(undefined), defaults);
-  assert.deepEqual(resolvePerformerStatusItems(["model", "agents", "bad"]), ["model"]);
-  assert.deepEqual(resolvePerformerStatusItems(["agents"]), defaults, "a list of only conductor items falls back to the defaults");
+  assert.deepEqual(resolvePerformerStatusItems(["model", "agents", "bad"]), ["model", "agents"], "owner chats keep the Work-unit item that opens their menu");
+  assert.deepEqual(resolvePerformerStatusItems(["bad"]), defaults, "a list of only unknown items falls back to the defaults");
   assert.deepEqual(resolvePerformerStatusItems([]), []);
   const manifest = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"));
   assert.deepEqual(manifest.contributes.configuration.properties["agentFactory.mainChat.performerStatusItems"].default, defaults);

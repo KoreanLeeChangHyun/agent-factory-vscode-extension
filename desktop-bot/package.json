@@ -10,6 +10,6 @@
     "test": "node --test ../tests/unit/desktop-bot-*.test.mjs"
   },
   "devDependencies": {
-    "electron": "44.9.0"
+    "electron": "45.8.2"
   }
 }

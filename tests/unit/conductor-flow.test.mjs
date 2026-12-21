@@ -61,24 +61,6 @@ test('flow view indexes shared request memberships once and preserves visible pa
   assert.ok(reads <= 3 * (nodes.length + edges.length), 'Membership lookup must not rescan the graph for each request');
 });
 
-test('queue workers stay with their request in input order without rereading every row per request', () => {
-  let reads = 0;
-  const row = (key, payload) => ({ get key() { reads++; return key; }, payload });
-  const rows = [row('conductor:c', { id: 'c', status: 'running' })];
-  for (let i = 0; i < 64; i++) {
-    rows.push(row('worker:w' + i, { id: 'w' + i, requestId: 'q' + i, status: 'running' }));
-    rows.push(row('request:q' + i, { id: 'q' + i, conductorId: 'c', status: 'running' }));
-  }
-  rows.push(row('worker:last', { id: 'last', requestId: 'q0', status: 'completed' }));
-  rows.push(row('worker:orphan', { id: 'orphan', requestId: 'unassigned', status: 'running' }));
-  const graph = build({ rows });
-  const workers = graph.nodes.filter(node => node.kind === 'performer');
-  assert.equal(workers.length, 65);
-  assert.deepEqual(workers.filter(node => node.queueRequestId === 'q0').map(node => node.delegationId), ['w0', 'last']);
-  assert.ok(workers.every(node => node.requests.length === 1 && node.requests[0] === JSON.stringify(['queue-request', node.queueRequestId])));
-  assert.ok(reads <= 6 * rows.length, 'The number of row scans must be independent of the number of requests');
-});
-
 test('session labels appear on the exact conductor and are searchable without renaming queries', () => {
   const source = chat(); source.sessionLabels = { 'main-a': '화면 개발', 'main-a-c1': '런타임' };
   const internal = { ...run('r2', 'm2'), agentId: 'main-a-c1' };
@@ -257,18 +239,6 @@ test("a combined answer's log target follows its recorded source order, independ
   assert.equal(answer.agentId, "main-b");
   assert.equal(answer.runId, "r2");
   assert.equal(answer.requests.length, 2);
-});
-
-test("queue disconnection marks active states unknown while preserving completed evidence and questions", () => {
-  const row = (kind, id, payload) => ({ key: kind + ":" + id, payload: { id, ...payload } });
-  const rows = [row("conductor", "c1", { status: "idle" }), row("request", "q1", { conductorId: "c1", title: "Queue request", status: "delegated" }),
-    row("worker", "w1", { requestId: "q1", status: "running" }), row("worker", "w2", { requestId: "q1", status: "completed", result: { summary: "Done" } }),
-    row("question", "question", { conductor_id: "c1", request_id: "q1", state: "pending", text: "Choose format" })];
-  const graph = build({ rows, disconnected: true });
-  assert.equal(graph.nodes.find(node => node.identity === "w1").status, "unknown");
-  assert.equal(graph.nodes.find(node => node.identity === "w2").status, "completed");
-  assert.equal(graph.nodes.find(node => node.kind === "question").status, "needs-human-decision");
-  assert.equal(graph.nodes.find(node => node.kind === "conductor").attention, true);
 });
 
 test("the conductor screen reports failed live team reads while other screens keep their read policy", async () => {

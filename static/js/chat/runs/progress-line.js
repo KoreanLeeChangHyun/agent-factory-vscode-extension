@@ -5,7 +5,7 @@ globalThis.AgentFactoryChat.progressLine = function (host) {
   "use strict";
 
   const {
-    conducting, localizedText, runElapsed, runStatusLabel, statusBar, t, vscode
+    localizedText, runElapsed, runStatusLabel, statusBar, t, vscode
   } = host;
 
   // Outcomes that need no action stay briefly after a run, then the status line clears; failures and decisions remain.
@@ -32,14 +32,6 @@ globalThis.AgentFactoryChat.progressLine = function (host) {
   function renderRunStatus() {
     // The status bar's status item tells the same run state as this line (single-chat package C).
     host.chatStatusBar.renderStatusBar();
-    // The conversation surface belongs to Router and Output. Managed sessions have their own control-center views.
-    const orchestrating = conducting();
-    document.getElementById("agent-progress").dataset.glyph = orchestrating ? "conductor" : "single";
-    if (host.chatPipelineStatus.render(orchestrating)) {
-      document.querySelector(".composer").classList.remove("is-progressing");
-      stopElapsedTimer();
-      return;
-    }
     const pending = host.state.pendingRequests || [];
     const phase = !host.state.running && pending.length
       ? pending.some(item => item.rejected) ? pending.some(item => item.rejected && !item.retryable) ? "rejected" : "sendFailed"

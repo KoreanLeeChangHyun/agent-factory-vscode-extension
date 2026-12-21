@@ -55,7 +55,7 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
     const { direct, resolver } = state.agentModels || {};
     state.agentModels = { ...(direct ? { direct } : {}), ...(resolver ? { resolver } : {}), ...(request.execution.agentModels || {}) };
     // A conductor chat's direct messages run on the owner (main) settings (Human decision 2026-11-10).
-    if (request.execution.taskMode === "direct" && state.role === "main" && state.conductorChat !== true) {
+    if (request.execution.taskMode === "direct" && state.role === "main" && state.readOnly !== true) {
       const model = request.execution.model;
       if (model) {
         state.agentModels.direct = { model, reasoningEffort: request.execution.reasoningEffort, fast: request.execution.fast === true };
@@ -236,7 +236,7 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
   }
   /** A waiting message of a single chat's running turn can be sent now: the run stops and it goes first. */
   function sendable(item) {
-    return state.running === true && state.conductorChat !== true && state.pendingDecisionRunId == null &&
+    return state.running === true && state.readOnly !== true && state.pendingDecisionRunId == null &&
       item.hostAcknowledged === true && !item.rejected && !isAssigned(item);
   }
   function sendNowKey() { return host.chatShortcuts?.shortcuts.sendNow || ""; }

@@ -4,7 +4,6 @@
   "static/css/base/motion.css @keyframes orbit-spin",
   "static/css/base/motion.css @keyframes run-status-dot-breathe",
   "static/css/base/motion.css @keyframes soft-pulse",
-  "static/css/chat/welcome.css @keyframes af-command-return",
   "static/css/chat/welcome.css @keyframes af-galaxy-spin",
   "static/css/chat/welcome.css @keyframes af-solo-arcs",
   "static/css/chat/welcome.css @keyframes af-solo-orbit",
@@ -14,7 +13,6 @@
  "dots": {
   "static/css/chat/composer.css": 2,
   "static/css/chat/settings.css": 3,
-  "static/css/control/flow.css": 1,
   "static/css/loading-animation-gallery.css": 3
  },
  "buttons": [
@@ -34,7 +32,6 @@
   "static/css/chat/composer.css .icon-button",
   "static/css/chat/composer.css .maestro-button",
   "static/css/chat/composer.css .mode-button",
-  "static/css/chat/composer.css .mode-switch-button",
   "static/css/chat/composer.css .send-button",
   "static/css/chat/composer.css .setting-button",
   "static/css/chat/composer.css .utility-button",
@@ -51,7 +48,6 @@
   "static/css/chat/status.css .af-button",
   "static/css/chat/status.css .maestro-button",
   "static/css/control/flow.css .maestro-button",
-  "static/css/role-pools.css .performer-row-button",
   "static/css/settings-home.css .model-picker-button"
  ],
  "badges": [

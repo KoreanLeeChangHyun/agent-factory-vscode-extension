@@ -7,15 +7,14 @@
 import type * as vscode from "vscode";
 import type { ExecutionMode, AgentRuntimeClient } from "../../../agent-factory/runtime/client/agent-client";
 import type { HostMessage, VariablesSection } from "../../../../protocol/messages";
-import type { AgentModelSetting } from "../../../../common/types/agent-models";
 import type { ChatPanelState, ComposerPreferences, SidebarAgent, ChatPanelsHost } from "../../../../modules/chat-panels/index";
 import type { ChatQueueHost } from "../../../../modules/chat-queue/index";
 import type { ComposerSettings } from "../../../../modules/composer-settings/index";
-import type { ConductorChats } from "../../../../modules/conductor/index";
 import type { DocsAudit, LinkHost } from "../../../../modules/control-center";
 import type { DecisionsHost } from "../../../../modules/decisions/index";
 import type { HelpersHost } from "../../../../modules/helpers";
-import type { OwnerModels, OwnerRoomHost, OwnerSessionActions } from "../../../../modules/owners";
+import type { ArtifactsHost } from "../../../../modules/artifacts";
+import type { OwnerRoomHost } from "../../../../modules/owners";
 import type { GeneralSettingsHost } from "../../../../modules/settings";
 import type { TimelineHost } from "../../../../modules/timeline";
 import type { WorkUnitHost } from "../../../../modules/work-units";
@@ -70,11 +69,9 @@ export interface PanelHost {
   readonly chatPanels: ChatPanelsHost<ManagedPanel>;
   readonly timeline: TimelineHost<ManagedPanel>;
   readonly decisions: DecisionsHost<ManagedPanel, AgentRuntimeClient>;
-  readonly owners: OwnerRoomHost<ManagedPanel, Extract<MessagesTypes.ClientMessage, { type: "chat.send" }>, MessagesTypes.TeamRoomEntry>;
-  readonly ownerModels: OwnerModels<ManagedPanel>;
-  readonly ownerSessions: OwnerSessionActions<ManagedPanel>;
-  readonly conductors: ConductorChats<ManagedPanel>;
+  readonly owners: OwnerRoomHost<ManagedPanel, MessagesTypes.TeamRoomEntry>;
   readonly helpers: HelpersHost<ManagedPanel, AgentRuntimeClient>;
+  readonly artifacts: ArtifactsHost<ManagedPanel>;
   readonly workUnits: WorkUnitHost<ManagedPanel>;
   readonly general: GeneralSettingsHost<ManagedPanel>;
   readonly links: LinkHost<ManagedPanel>;
@@ -108,12 +105,12 @@ export interface PanelHost {
   historyRevision(state: ChatPanelState): number;
   invalidateProjectHistory(state: ChatPanelState): void;
   notifyAgents(): void;
-  isConductorChat(state: ChatPanelState): boolean;
+  /** An old conductor chat (its flow record's role, else its fixed name): it opens as read-only history. */
+  isFormerConductorChat(state: ChatPanelState): boolean;
   openSidebarAgent(state: ChatPanelState, background?: boolean): Promise<void>;
   openControlCenter(state?: ChatPanelState, selection?: { workflowId: string; taskId: string }): Promise<void>;
   openSecretManager(section?: VariablesSection): Promise<void>;
-  openConductor(projectRoot: string): Promise<void>;
-  createDraftChat(projectRoot: string | undefined, designateConductor?: boolean, column?: vscode.ViewColumn): Promise<void>;
+  createDraftChat(projectRoot: string | undefined, column?: vscode.ViewColumn): Promise<void>;
   attach(panel: vscode.WebviewPanel, state: ChatPanelState, runtimeClient?: AgentRuntimeClient): Promise<void>;
   webviewOptions(panelId: string): vscode.WebviewPanelOptions & vscode.WebviewOptions;
   newChatPreferences(role?: "main" | "work" | "verification"): ComposerPreferences;
@@ -121,7 +118,6 @@ export interface PanelHost {
   promptShortcuts(): PromptShortcutStore;
   tabLoading(managed: ManagedPanel): boolean;
   refreshTabLoading(managed: ManagedPanel): void;
-  setTabRole(managed: ManagedPanel, role: "conductor" | "performer"): void;
   /** The view's report that the chat waits (or no longer waits) for the Human's answer. */
   setTabAsking(managed: ManagedPanel, asking: boolean): void;
   /** The tab became active: a finished run counts as seen. */
@@ -144,7 +140,7 @@ export interface PanelHost {
     executionMode?: Parameters<ChatQueueSend>[5], executionModeExplicit?: boolean): Promise<void>;
   sendAgentList(managed: ManagedPanel): Promise<void>;
   scheduleAgentList(managed: ManagedPanel, immediate?: boolean): void;
-  restoreConversationHistory(managed: ManagedPanel, client: AgentRuntimeClient, before?: string, session?: string): Promise<void>;
+  restoreConversationHistory(managed: ManagedPanel, client: AgentRuntimeClient, before?: string): Promise<void>;
   openChildAgent(managed: ManagedPanel, agentId: string, runId?: string): Promise<void>;
 
   // The agent settings the manager converts with the configuration core.
@@ -156,8 +152,6 @@ export interface PanelHost {
   saveComposerPreferences(state: ChatPanelState): Promise<void>;
   performerStatusItems(): StatusItems;
   saveStatusItems(panel: vscode.WebviewPanel, items: StatusItems, setting?: "statusItems" | "performerStatusItems"): Promise<void>;
-  /** The chat's router setting, for a message sent without one. */
-  routerModel(state: ChatPanelState): AgentModelSetting | undefined;
 }
 
 /** The chat queue's send step, whose parameters the manager's sendChat takes. */

@@ -146,19 +146,13 @@ globalThis.AgentFactoryOwnerActivity = function (options) {
     return seconds < 60 ? t("duration.seconds", Math.floor(seconds)) : seconds < 3600 ? t("flow.duration.minutes", Math.floor(seconds / 60))
       : t("flow.duration.hours", Math.round(seconds / 360) / 10);
   }
-  // A soloist chat's session is not an owner: the owner tab does not list it, and the owner window's actions (role, model,
-  // stop, cancel, reset, close, "+") act on a conductor chat's owners only.
-  const soloist = item => item.sessionRole === "soloist";
   const time = value => new Date(typeof value === "number" ? value * 1000 : value || 0).getTime() || 0;
-  // Sessions are listed by their fixed number (A01, A02, …), which the Human uses to address them (2026-11-08, message
-  // 1082973c). Sorts `branches` in place for the caller's other lists. A closed owner session leaves the sessions and waits
-  // in the closed group to be reopened (Human 2026-11-10, message 79079e3b). The owner tab lists owners only: a single
-  // chat's sessions (S001, …) are not the plugin's owners and stay in their own chats (사용자님 2026-12-05, message
-  // 7e505fb8: "담당자 탭에서 단독자 번호 안보이게").
-  function visibleSessions(branches, ownerIds, count) {
-    const order = value => { const match = /^A(\d+)$/.exec(value || ""); return match ? Number(match[1]) : Infinity; };
+  // Owner chats are listed by their number (S001, …), the rest after them in the work tree's order. A former conductor
+  // chat's sessions are history (사용자님 2026-12-20, message 435c57af): they are read in that chat, not listed here.
+  function visibleSessions(branches, count) {
+    const order = value => { const digits = String(value || "").replace(/\D/g, ""); return digits ? Number(digits) : Infinity; };
     branches.sort((a, b) => order(a.item.sessionNumber) - order(b.item.sessionNumber) || 0);
-    return branches.filter(branch => !soloist(branch.item) && !branch.item.sessionClosed && (!ownerIds || ownerIds.includes(branch.item.agentId))).slice(0, count);
+    return branches.filter(branch => branch.item.sessionRole !== "conductor" && !branch.item.sessionClosed).slice(0, count);
   }
-  return { oneLine, lineText, helperWait, arrow, currentActivity, queryOutcome, modelDetails, providerOf, time, helperDuration, soloist, visibleSessions };
+  return { oneLine, lineText, helperWait, arrow, currentActivity, queryOutcome, modelDetails, providerOf, time, helperDuration, visibleSessions };
 };

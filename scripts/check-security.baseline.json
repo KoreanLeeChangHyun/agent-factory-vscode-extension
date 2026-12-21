@@ -10,13 +10,5 @@
  "secrets": {
  },
  "npm-audit": {
-  "@azure/msal-node": {"GHSA-xcx6-jx8p-x3h5":1},
-  "cross-spawn": {"GHSA-ghv9-86vm-4v8m":1,"GHSA-m6qr-m48x-3xhh":1,"GHSA-w3gc-668g-rf8f":1},
-  "dompurify": {"GHSA-c6gr-qvv4-5v3f":1,"GHSA-cg2g-xh64-v4q7":1,"GHSA-hrxw-jjj6-2g2j":1,"GHSA-mrv2-3pqr-j5jr":1,"GHSA-qm7q-q8h9-jg8q":1},
-  "esbuild": {"GHSA-67mh-4wv8-2f99":1},
-  "katex": {"GHSA-238p-pmpm-9mq7":1},
-  "markdown-it": {"GHSA-gfr2-rv44-r23c":1,"GHSA-r7fv-28h4-cvq7":1,"GHSA-vfgh-jcmw-g37q":1},
-  "minimatch": {"GHSA-c859-jr93-m5j4":1,"GHSA-g3hv-75wg-m249":1},
-  "qs": {"GHSA-6pq8-jhm2-2vcw":1}
  }
 }

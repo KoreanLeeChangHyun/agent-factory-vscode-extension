@@ -85,6 +85,59 @@ async function checkDecisionInterview(page) {
   await dock.waitFor({ state: 'visible' });
   assert.notEqual(await dock.locator('.interview-dock-title').textContent(), '답변 필요');
   assert.equal(await dock.locator('.interview-dock-option').count(), 2);
+
+  // An Antigravity (Gemini) chat asks through the marker channel: its print mode returns no answer to a running run
+  // (capability permissions.questions false), so the question arrives with the answer and is answered by the next message.
+  // The host messages below follow a real gemini-4-neon run (2026-12-21): the question, the answer, the run's end and its
+  // open decision. The box must take the answer as it does for Claude and Codex.
+  const antigravityPermissions = { alwaysAllow: false, modes: ['acceptEdits', 'plan', 'auto', 'bypassPermissions'], planReview: true, prompts: false, questions: false,
+    reasons: { questions: 'Antigravity print mode (agy --print) cannot return an answer to a question during the run.' } };
+  await emit({ type: 'host.initialize', panelId: 'gemini', agentId: 'main-gemini', conversationId: 'gemini', role: 'main', model: 'gemini-4-neon', runtimeAvailable: true,
+    capabilities: { submit: capability, send: capability, permissions: antigravityPermissions } });
+  await emit({ type: 'session.bound', agentId: 'main-gemini', conversationId: 'gemini', reset: true });
+  await emit({ type: 'chat.started', id: 'gemini-ask', text: '인터뷰를 해 주세요.', attachments: [], submission: { runId: 'run-gemini', taskMode: 'direct' } });
+  await emit({ type: 'run.state', running: true });
+  await emit({ type: 'interview.question', runId: 'run-gemini', question: { id: 'interview-1-of-2', current: 1, total: 2, text: '이 README 문서의 핵심 독자는 누구인가요?',
+    options: [{ value: '1', label: '사용자 안내서', pros: '빠른 시작', cons: '설계 설명 분리' }, { value: '2', label: '기여자 개요서', pros: '구조 파악', cons: '분량 증가' }],
+    recommendedValue: '1', yesNo: false } });
+  await emit({ type: 'chat.assistant', phase: 'final', runId: 'run-gemini', text: '먼저 핵심 독자를 여쭙습니다.' });
+  await emit({ type: 'run.state', running: false });
+  await emit({ type: 'decision.pending', runId: 'run-gemini' });
+  await dock.waitFor({ state: 'visible' });
+  const geminiOption = dock.locator('.interview-dock-option').first();
+  assert.equal(await dock.locator('.interview-dock-option').count(), 2);
+  assert.equal(await geminiOption.isEnabled(), true, 'The Gemini question takes an answer');
+  assert.equal(await dock.locator('.interview-dock-input').isEnabled(), true);
+  await geminiOption.click();
+  const geminiAnswer = (await sent('chat.send')).at(-1);
+  assert.equal(geminiAnswer.text, '1');
+
+  // The same chat with Goal on (a real gemini-4-neon Goal run, 2026-12-21): agy's request turn becomes commentary, the
+  // Goal turn then pauses without confirming the condition, and the run ends needing the decision. The runtime used to
+  // pass the request turn's marker through as commentary text; it now takes the question out of it
+  // (plugin adapters/antigravity/events.py without_questions), so the commentary below is that recorded run's replay.
+  const goalQuestion = { id: 'interview-1-of-2', current: 1, total: 2, text: '이 README 문서의 주요 독자는 누구인가요?',
+    options: [{ value: '1', label: '빠른 시작 중심', pros: '진입 장벽', cons: '상세 분리' }, { value: '2', label: '개발 가이드 중심', pros: '구조 파악', cons: '분량' }], recommendedValue: '1', yesNo: false };
+  await emit({ type: 'host.initialize', panelId: 'gemini-goal', agentId: 'main-gemini-goal', conversationId: 'gemini-goal', role: 'main', model: 'gemini-4-neon', runtimeAvailable: true,
+    capabilities: { submit: { ...capability, goal: true }, send: { ...capability, goal: true }, permissions: antigravityPermissions } });
+  await emit({ type: 'session.bound', agentId: 'main-gemini-goal', conversationId: 'gemini-goal', reset: true });
+  await emit({ type: 'chat.started', id: 'gemini-goal-ask', text: '인터뷰를 해 주세요.', attachments: [], submission: { runId: 'run-gemini-goal', taskMode: 'direct', goalMode: true } });
+  await emit({ type: 'run.state', running: true });
+  const goal = status => ({ threadId: 'thread-gemini', objective: '인터뷰를 해 주세요.', status, tokensUsed: 0, timeUsedSeconds: 0, tokenBudget: null });
+  await emit({ type: 'goal.updated', goal: goal('active') });
+  await emit({ type: 'chat.assistant', phase: 'commentary', runId: 'run-gemini-goal', text: 'README의 문서 방향을 잡기 위해 총 2개의 질문 중 첫 번째 질문을 드립니다.' });
+  await emit({ type: 'interview.question', runId: 'run-gemini-goal', question: goalQuestion });
+  await emit({ type: 'chat.assistant', phase: 'final', runId: 'run-gemini-goal', text: '2개 질문 중 첫 번째 질문을 드립니다.' });
+  await emit({ type: 'goal.updated', goal: goal('paused') });
+  await emit({ type: 'goal.updated', goal: null, error: 'Antigravity ended the Goal turn without confirming the condition' });
+  await emit({ type: 'run.state', running: false });
+  await emit({ type: 'decision.pending', runId: 'run-gemini-goal' });
+  await dock.waitFor({ state: 'visible' });
+  assert.doesNotMatch(await page.locator('#timeline').innerText(), /agent-factory-interview-question/, 'The raw marker is not shown as text');
+  const goalOption = dock.locator('.interview-dock-option').first();
+  assert.equal(await goalOption.isEnabled(), true, 'The Gemini Goal question takes an answer');
+  await goalOption.click();
+  assert.equal((await sent('chat.send')).at(-1).text, '1');
 }
 
 module.exports = { checkDecisionInterview };

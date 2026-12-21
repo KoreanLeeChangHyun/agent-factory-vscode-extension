@@ -11,7 +11,7 @@ async function checkQueueEdit(page) {
   const sent = type => page.evaluate(kind => window.sentMessages.filter(message => message.type === kind), type);
   await post({ type: 'host.initialize', panelId: 'queue-edit', role: 'main', runtimeAvailable: true, botsEnabled: false, botsAvailable: false, companionAvailable: false, executionMode: 'workspace-write', capabilities: { submit: capability, send: capability } });
   // Background settings refresh keeps the user's selected control, including candidate rows.
-  const modelControl = page.locator('#model-menu button[data-role="main"][data-field="model"]');
+  const modelControl = page.locator('#model-menu button[data-role="direct"][data-field="model"]');
   await page.locator('#model-button').click();
   await modelControl.focus();
   await post({ type: 'capabilities.updated', capabilities: { submit: capability, send: capability } });

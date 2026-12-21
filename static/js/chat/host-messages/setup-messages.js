@@ -80,8 +80,8 @@ globalThis.AgentFactoryChat.setupMessages = function (host) {
         state.agentId = incomingAgentId;
         state.title = message.title;
         state.role = ["main", "work", "verification"].includes(message.role) ? message.role : "main";
-        state.conductorChat = typeof message.conductorChat === "boolean" ? message.conductorChat : undefined;
-        if (typeof state.conductorChat === "boolean") state.orchestrateMode = state.conductorChat;
+        // A former conductor chat is history only (사용자님 2026-12-20, message 435c57af): it is read, never written to.
+        state.readOnly = message.readOnly === true;
         state.verifiedWorkRunId = typeof message.verifiedWorkRunId === "string" ? message.verifiedWorkRunId : undefined;
         state.capturedRun = state.role === "main" ? undefined : normalizeCapturedRun(message.capturedRun, state.agentId);
         document.body.dataset.agentRole = state.role;

@@ -1,6 +1,6 @@
 /**
- * Development-host test bridge for a designated chat, by default the project's conductor chat "지휘자" (Human request
- * 2026-10-17, message 1e9561e3; that chat, formerly "디버그센터", has the conductor's fixed name since 2026-10-20). An agent drops a request file; the bridge makes that chat submit messages through its
+ * Development-host test bridge for a designated chat, by default the owner chat "디버그센터" (Human request 2026-10-17,
+ * message 1e9561e3; the conductor's fixed chat was removed 2026-12-20). An agent drops a request file; the bridge makes that chat submit messages through its
  * own composer, exactly as typed, records every host↔webview message and the related diagnostics in a
  * per-request trace, and keeps a result file with each message's routing, runs and answer.
  * The extension creates it only in ExtensionMode.Development; installed releases never read requests.
@@ -10,10 +10,9 @@ import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "nod
 import { join } from "node:path";
 import type { DiagnosticEvent } from "../../../common/diagnostics";
 import type { ClientMessage, HostMessage } from "../../../protocol/messages";
-import { CONDUCTOR_CHAT_TITLE } from "../../../modules/conductor/index";
 
 export const DEBUG_BRIDGE_DIRECTORY = "debug-bridge";
-export const DEFAULT_DEBUG_CHAT = CONDUCTOR_CHAT_TITLE;
+export const DEFAULT_DEBUG_CHAT = "디버그센터";
 const REQUEST_ID = /^[A-Za-z0-9._-]{1,80}$/;
 export interface DebugBridgeTiming {
   readonly pollMs: number;
@@ -85,7 +84,7 @@ interface Request {
   readonly view?: string;
   /** quota: providers to mark as used up for the automatic provider switch; empty clears the mark. */
   readonly exhausted?: readonly string[];
-  /** send: false settles on the conductor's own answers without waiting for delegated work and its report. */
+  /** send: false settles on the owner's own answers without waiting for delegated work and its report. */
   readonly follow?: boolean;
   readonly authorizationReference?: string;
 }
@@ -104,7 +103,7 @@ interface Session {
   messages: TrackedMessage[]; decisionRunId?: string | null; snapshot?: unknown; idleSince?: number;
   /** Where ask() posts and whose reports it accepts, when not the chat itself (a control center screen). */
   target?: string;
-  /** Answers the chat produced on its own during the test, such as a conductor's report of delegated work. */
+  /** Answers the chat produced on its own during the test, such as an owner's report of delegated work. */
   followUps: { outputId: string; runs: TrackedRun[]; editor?: { status: string; text?: string }; delivery?: "pending" | "ready" }[];
   /** Notices the chat showed during the test, such as an automatic provider switch. */
   notices: { level: string; text: string; at: string }[];
@@ -370,7 +369,7 @@ export class DebugBridge implements DebugTap {
   }
 
   /**
-   * Delegated work the conductor dispatched during this test that is still running or whose report has not been
+   * Delegated work the owner dispatched during this test that is still running or whose report has not been
    * delivered. Checked when the chat is otherwise idle, at most every `delegationPollMs`, and always when idling starts.
    */
   private async delegationPending(session: Session): Promise<boolean> {

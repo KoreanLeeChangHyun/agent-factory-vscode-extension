@@ -269,8 +269,9 @@ async function checkFactoryBot(page) {
   await bot.click();
   await page.locator('#prompt').click();
   assert.equal(await menu.isVisible(), false);
-  // Play's bot conversation is the only message; nothing reaches the work or chat runtime.
-  assert.deepEqual(await page.evaluate(sentBefore => window.sentMessages.slice(sentBefore).map(message => message.type), sentBefore), ['bot.talk'], 'Bot actions send no work requests');
+  // Play's bot conversation is the only message; nothing reaches the work or chat runtime. The page's own diagnostics
+  // (`client.log`, e.g. a slow render under a busy parallel run, 2026-12-21) are no request and depend on timing.
+  assert.deepEqual(await page.evaluate(sentBefore => window.sentMessages.slice(sentBefore).filter(message => message.type !== 'client.log').map(message => message.type), sentBefore), ['bot.talk'], 'Bot actions send no work requests');
   for (const [width, height] of [[360, 400], [360, 700], [795, 700]]) {
     await page.setViewportSize({ width, height });
     await bot.click();
@@ -388,10 +389,16 @@ async function checkFactoryBot(page) {
   await movePointer(0);
   assert.equal(await bot.getAttribute('data-glance'), null, 'Working does not react');
   await emit({ type: 'run.state', running: false });
+  // The bot follows the reduced-motion setting on the media query's change event, which the browser fires at its next
+  // rendering step, not when emulateMedia returns. Under load that step can come after the reads below: the pose was
+  // read as null before and after the rotation (actual null, expected null; 1 of 48 parallel runs, 2026-12-21).
+  // Wait for each change to reach the bot before reading it.
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.waitForFunction(() => !document.querySelector('#factory-bot').dataset.gesture);
   await movePointer(0);
   assert.equal(await bot.getAttribute('data-glance'), null, 'Reduced motion disables glances');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.waitForFunction(() => Boolean(document.querySelector('#factory-bot').dataset.gesture));
   await bot.dispatchEvent('pointerenter');
   const firstGesture = await bot.getAttribute('data-gesture');
   await page.clock.fastForward(8000);

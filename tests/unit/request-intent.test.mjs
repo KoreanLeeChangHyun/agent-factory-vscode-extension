@@ -108,16 +108,6 @@ test('structured option click sends stable answer and binding; ordinary reply ca
   const visit = value => { if (value?.tag === 'button' && value.dataset.answerValue) buttons.push(value); for (const child of value?.children ?? []) visit(child); };
   visit(dock);
   assert.equal(dock.hidden, false);
-  // Human 2026-11-11: another session's tab does not show the interview.
-  let tabShows = false;
-  const hiddenDock = node('section');
-  const other = context.AgentFactoryChat.interview({ state, dock: hiddenDock, tabShows: () => tabShows,
-    indexedTimeline: () => ({ positions: new Map([[event.id, 0]]) }), submit: () => true, renderAll() {}, persist() {} });
-  other.renderInterviewDock();
-  assert.equal(hiddenDock.hidden, true);
-  tabShows = true;
-  other.renderInterviewDock();
-  assert.equal(hiddenDock.hidden, false);
   assert.equal(buttons.length, 2);
   // The main composer never answers an interview; replies come from the box's own input (message 8e5591d1).
   assert.equal(api.pendingIntentAnswer(), undefined);

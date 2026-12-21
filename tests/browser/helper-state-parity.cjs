@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const { installStandaloneFlow } = require('./standalone-flow.cjs');
+const { ownerChats } = require('../support/owner-chats.cjs');
 
 // Helper screens H1 (사용자님's first priority: "작업 트리 상태 불일치"): the same helper records show the same state in the
 // chat's helper dock, the control center's work tree and the flow graph. Each surface reads it through the shared
@@ -72,7 +73,7 @@ exports.checkHelperStateParity = async function (page) {
   await page.locator('[data-flow-focus="session-question-limit"]').fill('10');
   const running = { active: true, ended: false, decisionOpen: false };
   await emitAll(page, [{ type: 'control.center.project', view: 'flow' },
-    { type: 'control.flow.snapshot', chats: [ownerChat], sessionDisplay: { count: 1, agentIds: [OWNER], open: 1 } },
+    { type: 'control.flow.snapshot', chats: ownerChats([ownerChat]), sessionDisplay: { count: 1, agentIds: [OWNER], open: 1 } },
     projectTasks((id, status, judgement) => id === 'finished' ? { status: 'running', judgement: running } : { status, judgement })]);
   await emitAll(page, [projectTasks((id, status, judgement) => ({ status, judgement }))]);
   const tree = Object.fromEntries(await page.locator('.work-owner [data-kind="helper"]').evaluateAll(rows => rows.map(row => {
@@ -104,19 +105,18 @@ exports.checkHelperStateParity = async function (page) {
   await page.keyboard.press('Home');
   assert.equal(await page.evaluate(() => document.activeElement.dataset.treeKey), await items.first().getAttribute('data-tree-key'), 'Home moves from a row\'s button to the first row');
 
-  // A single chat's session is not an owner: the owner tree lists neither it nor its helpers (사용자님 2026-12-05, message
-  // 7e505fb8: "담당자 탭에서 단독자 번호 안보이게"); its helpers keep their states in its own chat's helper dock (step 1).
+  // Every chat is an owner now (사용자님 2026-12-20, message 435c57af): a chat recorded as a single is listed with its
+  // helpers, as its own chat's helper dock lists them (step 1).
   const parentOf = id => id === 'broke' ? 'run-old' : 'run-owner';
-  await emitAll(page, [{ type: 'control.flow.snapshot', chats: [soloChat], sessionDisplay: { count: 1, agentIds: [], open: 0 } },
+  await emitAll(page, [{ type: 'control.flow.snapshot', chats: ownerChats([soloChat]), sessionDisplay: { count: 1, agentIds: [], open: 0 } },
     projectTasks((id, status, judgement) => ({ status, judgement }), parentOf)]);
-  assert.equal(await page.locator('.work-owner').count(), 0, 'The owner tree does not list a single chat session');
-  assert.equal(await page.locator('.work-tree [data-kind="helper"]').count(), 0, 'nor its helpers');
+  assert.equal(await page.locator('.work-owner').count(), 1, 'The owner tree lists a chat recorded as a single');
 
   // 3. The flow graph over the same records.
   await installStandaloneFlow(page);
   await page.goto(new URL('/center?lang=en&view=flow', page.url()).href);
   await emitAll(page, [{ type: 'control.center.project', view: 'flow' },
-    { type: 'control.flow.snapshot', chats: [ownerChat] }, projectTasks((id, status, judgement) => ({ status, judgement }))]);
+    { type: 'control.flow.snapshot', chats: ownerChats([ownerChat]) }, projectTasks((id, status, judgement) => ({ status, judgement }))]);
   const graph = Object.fromEntries(await page.locator('.flow-node[data-kind="performer"]').evaluateAll(nodes => nodes.map(node => {
     const label = node.getAttribute('aria-label');
     return [/helper-(\w+)/.exec(label)[1], label.split(' · ').at(-1)];

@@ -9,7 +9,7 @@ async function checkQueryHistory(page) {
     return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   }, data);
   const at = n => new Date(Date.now() - (10 - n) * 60000).toISOString();
-  const chat = (chatId, agentId, texts) => ({ chatId, title: '지휘자', sessionRole: 'conductor',
+  const chat = (chatId, agentId, texts) => ({ chatId, title: '담당자', sessionRole: 'soloist', agentId,
     routes: texts.map((request, index) => ({ messageId: 'q' + index, producer: 'host', revision: 1, observedAt: at(index), request, agentId, status: 'completed' })),
     outputs: texts.map((request, index) => ({ id: chatId + index, producer: 'host', revision: 1, runs: [{ agentId, runId: agentId + index, messageIds: ['q' + index], request, startedAt: at(index), status: 'completed', final: true, taskMode: 'direct', model: 'gpt-6-astra', text: '답변' }] })) });
   const chats = [chat('chat-a', 'main-a', ['제어 화면 표시 확인.', '제어  화면 표시 확인!', '제어 화면을 변경하지 마세요.']), chat('chat-b', 'main-b', ['제어 화면 표시 확인.'])];

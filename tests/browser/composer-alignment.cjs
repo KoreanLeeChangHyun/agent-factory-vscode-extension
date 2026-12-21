@@ -17,13 +17,13 @@ async function measure(page) {
       promptTextLeft: prompt.getBoundingClientRect().left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth),
       queuePadEnd: getComputedStyle(document.getElementById('pending-queue-toggle')).paddingRight,
       statusText: textStart('#run-status-label'), statusDot: ink('.run-status-pulse'), queue: box('#pending-queue-toggle'), queueText: textStart('#pending-queue-label'),
-      model: box('#model-button'), modelText: textStart('#model-label'), orchestrate: box('#orchestrate-mode-button'), isolation: box('#work-isolation-button'),
+      model: box('#model-button'), modelText: textStart('#model-label'), isolation: box('#work-isolation-button'),
       scroll: box('#auto-scroll-button'), clear: box('#conversation-clear-button'), question: box('#question-button'),
       send: box('#send-button'), actions: box('.composer-actions'),
       // SVG elements have no offsetParent; client rects tell whether they render.
       toggles: [...document.querySelectorAll('.composer-actions-start .toggle-icon')].filter(n => n.getClientRects().length).map(n => { const r = n.getBoundingClientRect(), b = n.closest('button').getBoundingClientRect(); return (r.top + r.bottom) / 2 - (b.top + b.bottom) / 2; }),
       // Visible ink of each toolbar control: text runs and drawn glyph extents (minus each glyph's documented blank).
-      ink: ['model-button', 'orchestrate-mode-button', 'work-isolation-button', 'auto-scroll-button'].map(id => {
+      ink: ['model-button', 'work-isolation-button', 'auto-scroll-button'].map(id => {
         const n = document.getElementById(id); if (!n || !n.getClientRects().length) return null;
         const parts = [];
         const blank = { 'chevron-icon': 14 * 5.15 / 24, 'scroll-state-icon': 16 * 6 / 24, 'toggle-icon': 1 };
@@ -70,16 +70,15 @@ async function checkComposerAlignment(page) {
     if (process.env.AF_ALIGNMENT_PRINT) { console.log(width, JSON.stringify(await require(process.env.AF_ALIGNMENT_PRINT)(page))); continue; }
     const tol = 1;
     // One toolbar row: every control in a row shares one vertical centre.
-    const first = [m.model, m.orchestrate, m.isolation, m.scroll, m.clear, m.question].filter(Boolean);
+    const first = [m.model, m.isolation, m.scroll, m.clear, m.question].filter(Boolean);
     const firstRow = first.filter(c => Math.abs(c.cy - m.model.cy) < 8);
     for (const c of firstRow) assert.ok(Math.abs(c.cy - m.model.cy) <= tol, width + 'px: toolbar centres differ ' + c.cy + ' vs ' + m.model.cy);
     for (const offset of m.toggles) assert.ok(Math.abs(offset) <= tol, width + 'px: switch is ' + offset + 'px off its chip centre');
     // The send group shares the centre of the toolbar's last row (the only row when nothing wraps).
-    const lastRow = Math.max(...[m.model, m.orchestrate, m.isolation, m.scroll, m.clear, m.question].filter(Boolean).map(c => c.cy));
+    const lastRow = Math.max(...[m.model, m.isolation, m.scroll, m.clear, m.question].filter(Boolean).map(c => c.cy));
     assert.ok(Math.abs(m.send.cy - lastRow) <= tol, width + 'px: send centre ' + m.send.cy + ' vs last toolbar row ' + lastRow);
     // Shared left edge: prompt text and model label text start on one line. With a message queued, the status dot
     // starts on the composer's outer border instead (the queue header spans the border).
-    assert.equal(m.statusDot, null, 'The retired run-status strip does not take composer space');
     assert.ok(Math.abs(m.modelText.left - m.promptTextLeft) <= tol + 0.5, width + 'px: model text ' + m.modelText.left + ' vs prompt ' + m.promptTextLeft);
     // Visible gaps: between neighbouring chips on one row, and inside each chip between its parts.
     const chips = m.ink.filter(Boolean);
@@ -90,7 +89,7 @@ async function checkComposerAlignment(page) {
     if (gaps.length > 1) assert.ok(Math.max(...gaps) - Math.min(...gaps) <= 1.5, width + 'px: chip gaps ' + gaps.map(g => g.toFixed(1)));
     const inner = [];
     // The mode pill is one drawn track with no label-to-switch gap.
-    for (const chip of chips) for (let i = 1; i < chip.parts.length; i++) if (!['model-button', 'orchestrate-mode-button'].includes(chip.id)) inner.push(chip.parts[i].l - chip.parts[i - 1].r);
+    for (const chip of chips) for (let i = 1; i < chip.parts.length; i++) if (chip.id !== 'model-button') inner.push(chip.parts[i].l - chip.parts[i - 1].r);
     assert.ok(Math.max(...inner) - Math.min(...inner) <= 1.5, width + 'px: gaps inside chips ' + inner.map(g => g.toFixed(1)));
     // Margins: the send circle ends as far inside the right border as the text starts inside the left border.
     const leftInset = m.promptTextLeft - m.composer.left, rightInset = m.composer.right - m.send.right;
@@ -114,16 +113,14 @@ async function checkComposerTheme(page, artifact) {
       model, reasoning, capabilities: { submit: capability, send: capability }
     } }));
   }, { model, reasoning });
-  // Reproduce the selected reference's non-Astra model and disabled orchestration before exercising both states.
+  // Reproduce the selected reference's non-Astra model before exercising both states.
   await initialize('gpt-5.6-terra', 'medium');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 741, height: 700 });
-  if (await page.locator('#orchestrate-mode-button').getAttribute('data-mode') === 'conductor') await page.locator('#orchestrate-mode-button').click();
   await page.mouse.move(0, 0);
   await page.locator('#prompt').focus();
   if (artifact) await page.locator('.composer').screenshot({ path: path.join(artifact, 'reference-layout.png') });
   await initialize('gpt-6-astra', 'high');
-  if (await page.locator('#orchestrate-mode-button').getAttribute('data-mode') !== 'conductor') await page.locator('#orchestrate-mode-button').click();
   if (await page.locator('#auto-scroll-button').getAttribute('aria-pressed') !== 'true') await page.locator('#auto-scroll-button').click();
   for (const theme of ['dark', 'light']) {
     await page.evaluate(theme => {
@@ -170,7 +167,7 @@ async function checkComposerTheme(page, artifact) {
         };
         const background = luminance(frame.backgroundColor);
         const contrast = color => { const value = luminance(color); return (Math.max(value, background) + .05) / (Math.min(value, background) + .05); };
-        const controls = ['model-button', 'orchestrate-mode-button', 'work-isolation-button', 'auto-scroll-button', 'question-button', 'send-button'].map(id => getComputedStyle(document.getElementById(id)));
+        const controls = ['model-button', 'work-isolation-button', 'auto-scroll-button', 'question-button', 'send-button'].map(id => getComputedStyle(document.getElementById(id)));
         const tokenColor = (token, parent = composer) => {
           const probe = document.createElement('i'); probe.style.color = `var(${token})`; parent.append(probe);
           const value = getComputedStyle(probe).color; probe.remove(); return value;
@@ -186,8 +183,8 @@ async function checkComposerTheme(page, artifact) {
           border: [frame.borderTopColor, tokenColor('--vscode-focusBorder')],
           input: [inputStyle.color, tokenColor('--vscode-input-foreground')],
           placeholder: [getComputedStyle(input, '::placeholder').color, tokenColor('--vscode-input-placeholderForeground')],
-          secondary: [controls[4].backgroundColor, tokenColor('--af-button-background')],
-          secondaryText: [controls[4].color, tokenColor('--af-button-foreground')],
+          secondary: [controls[3].backgroundColor, tokenColor('--af-button-background')],
+          secondaryText: [controls[3].color, tokenColor('--af-button-foreground')],
           send: [controls.at(-1).backgroundColor, tokenColor('--vscode-button-background')],
           sendText: [controls.at(-1).color, tokenColor('--vscode-button-foreground')],
           toggle: [getComputedStyle(selected.querySelector('rect')).fill, controls.at(-1).backgroundColor],
@@ -227,14 +224,6 @@ async function checkComposerTheme(page, artifact) {
   await page.emulateMedia({ forcedColors: 'active' });
   await page.locator('#prompt').focus();
   assert.equal(await page.locator('#prompt').evaluate(node => getComputedStyle(node).outlineStyle), 'none');
-  const focusedBorder = await page.locator('.composer').evaluate(node => getComputedStyle(node).borderTopColor);
-  const toggle = page.locator('#orchestrate-mode-button');
-  await toggle.focus();
-  assert.notEqual(await page.locator('.composer').evaluate(node => getComputedStyle(node).borderTopColor), focusedBorder, 'Forced colours also move focus from the frame to the button');
-  const pressed = await toggle.getAttribute('data-mode');
-  await page.keyboard.press('Space');
-  assert.notEqual(await toggle.getAttribute('data-mode'), pressed, 'Keyboard switching still works in forced colours');
-  assert.equal(await toggle.evaluate(node => getComputedStyle(node).outlineStyle), 'solid');
   if (artifact) await page.locator('.composer').screenshot({ path: path.join(artifact, 'theme-forced-colors.png') });
   await page.emulateMedia({ forcedColors: 'none' });
   await page.locator('#model-button').click();

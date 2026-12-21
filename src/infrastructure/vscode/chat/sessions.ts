@@ -15,9 +15,7 @@ import type { AgentModels } from "../../../common/types/agent-models";
 import type { ExecutionOptions } from "../../../common/types/agent-runtime";
 import { ChatSessionController, providerMigrationMessage, taskExecution, userShellContext, webviewOutputMessage } from "../../../modules/chat";
 import { createDraftChatState, type CapturedAgentRun, type ChatPanelState } from "../../../modules/chat-panels/index";
-import type { LedgerCommand } from "../../../modules/chat-queue/index";
 import { switchNotice, type SwitchedSend } from "../../../modules/composer-settings/index";
-import { pluginRouter, type ConductorRouter } from "../../../modules/conductor/index";
 import type * as MessagesTypes from "../../../protocol/messages";
 import type { AgentRuntimeClient, ChildAgentSession } from "../../agent-factory/runtime/client/agent-client";
 import { createLoadingWebviewPanel } from "../webview-loading";
@@ -27,6 +25,7 @@ import type { PanelHost } from "./panels/panel-host";
 import type { ChatCenters } from "./panels/control-center";
 import { executionModeForPermission } from "../../../common/permission-modes";
 import { panelPermissionMode } from "./permissions/permission-mode";
+import { refreshConversationUsage } from "./commands/conversation-usage";
 
 const hostLog = diagnostics("host.chat");
 
@@ -122,15 +121,12 @@ export class PanelSessions {
         },
         onOutput: (output, change) => {
           void this.host.post(managed.panel, webviewOutputMessage(output, change));
-          this.host.owners.output(managed, output.runs);
-          if (managed.state.projectRoot) this.host.controlCenterWindows().recordFlow(managed.state.projectRoot, managed.state.panelId, managed.state.title, { output }, this.host.conductors.recordedFlowRole(managed.state));
-          this.host.ownerSessions.scheduleSessions(managed);
+          if (managed.state.projectRoot) this.host.controlCenterWindows().recordFlow(managed.state.projectRoot, managed.state.panelId, managed.state.title, { output }, this.flowRole(managed.state));
         },
         onRoute: (route) => {
           void this.host.chatQueue.recordRoutingFailure(managed, route);
           void this.host.post(managed.panel, { type: "chat.route", route });
-          if (managed.state.projectRoot) this.host.controlCenterWindows().recordFlow(managed.state.projectRoot, managed.state.panelId, managed.state.title, { route }, this.host.conductors.recordedFlowRole(managed.state));
-          this.host.ownerSessions.postSessions(managed);
+          if (managed.state.projectRoot) this.host.controlCenterWindows().recordFlow(managed.state.projectRoot, managed.state.panelId, managed.state.title, { route }, this.flowRole(managed.state));
           this.host.refreshTabLoading(managed);
         },
         onAssistantText: (responseText, phase, runId, localization) => {
@@ -140,11 +136,11 @@ export class PanelSessions {
           void this.host.post(managed.panel, { type: "chat.delta", ...delta });
         },
         onInterviewQuestion: (question, runId) => {
-          this.host.general.notifyRun(managed, "decision", `${runId}:${question.id}`);
+          this.host.general.notifyRun(managed, "decision", `${runId}:${question.id}`, { runId, card: "question", ask: "question" });
           void this.host.post(managed.panel, { type: "interview.question", question, runId });
         },
         onPermission: (event, runId) => {
-          if (event.kind === "request") this.host.general.notifyRun(managed, "decision", `${runId}:${event.request.id}`);
+          if (event.kind === "request") this.host.general.notifyRun(managed, "decision", `${runId}:${event.request.id}`, { runId, card: "permission", id: event.request.id, ask: event.request.kind });
           if (event.kind === "mode") managed.permissionMode = event.mode;
           void this.host.post(managed.panel, { type: "permission.event", event, runId });
         },
@@ -185,6 +181,8 @@ export class PanelSessions {
           this.observedStatus.set(managed, observed);
           controllerLog.info("run.status",{ panelId: managed.state.panelId, agentId: managed.state.agentId, runId: managed.controller?.runId, status });
           if (managed.state.projectRoot && runStatus.settled.includes(status)) this.host.centers.current?.documentsChanged(managed.state.projectRoot);
+          // The ended run's tokens and cost (design-main-chat 32.4).
+          if (runStatus.settled.includes(status)) void refreshConversationUsage(this.host, managed);
           if ((status === "completed" || status === "failed") && managed.controller?.runId) this.host.general.notifyRun(managed, status, managed.controller.runId);
           if (status === "completed" || status === "failed") {
             managed.botContext = status;
@@ -200,38 +198,10 @@ export class PanelSessions {
         }
       }, managed.state.agentId, {
         maxSessions: (managed.state.role ?? "main") === "main" ? this.host.concurrentSessions() : 1,
-        conductorChat: (managed.state.role ?? "main") === "main" && this.host.isConductorChat(managed.state),
-        sessionLabel: agentId => managed.state.projectRoot
-          ? this.host.controlCenterWindows().sessionLabel(managed.state.projectRoot, managed.state.panelId, agentId) : undefined,
-        sessionIdentity: agentId => managed.state.projectRoot
-          ? this.host.controlCenterWindows().sessionIdentity(managed.state.projectRoot, managed.state.panelId, agentId) : undefined,
-        sessionOwners: () => managed.state.projectRoot
-          ? this.host.controlCenterWindows().sessionIdentities(managed.state.projectRoot, managed.state.panelId) : [],
-        sessionClosed: agentId => Boolean(managed.state.projectRoot)
-          && this.host.controlCenterWindows().sessionClosed(managed.state.projectRoot!, managed.state.panelId, agentId),
-        // "숨긴 담당자" (Human 2026-11-25, message c405bef5): the owner window's saved owner count, read at each decision.
-        sessionHidden: agentId => Boolean(managed.state.projectRoot)
-          && this.host.controlCenterWindows().sessionHidden(managed.state.projectRoot!, agentId),
-        sessionsFull: () => Boolean(managed.state.projectRoot) && this.host.controlCenterWindows().sessionsFull(managed.state.projectRoot!),
-        // The plugin numbers an owner before its first message is delivered, so the owner is told its number (unit E9).
-        numberSession: agentId => managed.state.projectRoot
-          ? this.host.controlCenterWindows().numberOwner(managed.state.projectRoot, managed.state.panelId, agentId) : Promise.resolve(undefined),
-        sessionStarted: agentId => !managed.state.projectRoot
-          || this.host.controlCenterWindows().sessionStarted(managed.state.projectRoot, managed.state.panelId, agentId),
-        sessionWorkIsolation: agentId => this.host.workUnits.sessionWorkIsolation()[agentId],
-        // The owner window's per-owner model (Human 2026-11-18, messages fa92db87 and f5f79959).
-        sessionModel: agentId => this.host.ownerModels.ownerSessionModel(managed, agentId),
-        sessionModelReset: agentId => { void this.host.ownerModels.resetOwnerModel(managed, agentId, "owner", "provider-moved"); },
-        refreshSessionLabels: () => managed.state.projectRoot
-          ? this.host.controlCenterWindows().refreshOwners(managed.state.projectRoot) : Promise.resolve(),
         ...((managed.state.role ?? "main") === "main" ? { migrateSession: (agentId: string, model: string, reasoningEffort: ExecutionOptions["reasoningEffort"]) =>
           this.migrateChatSession(managed, connection.client, agentId, model, reasoningEffort) } : {}),
         ...((managed.state.role ?? "main") === "main" ? { sessionProvider: async (agentId: string) =>
-          (await connection.client.capabilities(agentId, undefined))?.send.sessionProvider } : {}),
-        // The plugin routes the conductor chat's messages and logs the decision (unit E8, `conductor_queue.py route`).
-        ...((managed.state.role ?? "main") === "main" && ledgerCommand(connection.client) ? {
-          router: this.chatRouter(managed, ledgerCommand(connection.client)!), chatId: managed.state.panelId,
-          secureInput: (messageId: string) => this.secureInputIds(managed).includes(messageId) } : {})
+          (await connection.client.capabilities(agentId, undefined))?.send.sessionProvider } : {})
       });
     }
   }
@@ -512,10 +482,6 @@ export class PanelSessions {
       goalObjective,
       ...(execution.conversationTarget ? { conversationTarget: execution.conversationTarget } : {}),
       ...((managed.state.role ?? "main") === "main" && execution.sessionTarget ? { sessionTarget: execution.sessionTarget } : {}),
-      ...((managed.state.role ?? "main") === "main" && execution.sessionTarget && execution.interviewTarget === true ? { interviewTarget: true as const } : {}),
-      ...((managed.state.role ?? "main") === "main" && execution.sessionTarget && execution.mentionGroup?.length ? { mentionGroup: execution.mentionGroup } : {}),
-      ...((managed.state.role ?? "main") === "main" && execution.sessionTarget && execution.everyone === true ? { everyone: true as const } : {}),
-      ...((managed.state.role ?? "main") === "main" && execution.newSession === true ? { newSession: true as const } : {}),
       ...(execution.shellResults?.length ? { shellContext: userShellContext(execution.shellResults) } : {}),
       ...(providerSwitch.length ? { providerSwitch } : {}),
       ...((managed.state.role ?? "main") !== "main" ? { actor: "human" as const } : {}),
@@ -530,13 +496,11 @@ export class PanelSessions {
   public async migrateChatSession(managed: ManagedPanel, client: AgentRuntimeClient, agentId: string, model: string,
     reasoningEffort: ExecutionOptions["reasoningEffort"]): Promise<void> {
     if (!client.migrateSession) throw new Error(localize("session.migrate.unavailable"));
-    const root = managed.state.projectRoot;
-    const number = root ? this.host.controlCenterWindows().sessionIdentities(root, managed.state.panelId).find(item => item.agentId === agentId)?.number : undefined;
     hostLog.info("session.migrate.started", { panelId: managed.state.panelId, agentId, model });
     const moved = await client.migrateSession(agentId, model, reasoningEffort, `chat:${managed.state.panelId}:model:${new Date().toISOString()}`);
     hostLog.info("session.migrate.prepared", { panelId: managed.state.panelId, agentId, from: moved.fromProvider, to: moved.toProvider, turns: moved.turns });
     await this.host.post(managed.panel, { type: "host.notice", level: "info",
-      text: localize(number ? "session.migrate.done.owner" : "session.migrate.done", number ?? "", moved.fromProvider, moved.toProvider, moved.turns) });
+      text: localize("session.migrate.done", "", moved.fromProvider, moved.toProvider, moved.turns) });
     if (agentId === managed.state.agentId) {
       const capabilities = await client.capabilities(agentId, model).catch(() => undefined);
       if (capabilities && !managed.disposed) await this.host.post(managed.panel, { type: "capabilities.updated", capabilities });
@@ -707,23 +671,10 @@ export class PanelSessions {
     });
   }
 
-  /**
-   * The plugin router of one chat (unit E8). A message's router model is its own `agentModels.router`; one sent without
-   * it uses the chat's router setting and the chat's model, as the composer shows them.
-   */
-  private chatRouter(managed: ManagedPanel, command: LedgerCommand): ConductorRouter {
-    const router = pluginRouter(command);
-    return {
-      route: (primary, chatId, message, state) => {
-        const execution = message.execution;
-        const chosen = execution.agentModels?.router ?? this.host.routerModel(managed.state);
-        const model = chosen?.model ? chosen : { model: execution.model ?? managed.state.model, reasoningEffort: execution.model ? execution.reasoningEffort : managed.state.reasoning,
-          fast: execution.model ? execution.fast : managed.state.fastMode };
-        return router.route(primary, chatId, { ...message, execution: { ...execution, agentModels: { ...execution.agentModels, router: model } } }, state);
-      },
-      reroute: (primary, chatId, state) => router.reroute(primary, chatId, state),
-      target: (primary, chatId, request) => router.target(primary, chatId, request)
-    };
+  /** The owner window's record role of a chat: an owner chat, a helper's own chat, or an old conductor chat kept as it was. */
+  private flowRole(state: ChatPanelState): "conductor" | "soloist" | "performer" {
+    if ((state.role ?? "main") !== "main") return "performer";
+    return this.host.isFormerConductorChat(state) ? "conductor" : "soloist";
   }
 
   /** Only screen-presentation IDs live here, never an additional copy of the original text. */
@@ -740,12 +691,6 @@ export class PanelSessions {
     this.secureInputWrite = write.catch(() => undefined);
     return write;
   }
-}
-
-/** The plugin's `conductor_queue.py` command of a runtime client that has one (unit E11), for the plugin router. */
-export function ledgerCommand(client: AgentRuntimeClient): LedgerCommand | undefined {
-  const command = (client as { queueCommand?: LedgerCommand }).queueCommand;
-  return command && (args => command.call(client, args));
 }
 
 /** The run's state a helper window shows at its top: the recorded status and the plugin's judgement (helper screens L7). */

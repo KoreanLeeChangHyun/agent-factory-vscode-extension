@@ -4,24 +4,24 @@
  * is a module; this file connects each to the manager's panels, runtime connection and editor operations (`PanelHost`).
  */
 import * as vscode from "vscode";
-import { describeError, diagnostics } from "../../../../common/diagnostics";
+import { diagnostics } from "../../../../common/diagnostics";
 import { localize } from "../../../../common/localization";
 import type * as SudoBrokerTypes from "../../brokers/sudo-broker";
 import type * as MessagesTypes from "../../../../protocol/messages";
 import type { HostMessage } from "../../../../protocol/messages";
 import { ChatQueueHost } from "../../../../modules/chat-queue/index";
-import { ChatPanelsHost, createDraftChatState, DELETED_PANELS_KEY, type ChatPanelState } from "../../../../modules/chat-panels/index";
-import { isInternalMainSession, type ConversationFlow } from "../../../../modules/chat";
+import { ChatPanelsHost, createDraftChatState, type ChatPanelState } from "../../../../modules/chat-panels/index";
+import { isInternalMainSession } from "../../../../modules/chat";
 import { ComposerSettings, type RoleDefaults } from "../../../../modules/composer-settings/index";
-import { ConductorChats } from "../../../../modules/conductor/index";
 import { DocsAudit, LINK_ATTACHMENTS_PREFIX, LinkHost, type LinkAttachment } from "../../../../modules/control-center";
 import { DecisionsHost } from "../../../../modules/decisions/index";
 import { HelpersHost } from "../../../../modules/helpers";
-import { OwnerModels, OwnerRoomHost, OwnerSessionActions } from "../../../../modules/owners";
+import { ArtifactsHost } from "../../../../modules/artifacts";
+import { ArchifyEditor } from "../../windows/archify-editor";
+import { OwnerRoomHost, startedOwners } from "../../../../modules/owners";
 import { GeneralSettingsHost } from "../../../../modules/settings";
 import { TimelineHost } from "../../../../modules/timeline";
 import { WorkUnitHost } from "../../../../modules/work-units";
-import { isProviderDetected } from "../../../agent-factory/providers/setup/detection";
 import { modelSelectionCatalog } from "../../../agent-factory/providers/models/model-catalog";
 import type { AgentRuntimeClient } from "../../../agent-factory/runtime/client/agent-client";
 import { readAgentDefaults } from "../../settings/agent-settings-store";
@@ -29,14 +29,14 @@ import { SudoBroker } from "../../brokers/sudo-broker";
 import { CONTROL_CENTER_VIEW_TYPE } from "../../windows/control-center-window";
 import { createLoadingWebviewPanel } from "../../webview-loading";
 import { ProviderHub } from "../provider-hub";
-import { ledgerCommand } from "../sessions";
-import { modelProvider, type ManagedPanel } from "./managed-panel";
+import type { ManagedPanel } from "./managed-panel";
 import type { PanelHost } from "./panel-host";
 import type { ChatCenters } from "./control-center";
 import type { PanelSessions } from "../sessions";
 import { ChatPanelTabs } from "./tabs";
 import { chatDebugHost } from "../../debug/chat-debug-host";
 import type { DebugBridgeHost } from "../../debug/debug-bridge";
+import { refreshConversationUsage } from "../commands/conversation-usage";
 
 const hostLog = diagnostics("host.chat");
 
@@ -162,168 +162,16 @@ export function workUnits(host: FeaturesHost): WorkUnitHost<ManagedPanel> {
   });
 }
 
-/** A conductor chat's owners' room, reservations, "@전체" copies and owners starting owners (modules/owners host.ts). */
-export function ownerRoom(host: FeaturesHost): OwnerRoomHost<ManagedPanel, Extract<MessagesTypes.ClientMessage, { type: "chat.send" }>, MessagesTypes.TeamRoomEntry> {
+/** Owners' one-to-one conversations and the Human's `@이름` mention of another owner (modules/owners host.ts). */
+export function ownerRoom(host: FeaturesHost): OwnerRoomHost<ManagedPanel, MessagesTypes.TeamRoomEntry> {
   return new OwnerRoomHost({
-    panels: () => host.panels.values(),
-    conductor: managed => host.conductors.flowSessionRole(managed.state) === "conductor",
-    single: managed => host.conductors.flowSessionRole(managed.state) === "soloist",
+    owner: managed => (managed.state.role ?? "main") === "main" && !host.isFormerConductorChat(managed.state),
     chatNames: managed => Object.fromEntries([...host.savedAgents(), ...[...host.panels.values()].map(item => item.state)]
-      .filter(state => state.agentId && state.title && host.sameProject(state, managed.state)).map(state => [state.agentId!, state.title])),
+      .filter(state => state.agentId && state.title && (state.role ?? "main") === "main" && !host.isFormerConductorChat(state) && host.sameProject(state, managed.state))
+      .map(state => [state.agentId!, state.title])),
     team: async managed => { const connection = await host.connectPanelRuntime(managed); return connection.available ? connection.client : undefined; },
     post: (managed, message) => host.post(managed.panel, message),
-    controller: managed => managed.controller,
-    ensureController: managed => host.ensureController(managed),
-    identities: (root, panelId) => host.controlCenterWindows().sessionIdentities(root, panelId),
-    ownerNumber: (root, panelId, agentId) => host.controlCenterWindows().sessionIdentity(root, panelId, agentId)?.number,
-    sameProject: (managed, projectRoot) => host.sameProject(managed.state, { projectRoot } as ChatPanelState),
-    ownersChanged: root => host.controlCenterWindows().ownersChanged(root),
-    postSessions: managed => host.ownerSessions.postSessions(managed),
-    repostStarted: async (managed, id) => {
-      const previous = managed.startedMessages?.find(item => item.id === id);
-      if (previous) await host.post(managed.panel, previous);
-      return Boolean(previous);
-    },
-    pendingMessage: (managed, id) => Boolean(managed.pendingMessageIds?.has(id) || host.chatQueue.outbox(managed)?.get(id)),
-    accepted: async (managed, message) => {
-      const event: Extract<HostMessage, { type: "chat.started" }> = { type: "chat.started", id: message.id, text: message.text, attachments: [],
-        submission: { taskMode: message.execution.taskMode ?? "direct", businessMode: message.execution.businessMode ?? "normal", goal: false } };
-      (managed.startedMessages ??= []).push(event);
-      const outbox = host.chatQueue.outbox(managed);
-      try {
-        await outbox?.enqueue(message, managed.executionMode ?? host.defaultExecutionMode(), Boolean(managed.executionModeExplicit),
-          { agentId: managed.state.agentId, conversationId: managed.state.conversationId });
-        await outbox?.started(event);
-      } catch (error) { hostLog.error("queue.ack.persist.failed", { error: describeError(error) }); }
-      hostLog.info("owners.everyone.delivered", { panelId: managed.state.panelId, agentId: message.execution.sessionTarget, id: message.id });
-      await host.post(managed.panel, event);
-    }
-  });
-}
-
-/** Whether the Human deleted the chat. */
-function deletedPanel(host: FeaturesHost, id: string): boolean {
-  return host.deletedPanels.has(id) || Boolean(host.context.workspaceState?.get<readonly string[]>(DELETED_PANELS_KEY)?.includes(id));
-}
-
-/** The project's conductor chat as this window shows it (modules/conductor chats.ts); the plugin decides which it is. */
-export function conductors(host: FeaturesHost): ConductorChats<ManagedPanel> {
-  return new ConductorChats<ManagedPanel>({
-    panel: id => host.panels.get(id),
-    panels: () => host.panels.values(),
-    savedAgents: () => host.savedAgents(),
-    deleted: id => deletedPanel(host, id),
-    deletedIds: () => [...new Set([...host.deletedPanels, ...host.context.workspaceState?.get<readonly string[]>(DELETED_PANELS_KEY) ?? []])],
-    removed: state => host.removedChat(state),
-    binding: state => host.restoreProjectBinding(state),
-    sameProject: (left, right) => host.sameProject(left, right),
-    workspaceRoot,
-    remember: state => host.rememberAgent(state),
-    open: (state, background) => host.openSidebarAgent(state, background),
-    openConductor: root => host.openConductor(root),
-    draft: () => createDraftChatState(host.newChatPreferences()),
-    closeRestoredTabs: async state => {
-      const restored = host.tabs.restoredTabsOf(state);
-      if (restored.length) await vscode.window.tabGroups.close(restored, true);
-    },
-    close: managed => managed.panel.dispose(),
-    reveal: managed => managed.panel.reveal(undefined, false),
-    retitle: (managed, title) => { managed.panel.title = title; },
-    render: async (managed, role) => { managed.panel.webview.html = await host.templates.render(managed.panel.webview, "chat.html", { initialRole: role }); },
-    busy: managed => host.panelActivity(managed),
-    loading: managed => host.tabLoading(managed),
-    setTabRole: (managed, role) => host.setTabRole(managed, role),
-    designation: {
-      command: async root => { const connection = await host.connectRuntime(root); return connection.available ? ledgerCommand(connection.client) : undefined; },
-      kept: () => host.context.workspaceState
-    },
-    sessionModel: async (root, agentId) => {
-      const connection = await host.connectRuntime(root).catch(() => ({ available: false as const }));
-      return connection.available ? connection.client.listSessions().then(list => list.find(session => session.agentId === agentId)?.model, () => undefined) : undefined;
-    },
-    sessionExists: async (root, agentId) => {
-      const connection = await host.connectRuntime(root).catch(() => ({ available: false as const }));
-      return connection.available ? connection.client.listSessions().then(list => list.some(session => session.agentId === agentId), () => undefined) : undefined;
-    },
-    flows: root => {
-      // The owner window's flow records of the project: its live store once open, else the saved global state.
-      if (host.centers.current) return host.centers.current.flowRecords(root);
-      const saved = host.context.globalState?.get<Record<string, readonly ConversationFlow[]>>("agentFactory.controlCenter.messageFlows")?.[root];
-      return Array.isArray(saved) ? saved : [];
-    },
-    showDemoted: (root, ids, title) => host.controlCenterWindows().showDemotedConductors(root, ids, title),
-    renameFlow: (root, chatId, title, role) => host.centers.current?.renameFlowChat(root, chatId, title, role),
-    active: () => host.findActivePanel(),
-    isActive: managed => managed.panel.active,
-    setContext: (key, value) => { void vscode.commands?.executeCommand("setContext", key, value); },
-    inform: text => Promise.resolve(vscode.window.showInformationMessage(text)),
-    changed: () => host.notifyAgents(),
-    started: () => { host.startupHandled = true; },
-    disposed: () => host.disposed
-  });
-}
-
-/** The owners' models and the owner window's marks of each conductor chat (modules/owners session-models.ts). */
-export function ownerModels(host: FeaturesHost): OwnerModels<ManagedPanel> {
-  return new OwnerModels<ManagedPanel>({
-    panels: () => host.panels.values(),
-    savedAgents: () => host.savedAgents(),
-    binding: state => host.restoreProjectBinding(state),
-    removed: state => host.removedChat(state),
-    conductor: state => host.conductors.flowSessionRole(state) === "conductor",
-    remember: state => host.rememberAgent(state),
-    post: (managed, message) => host.post(managed.panel, message),
-    center: () => host.controlCenterWindows(),
-    reservations: managed => host.owners.reservations(managed),
-    compacting: managed => host.ownerSessions.compacting(managed),
-    providerModels: () => host.providers.providerModels(),
-    providerOf: model => modelProvider(model),
-    detected: provider => isProviderDetected(provider as Parameters<typeof isProviderDetected>[0]),
-    exhausted: root => host.composerSettings.exhausted(root),
-    push: (root, key, value) => { void host.composerSettings.push(root, key, value); }
-  });
-}
-
-/** A conductor chat's owner sessions: tabs, add, close, reset, compact and the owner window's requests (modules/owners session-actions.ts). */
-export function ownerSessions(host: FeaturesHost): OwnerSessionActions<ManagedPanel> {
-  return new OwnerSessionActions<ManagedPanel>({
-    panels: () => host.panels.values(),
-    savedAgents: () => host.savedAgents(),
-    binding: state => host.restoreProjectBinding(state),
-    removed: state => host.removedChat(state),
-    deleting: panelId => host.deletingPanels.has(panelId),
-    open: (state, background) => host.openSidebarAgent(state, background),
-    conductor: state => host.conductors.flowSessionRole(state) === "conductor",
-    center: () => host.controlCenterWindows(),
-    dispatch: (managed, message) => host.handleMessage(managed, message),
-    // The replies are protocol HostMessage members of the same shape.
-    post: (managed, message) => host.post(managed.panel, message as HostMessage),
-    reveal: managed => managed.panel.reveal(undefined, false),
-    ensureController: managed => host.ensureController(managed),
-    remember: state => host.rememberAgent(state),
-    conversationOf: async (managed, agentId) => {
-      const connection = await host.connectPanelRuntime(managed);
-      return connection.available ? await connection.client.sessionConversationId?.(agentId).catch(() => undefined) : undefined;
-    },
-    rescope: async (managed, before, after) => { await host.chatQueue.outbox(managed)?.rescope(before, after); },
-    cancelQuery: (managed, messageId) => host.chatQueue.cancelQuery(managed, messageId),
-    setModel: (managed, request) => host.ownerModels.setOwnerModel(managed, request.agentId, request.role ?? "owner", request.model, request.reasoningEffort),
-    requestRoom: managed => host.owners.requestRoom(managed),
-    confirm: (text, detail, ...actions) => Promise.resolve(vscode.window.showWarningMessage(text, { modal: true, detail }, ...actions)),
-    pick: async (placeHolder, items) => (await vscode.window.showQuickPick(items.map(item => ({ label: item.label, description: item.description, item })), { placeHolder }))?.item.value,
-    // A detached owner keeps its session: its single chat opens on it, with the model it ran on (사용자님 2026-12-05).
-    openSingle: (projectRoot, agentId, title, model) => host.openSidebarAgent({ ...createDraftChatState(host.newChatPreferences("main")), agentId, role: "main",
-      projectRoot, title, ...(model?.model ? { model: model.model } : {}), ...(model?.reasoningEffort ? { reasoning: model.reasoningEffort } : {}) }),
-    restoreHistory: async managed => {
-      const connection = await host.connectPanelRuntime(managed);
-      if (connection.available) await host.restoreConversationHistory(managed, connection.client);
-    },
-    sessionRuns: async (managed, agentId) => {
-      const connection = await host.connectPanelRuntime(managed);
-      if (!connection.available || !connection.client.history) return [];
-      return [...new Set((await connection.client.history(agentId, { limit: 200 })).messages.map(message => message.runId))];
-    },
-    closePanel: managed => managed.panel.dispose()
+    delivered: (projectRoot, agentId) => host.helpers.collectQueued(projectRoot, [agentId])
   });
 }
 
@@ -348,8 +196,43 @@ export function helpers(host: FeaturesHost): HelpersHost<ManagedPanel, AgentRunt
     changed: () => host.notifyAgents(),
     quotaHandoff: (managed, flow) => host.sessions.quotaHandoff(managed, flow),
     providerSwitch: managed => host.sessions.providerSwitch(managed, { model: managed.state.model, reasoningEffort: managed.state.reasoning }),
-    reservationStarts: (root, outcome) => host.owners.reservationOutcome(root, outcome),
-    notifyHelper: (managed, change) => host.general.notifyHelper(managed, change.kind, change.helper)
+    reservationStarts: (_root, outcome) => startedOwners(outcome),
+    notifyHelper: (managed, change) => {
+      if (change.kind === "request") host.general.notifyHelper(managed, "decision", change.helper, change.request);
+      else host.general.notifyHelper(managed, change.kind, change.helper);
+      // A helper that ended or asked changes the conversation's total (design-main-chat 32.4).
+      void refreshConversationUsage(host, managed);
+    }
+  });
+}
+
+/** Artifacts beside the chat and the project artifact list (modules/artifacts, design-main-chat 33). */
+export function artifacts(host: FeaturesHost): ArtifactsHost<ManagedPanel> {
+  return new ArtifactsHost<ManagedPanel>({
+    panels: () => host.panels.values(),
+    agentOf: managed => managed.state.agentId,
+    projectOf: managed => managed.state.projectRoot,
+    disposed: managed => Boolean(managed.disposed),
+    post: (managed, message) => host.post(managed.panel, message),
+    connect: async managed => {
+      const connection = await host.connectPanelRuntime(managed);
+      const projectRoot = managed.state.projectRoot ?? (connection.available ? connection.projectRoot : undefined);
+      if (!connection.available || !projectRoot) return undefined;
+      const { client } = connection;
+      if (!client.artifacts || !client.runtimeRoot) return undefined;
+      return { projectRoot, client: { command: arguments_ => client.artifacts!(arguments_), runtimeRoot: () => client.runtimeRoot!() } };
+    },
+    diagram: async text => {
+      if (!vscode.workspace.isTrusted) throw new Error(localize("docs.untrusted"));
+      if (!ArchifyEditor.renderer) throw new Error("Archify renderer unavailable");
+      return ArchifyEditor.renderer.preview(text);
+    },
+    saveDialog: async (name, extension) => (await vscode.window.showSaveDialog({
+      defaultUri: vscode.Uri.file(`${workspaceRoot() ?? ""}/${name}`), filters: { [extension.toUpperCase()]: [extension] }
+    }))?.fsPath,
+    open: async path => { await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(path), { preview: false }); },
+    browser: async path => { await vscode.env.openExternal(vscode.Uri.file(path)); },
+    reveal: managed => managed.panel.reveal(undefined, true)
   });
 }
 
@@ -363,8 +246,6 @@ export function chatPanels(host: FeaturesHost): ChatPanelsHost<ManagedPanel> {
     connectPanel: panel => host.connectPanelRuntime(panel),
     running: panel => host.tabLoading(panel),
     busy: panel => host.panelActivity(panel),
-    listed: state => !host.isConductorChat(state) || host.conductors.enabled(state.projectRoot),
-    pinned: state => host.isConductorChat(state),
     internalSession: (agentId, known) => isInternalMainSession(agentId, known),
     agentDeleted: (client, state) => { host.helpers.forget(client as AgentRuntimeClient); host.invalidateProjectHistory(state); },
     projectTasksChanged: async selected => {
@@ -499,7 +380,7 @@ export function debugHost(host: FeaturesHost): DebugBridgeHost {
     simulateExhausted: providers => host.composerSettings.simulate(providers),
     settled: () => host.chatPanels.chats.settled(),
     forgetProject: (root, ids, saved) => host.chatPanels.chats.forgetProject(root, ids, saved),
-    newChat: root => host.createDraftChat(root, true, vscode.ViewColumn.One),
+    newChat: root => host.createDraftChat(root, vscode.ViewColumn.One),
     forgetRuntime: (connection, root) => {
       host.helpers.forget(connection.client);
       host.invalidateProjectHistory({ projectRoot: root } as ChatPanelState);

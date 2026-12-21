@@ -8,9 +8,9 @@ globalThis.AgentFactoryChat.timeline = function (host) {
 
   // Made before chat.js's `state`: what exists then is read now, the rest once chat.js has made it (`connect`).
   const { vscode, persist, uiLocale, t, localizedText, assistantDisplayText, chatSyntax, chatMarkdown, timeline, chatTerminal, chatActivityRows, emptyState, readerOwnsScroll, followingLatest, captureAnchor, keepAnchor, updateAutoScrollControl, renderRunStatus, updateSendButton, updateRunControls, updateModeControls, createModeIcon, createId } = host;
-  let state, chatNavigation, chatStatusBar, chatTaskFlow, sizedMessages, messageSizes, chatAttachments, chatSecureInput, chatPendingQueue, chatActivities, chatInterview, chatSessionTabs, chatSessionMentions, chatUserShell, chatOutputPresenter, chatConductorUi, chatComposer;
+  let state, chatNavigation, chatStatusBar, chatTaskFlow, sizedMessages, messageSizes, chatAttachments, chatSecureInput, chatPendingQueue, chatActivities, chatInterview, chatOwnerMentions, chatUserShell, chatOutputPresenter, chatComposer;
   function connect() {
-    ({ state, chatNavigation, chatStatusBar, chatTaskFlow, sizedMessages, messageSizes, chatAttachments, chatSecureInput, chatPendingQueue, chatActivities, chatInterview, chatSessionTabs, chatSessionMentions, chatUserShell, chatOutputPresenter, chatConductorUi, chatComposer } = host);
+    ({ state, chatNavigation, chatStatusBar, chatTaskFlow, sizedMessages, messageSizes, chatAttachments, chatSecureInput, chatPendingQueue, chatActivities, chatInterview, chatOwnerMentions, chatUserShell, chatOutputPresenter, chatComposer } = host);
     entries.connect();
   }
   let timelineRenderFrame;
@@ -75,7 +75,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
   // reader's place.
   const chatWindow = globalThis.AgentFactoryChat.timelineWindow({ timeline, emptyState, vscode, view: host, messageElements, followingLatest,
     hasTranscriptSelection, renderTimeline, scheduleTimelineRender, projectedEvents,
-    get state() { return state; }, get chatSessionTabs() { return chatSessionTabs; } });
+    get state() { return state; } });
 
   function secureMessage(event) {
     return event.secureInput === true || state.secureMessageIds.includes(event.id);
@@ -98,7 +98,6 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     updateSendButton();
     updateRunControls();
     updateModeControls();
-    chatConductorUi.render?.();
     chatNavigation.updateQuestionControl();
   }
 
@@ -114,15 +113,14 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     return version;
   }
 
-  // A helper is named after the owner session that started it: A04-1 is A04's first helper (Human 2026-11-10, proposal
-  // "보조자 호출 표시"). The owner and number come from the loop's own record; the host numbers them for every screen, and
-  // every screen names them with one rule (shared/components/state-mark.js helperName; helper screens L5).
+  // A helper is numbered within the owner that started it (Human 2026-11-10, proposal "보조자 호출 표시"). The owner and
+  // number come from the loop's own record; the host numbers them for every screen, and every screen names them with one
+  // rule (shared/components/state-mark.js helperName; helper screens L5).
   function helperIdentity(managed, view) {
     const loop = (state.workflows || []).find(flow => flow.loopId === managed.runId && flow.workAgentId === managed.agentId);
     const owner = typeof loop?.parentAgentId === "string" ? loop.parentAgentId : undefined;
     const { name, kind, role } = globalThis.AgentFactoryComponents.helperName({
       number: owner ? state.helperNumbers?.[owner]?.[managed.agentId] : undefined,
-      ownerNumber: owner ? chatSessionTabs.label?.(owner) : undefined,
       profile: loop?.workflow?.tasks?.[0]?.workProfile || view?.details?.current?.workProfile }, t);
     return { name, kind, role };
   }
@@ -274,7 +272,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
   }
 
   /**
-   * The document named after the chat's role, like the chat's own label ("단독자 채팅"), in the display language: the
+   * The document named after the chat's role, like the chat's own label ("담당자 채팅"), in the display language: the
    * title keeps the key so a language change translates it again. Returns the label's text.
    */
   function nameDocument(label) {
@@ -335,11 +333,22 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     return true;
   }
 
-  // What the timeline shows: the conductor's view of the events, without hidden outputs, narrowed to a session tab's own
-  // conversation (Human 2026-11-08, "지휘자 세션 탭").
+  // What the timeline shows: the events without hidden outputs.
+  /**
+   * An entry the removed conductor queue left in a saved timeline (사용자님 2026-12-20, message 435c57af: old records stay
+   * readable): its label and text, read-only.
+   */
+  function renderQueueEntry(content, event) {
+    content.classList.add("conductor-entry"); content.dataset.kind = event.kind;
+    const label = document.createElement("div"); label.className = "conductor-entry-label";
+    label.textContent = [event.kind === "reply" || event.kind === "question" ? t("ui.main") : event.label, event.kind === "status" ? "" : event.title].filter(Boolean).join(" · ");
+    const body = document.createElement("div"); body.className = "conductor-entry-body";
+    body.textContent = event.text || [event.title, event.status && t("conductorQueue.status." + event.status)].filter(Boolean).join(" · ");
+    content.append(...(label.textContent ? [label] : []), body);
+  }
+
   function projectedEvents() {
-    const all = (chatConductorUi.events?.(state.timeline) || state.timeline).filter(event => chatOutputPresenter.visible?.(event) !== false);
-    return chatSessionTabs.filter?.(all) || all;
+    return state.timeline.filter(event => chatOutputPresenter.visible?.(event) !== false);
   }
 
   function renderTimeline() {
@@ -350,7 +359,6 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     if (state.timeline.length && hasTranscriptSelection()) { host.selectionRenderPending = true; return; }
     host.selectionRenderPending = false;
     const renderStartedAt = performance.now();
-    chatConductorUi.prepareTimeline?.();
     cancelScheduledPreviews();
     cancelAnimationFrame(appendFrame);
     appendFrame = undefined;
@@ -450,9 +458,8 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         chatSyntax.syntaxRevision, uiLocale(), sessionContinuation, threadInfo?.kind, threadInfo?.rootId,
         event.images ? JSON.stringify(event.images) : null,
         event.presentation ? JSON.stringify([state.pendingDecisionRunId, state.pendingDecisionCanApprove, state.pendingDecisionApproval, state.decisionSubmitting, state.running, state.runtimeAvailable]) : null,
-        chatConductorUi.key?.(event), host.chatPermissions?.key(event),
+        host.chatPermissions?.key(event),
         event.type === "user" ? chatOutputPresenter.flowKey(event.id, event.submission?.runId) : null,
-        event.type === "user" ? JSON.stringify([chatSessionTabs.detail?.(state.messageRoutes[event.id]?.agentId), chatSessionTabs.choices?.(state.messageRoutes[event.id]?.agentId)?.map(choice => choice.number)]) : null,
         event.type === "assistant" ? assistantContext : null,
         event.type === "assistant" || event.type === "interview" ? chatInterview.canAnswerInterview(event) : null,
         event.type === "interview" && Array.isArray(event.question?.options) ? chatInterview.interviewDecision(event) : null,
@@ -532,7 +539,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
             vscode.postMessage({ type: "message.copy", text: chatUserShell.shellVisibleText(event.text) });
           });
           message.append(copy);
-          if (state.role === "main" && (event.runId || event.submission?.runId)) {
+          if (state.role === "main" && state.readOnly !== true && (event.runId || event.submission?.runId)) {
             const edit = document.createElement("button"); edit.type = "button";
             edit.className = "message-edit af-icon-button";
             edit.title = t("chat.edit.action"); edit.setAttribute("aria-label", t("chat.edit.action"));
@@ -618,7 +625,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
       } else if (event.type === "interview") {
         chatInterview.renderStructuredInterview(content, event);
       } else if (event.type === "conductor") {
-        chatConductorUi.renderEntry(content, event);
+        renderQueueEntry(content, event);
       } else if (event.type === "side") {
         host.chatComposerInput?.renderSideQuestion(content, event, (node, text) => chatMarkdown.renderAssistantText(node, text, "final"));
       } else if (event.type === "permission" || event.type === "todos") {
@@ -652,7 +659,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         // A helper window draws its owner's brief as Markdown (helper screens L16).
       } else if (event.type === "user") {
         chatSecureInput.renderUserText(content, displayUserText(event));
-        if (state.role === "main" && !secureMessage(event)) chatSessionMentions.highlight?.(content);
+        if (state.role === "main" && !secureMessage(event)) chatOwnerMentions?.highlight?.(content);
       } else {
         content.textContent = event.text;
       }
@@ -666,8 +673,8 @@ globalThis.AgentFactoryChat.timeline = function (host) {
           status.textContent = t("chat.message.cancelled");
           content.append(status);
         }
-        // A conductor chat distributes its direct messages too, so they carry the assignment (Human decision 2026-11-10).
-        if (event.submission?.taskMode !== "direct" || state.conductorChat === true) {
+        // A former conductor chat distributed its direct messages too, so they carry the assignment (Human decision 2026-11-10).
+        if (event.submission?.taskMode !== "direct" || state.readOnly === true) {
           chatOutputPresenter.renderFlow(content, event.id, event.submission?.runId);
           chatOutputPresenter.renderAssignment(content, event.id);
         }
@@ -729,11 +736,10 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     chatNavigation.updateQuestionControl();
     timeline.setAttribute("aria-busy", String(state.running));
     announce(projectedTimeline);
-    chatConductorUi.finishTimeline?.();
     const durationMs = Math.round(performance.now() - renderStartedAt);
     if (durationMs >= 50) vscode.postMessage({ type: "client.log", level: "warn", event: "timeline.render.slow",
       detail: JSON.stringify({ durationMs, total: state.timeline.length, projected: projectedTimeline.length,
-        mounted: messageElements.size, role: state.role, conductor: state.orchestrateMode }) });
+        mounted: messageElements.size, role: state.role }) });
     for (const node of timeline.children) if (node.classList.contains("message") && !sizedMessages.has(node)) { sizedMessages.add(node); messageSizes.observe(node); }
     chatWindow.settle(readingAnchor, keepAnchor, shifting, shouldFollowLatest);
     if (opensView && existingMessages.size) timeline.scrollTop = timeline.scrollHeight;

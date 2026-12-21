@@ -36,8 +36,8 @@ test('dynamic labels preserve filenames, commands, IDs and parameter-like source
 });
 
 test('Korean role labels use the selected names while verification actions keep their wording', () => {
-  assert.equal(i18n.format('ui.main.agent.chat', 'ko'), '지휘자 채팅');
-  assert.equal(i18n.format('ui.main.agent.chat', 'en'), 'Conductor chat');
+  assert.equal(i18n.format('ui.main.agent.chat', 'ko'), '담당자 채팅');
+  assert.equal(i18n.format('ui.main.agent.chat', 'en'), 'Owner chat');
   assert.equal(i18n.format('maestro.domain', 'ko'), '도메인');
   assert.equal(i18n.format('attachment.open', 'ko', 'Main/domain-main'), 'Main/domain-main · 원본 열기');
   assert.equal(i18n.format('ui.role.verification', 'ko'), '보조자 · 검증');

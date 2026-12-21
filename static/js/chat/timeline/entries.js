@@ -322,6 +322,7 @@ globalThis.AgentFactoryChat.entries = function (host) {
     if (inlineCopy) firstBlock.classList.add("answer-copy-clear");
 
     renderRunChanges(content, event);
+    renderRunUsage(content, event);
     if (!event.streaming && event.runId && event.runId === state.pendingDecisionRunId && event.phase !== "commentary") {
       chatActivities.renderDecisionActions(content);
     }
@@ -330,7 +331,7 @@ globalThis.AgentFactoryChat.entries = function (host) {
   // The question of the conversation's latest finished answer, when it can be sent again: a main chat, nothing running,
   // and the answer is the latest turn with its own question (not a secure input, not a background continuation).
   function regenerableQuestion(event) {
-    if (state.role !== "main" || state.running || !state.runtimeAvailable || indexedTimeline().latestTurn !== event) return undefined;
+    if (state.role !== "main" || state.readOnly === true || state.running || !state.runtimeAvailable || indexedTimeline().latestTurn !== event) return undefined;
     for (let index = state.timeline.length - 1; index >= 0; index--) {
       const item = state.timeline[index];
       if (item.type !== "user" || (item.runId || item.submission?.runId) !== event.runId) continue;
@@ -348,12 +349,31 @@ globalThis.AgentFactoryChat.entries = function (host) {
     return event.outputParentId || index.finals.get(event.runId) === event.id ? index.runFiles.get(event.runId) : undefined;
   }
 
-  /** What redraws a message when the file rows of its answer's run change (timeline.js render key). */
+  /** What redraws a message when the file rows or the reported usage of its answer's run change (timeline.js render key). */
   function changesKey(event) {
     let rows = [];
     if (event.presentation) rows = event.presentation.runs.flatMap(run => indexedTimeline().runFiles.get(run.runId) || []);
     else if (event.type === "assistant") rows = runChanges(event) || [];
-    return rows.length ? rows.map(eventVersion).join() + changeReadingKey(event) : null;
+    const usage = usageKey(event);
+    return rows.length || usage ? rows.map(eventVersion).join() + changeReadingKey(event) + usage : null;
+  }
+
+  // The answer's tokens and cost (design-main-chat 32.4): one muted line under the run's last answer of a single chat.
+  const usageView = () => globalThis.AgentFactoryRunUsage;
+  function answerUsage(event) {
+    if (!usageView() || event.type !== "assistant" || event.phase !== "final" || event.streaming || !event.runId) return undefined;
+    if (state.role !== "main" || state.readOnly === true || indexedTimeline().finals.get(event.runId) !== event.id) return undefined;
+    return usageView().answer(state, event.runId);
+  }
+  function usageKey(event) {
+    const usage = answerUsage(event);
+    return usage ? "|usage" + usageView().key(usage) : "";
+  }
+  function renderRunUsage(content, event) {
+    content.querySelector(":scope > .answer-usage")?.remove();
+    const usage = answerUsage(event);
+    const node = usage && usageView().line(usage, t, "answer-usage");
+    if (node) content.append(node);
   }
 
   // The answer's files come from its run's checkpoints in a single chat (design-main-chat 29.3): each file is a button
@@ -365,7 +385,7 @@ globalThis.AgentFactoryChat.entries = function (host) {
     return owner ? runChangeFiles().key(owner, event.runId) : "";
   }
   function changeOwner(event) {
-    return state.role === "main" && state.conductorChat !== true && typeof state.agentId === "string" && event.runId ? state.agentId : undefined;
+    return state.role === "main" && state.readOnly !== true && typeof state.agentId === "string" && event.runId ? state.agentId : undefined;
   }
 
   function renderRunChanges(content, event) {

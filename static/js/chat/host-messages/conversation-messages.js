@@ -5,10 +5,10 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
   "use strict";
 
   const {
-    chatAgents, chatEvidence, chatHistory, chatNavigation, chatOutputPresenter, chatOwnerRoom, chatOwnerTarget, chatPendingQueue,
+    chatAgents, chatEvidence, chatHistory, chatNavigation, chatOutputPresenter, chatOwnerMentions, chatOwnerRoom, chatPendingQueue,
     chatRequestTracker, chatSessionTabs, chatStatusBar, chatTaskFlow, chatTimeline, persist, prompt, chatHelperDock,
     renderContractList, renderRunStatus, resetConversationState, resizePrompt, setConversationClearing, state,
-    syncOwnerRoom, updateExecutionControl, updateModeControls, updateSendButton
+    updateExecutionControl, updateModeControls, updateSendButton
   } = host;
 
   // A question rewound to its checkpoint goes back to the empty composer, so it can be changed and sent again.
@@ -19,7 +19,14 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
     resizePrompt(); updateSendButton(); persist(false);
   }
 
+  // A run notification's action (design-main-chat 32.2): its card, else its answer, once the chat has drawn.
+  function focusNotified(message) {
+    requestAnimationFrame(() => requestAnimationFrame(() => globalThis.AgentFactoryNotificationFocus?.focus(message,
+      runId => chatTimeline.indexedTimeline().finals.get(runId))));
+  }
+
   function receive(message) {
+    if (message.type === "notification.focus") { focusNotified(message); return true; }
     switch (message.type) {
       case "chat.renamed":
         chatSessionTabs.renamed(message);
@@ -114,9 +121,7 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
           const loading = state.historyFeedback?.pending === true && state.historyFeedback.agentId === message.agentId && state.historyFeedback.conversationId === message.history.conversationId;
           const previousLength = state.timeline.length;
           let repaired = 0;
-          // A session tab's page continues that session's history; the chat-wide cursor stays where it was.
-          if (typeof message.session === "string") chatSessionTabs.historyReceived?.(message.session, message.history.nextBefore);
-          else state.historyNextBefore = message.history.nextBefore;
+          state.historyNextBefore = message.history.nextBefore;
           const restored = message.history.messages.filter(function (item) {
             return item && ["user", "assistant", "interview"].includes(item.type) &&
               typeof item.id === "string" && typeof item.runId === "string" && typeof item.text === "string";
@@ -219,15 +224,6 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
           chatRequestTracker.historyLoaded();
         }
         break;
-      case "timeline.forget": {
-        // A session that left this conductor chat as a single (사용자님 2026-12-05): its questions and answers show in its
-        // own chat now, so this chat no longer shows them.
-        const runs = new Set(Array.isArray(message.runIds) ? message.runIds : []);
-        state.timeline = state.timeline.filter(item => item.agentId !== message.agentId && !(item.runId && runs.has(item.runId)));
-        chatTimeline.scheduleTimelineRender();
-        persist(false);
-        break;
-      }
       case "sessions.open":
         chatNavigation.openSessionMenu();
         break;
@@ -243,7 +239,8 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
         break;
       case "helper.reveal":
         // A helper notification's action (single-uiux L): the helper dock selects that helper.
-        if (!chatHelperDock.select("helper:" + message.loopId, { reveal: true, read: true })) chatHelperDock.select(message.agentId, { reveal: true, read: true });
+        // One for a helper's approval, plan or question brings that request up (design-main-chat 26.6).
+        if (!chatHelperDock.select("helper:" + message.loopId, { reveal: true, read: true, request: message.requestId })) chatHelperDock.select(message.agentId, { reveal: true, read: true, request: message.requestId });
         break;
       case "agents.list":
         state.workUnitsKnown = Array.isArray(message.agents);
@@ -276,36 +273,27 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
         updateExecutionControl();
         chatStatusBar.renderStatusBar();
         break;
-      case "chat.sessions":
-        chatSessionTabs.receive(message.sessions);
-        chatOwnerTarget?.receive(message.target);
-        syncOwnerRoom();
+      case "owners.list":
+        chatOwnerMentions?.receive(message.owners);
         break;
-      case "conductor.target.result":
-        chatOwnerTarget?.result(message);
-        break;
-      case "session.added": {
-        // The owner window added a session: its first message is written to it by a mention (Human 2026-11-15), so the
-        // composer starts with "@A07 " unless it already names that session.
-        const mention = chatSessionTabs.added?.(message.agentId, message.number);
-        if (mention && state.role === "main" && !prompt.value.includes(mention.trim())) {
-          chatSessionTabs.showRoom?.(false);
-          prompt.value = mention + prompt.value.replace(/^\s+/, "");
-          prompt.dispatchEvent(new Event("input", { bubbles: true }));
-          prompt.focus(); prompt.setSelectionRange(prompt.value.length, prompt.value.length);
+      case "owner.mention.result": {
+        // The plugin recorded the mention in both owners' one-to-one conversation and queued it for the named owner;
+        // this chat shows it as sent. A refused mention goes back to the composer with its reason.
+        const pending = message.messageId ? state.pendingMentions?.[message.messageId] : undefined;
+        if (message.messageId) delete state.pendingMentions?.[message.messageId];
+        if (message.error) {
+          if (!prompt.value.trim()) { prompt.value = message.text; state.draft = prompt.value; resizePrompt(); updateSendButton(); }
+          host.inputFeedback.textContent = message.error; host.inputFeedback.hidden = false;
+        } else {
+          state.timeline.push({ type: "user", id: message.messageId || ("mention-" + Date.now()), text: message.text,
+            mention: { to: message.to, name: pending?.name }, submittedAt: new Date().toISOString() });
+          chatTimeline.scheduleTimelineRender();
         }
+        persist(false);
         break;
       }
-      case "owners.room.show":
-        // The owner window's 대화방 button opens the owners' room in place of the conversation.
-        chatSessionTabs.showRoom?.(true);
-        break;
-      case "owners.room.result":
       case "direct.result":
         chatOwnerRoom?.receive(message);
-        break;
-      case "chat.reservations":
-        chatOwnerRoom?.receiveReservations?.(message.reservations);
         break;
       case "chat.route":
         if (chatOutputPresenter.receiveRoute(message.route)) {

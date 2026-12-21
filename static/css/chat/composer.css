@@ -342,21 +342,6 @@
 .vscode-high-contrast .mode-button.toggle-control[aria-pressed="true"] .toggle-icon rect { stroke: var(--vscode-contrastBorder, currentColor); }
 .composer-actions :is(.mode-button, .setting-button, button.circular-action):focus-visible {--af-focus-offset: 1px; }
 .mode-button.toggle-control:disabled { opacity: var(--af-disabled-opacity); cursor: default; }
-/* Conductor/Performer: one button that names only the current mode; each click switches to the other (Human requests
-   2026-10-18, messages 50aa05d8 and b4f43adb). A quiet pill on the round action buttons' surface (message 7b0e5f39). */
-.mode-button.mode-switch-button { display: flex; align-items: center; width: auto; padding: 0 7px 0 6px; }
-/* The track and the raised chip keep the segmented look (Human request 2026-10-18, message 0c72cff3); only the
-   current mode's chip is shown. */
-.mode-switch-track { display: flex; align-items: center; height: 24px; box-sizing: border-box; padding: 2px; border-radius: 12px; background: var(--af-button-background); }
-.mode-switch-segment { display: none; height: 20px; padding: 0 10px; border-radius: 10px; font-size: 12px; line-height: 20px;
-  color: var(--af-foreground); background: color-mix(in srgb, var(--af-foreground) 18%, var(--af-button-background));
-  box-shadow: 0 1px 2px color-mix(in srgb, #000 30%, transparent); }
-.mode-switch-button[data-mode="conductor"] .mode-switch-segment[data-segment="conductor"],
-.mode-switch-button[data-mode="performer"] .mode-switch-segment[data-segment="performer"] { display: block; }
-.mode-switch-button:hover .mode-switch-track { background: color-mix(in srgb, var(--af-foreground) 6%, var(--af-button-background)); }
-.mode-button.mode-switch-button:hover { background: transparent; }
-.mode-button.mode-switch-button:disabled { opacity: var(--af-disabled-opacity); cursor: default; }
-
 .drop-overlay {
   position: absolute;
   z-index: 8;
@@ -476,8 +461,6 @@
   .mode-button.toggle-control[aria-pressed="true"] .toggle-icon rect { fill: Highlight; stroke: Highlight; }
   .mode-button.toggle-control[aria-pressed="true"] .toggle-thumb { fill: HighlightText; }
   .composer-actions button.circular-action[aria-pressed="true"] { forced-color-adjust: none; color: HighlightText; background: Highlight; }
-  .mode-switch-track { border: 1px solid ButtonText; }
-  .mode-switch-segment { forced-color-adjust: none; color: HighlightText; background: Highlight; }
 }
 
 .task-history:not([open]) > .task-history-list { display: none; }
@@ -545,8 +528,6 @@
 /* Grows from its content width, so a narrow panel wraps the queue controls to the next line instead of crushing the status text. */
 .agent-progress-dock { flex: 1 1 auto; display: flex; align-items: center; min-width: 0; padding-inline-start: 0; }
 .agent-progress-dock:has(> #agent-progress[hidden]) { display: none; }
-.pipeline-screen .agent-progress-dock { flex-wrap: wrap; gap: 4px 18px; }
-.pipeline-screen .agent-progress { flex: 0 1 auto; --run-status-active-color: var(--vscode-textLink-foreground, var(--af-color-accent)); }
 /* Align the visible dot itself; the decorative ripple must not add a left inset. */
 .agent-progress .run-status-pulse { margin-inline-start: 0; }
 /* Status text stays neutral; the accent marks only an observed running dot and a pending decision, errors use the error colour. */

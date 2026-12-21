@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { artifactDirectory } = require('../support/artifact-output.cjs');
+const { ownerChats } = require('../support/owner-chats.cjs');
 
 // The owner window repaints in place (Human 2026-11-15, message ef2f00f4: "담당자 코드 전수 분석해서 부드럽게좀"): the same
 // data twice changes no node, one changed query changes only its line, the moving marks (the activity beat and the helpers'
@@ -53,6 +54,8 @@ async function checkOwnerWindowSmooth(page) {
   await emit({ type: 'control.center.project', view: 'flow' });
   const display = { count: OWNERS, agentIds: Array.from({ length: OWNERS }, (_, index) => agent(index + 1)), open: OWNERS };
   await page.locator('[data-flow-focus="session-question-limit"]').fill(String(QUERIES));
+  // The window's own owner count (the host's owner limit was removed with the conductor, 사용자님 2026-12-20).
+  await page.locator('[data-flow-focus="owner-session-limit"]').fill(String(OWNERS));
   await page.evaluate(() => {
     window.__perf = { renders: 0, modelMs: 0, longTasks: [] };
     // Renders are counted where the owner list is built; the model, view and tree time is kept apart from the DOM work.
@@ -60,13 +63,13 @@ async function checkOwnerWindowSmooth(page) {
     timed('AgentFactoryConductorFlowModel'); timed('AgentFactoryConductorFlowView'); timed('AgentFactoryWorkTree', true);
     new PerformanceObserver(list => { for (const entry of list.getEntries()) window.__perf.longTasks.push(Math.round(entry.duration)); }).observe({ type: 'longtask', buffered: true });
   });
-  const initial = await page.evaluate(([chat, tasks, display]) => {
+  const initial = await page.evaluate(([chats, tasks, display]) => {
     const start = performance.now();
-    window.dispatchEvent(new MessageEvent('message', { data: { type: 'control.flow.snapshot', chats: [chat], sessionDisplay: display } }));
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'control.flow.snapshot', chats, sessionDisplay: display } }));
     window.dispatchEvent(new MessageEvent('message', { data: tasks }));
     void document.querySelector('.work-tree').offsetHeight;
     return performance.now() - start;
-  }, [ownerChat(), helperTasks(at(42)), display]);
+  }, [ownerChats([ownerChat()]), helperTasks(at(42)), display]);
   const tree = page.locator('.work-tree.work-queries');
   await tree.locator('.work-activity-beat').first().waitFor();
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity), null, { timeout: 15000 });
@@ -97,7 +100,7 @@ async function checkOwnerWindowSmooth(page) {
   await changes();
 
   // 1. The same snapshot again (the host re-sent it): nothing on screen differs.
-  const same = { type: 'control.flow.snapshot', chats: [ownerChat()], sessionDisplay: display };
+  const same = { type: 'control.flow.snapshot', chats: ownerChats([ownerChat()]), sessionDisplay: display };
   const sameMs = await timed([same]);
   const sameChanges = await changes();
   // The same tasks again.
@@ -106,12 +109,11 @@ async function checkOwnerWindowSmooth(page) {
 
   // 2. One finished query's text changes: only its line changes.
   const titled = { '3:10': 'A03 질의 11: 제목이 바뀐 질의' };
-  const oneMs = await timed([{ type: 'control.flow.snapshot', chats: [ownerChat({ '3:10': 2 }, {}, titled)], sessionDisplay: display }]);
+  const oneMs = await timed([{ type: 'control.flow.snapshot', chats: ownerChats([ownerChat({ '3:10': 2 }, {}, titled)]), sessionDisplay: display }]);
   const oneChanges = await changes();
 
   // 3. A stream like a working project: each owner's running activity changes in turn while time passes (250 ms per
-  // update, so the shown seconds and minutes move), with the requests and owner marks the host sends alongside.
-  const marks = { type: 'control.flow.owners', chats: [{ chatId: 'chat-owners', primaryAgentId: agent(1), mentioned: [], reservations: [] }] };
+  // update, so the shown seconds and minutes move), with the requests the host sends alongside.
   // The helpers' three dots light up 1 → 2 → 3 from their first frame: each starts inside its wave (no positive delay that
   // leaves dots 2 and 3 lit and still), 0.2 s behind the dot before it (Human 2026-11-15, message 0d01d165).
   const waves = await page.evaluate(() => [...document.querySelectorAll('.work-pulse')].map(pulse => [...pulse.children].map(dot => {
@@ -140,8 +142,8 @@ async function checkOwnerWindowSmooth(page) {
     const owner = update % 5 + 1;
     revisions['out-' + owner] = (revisions['out-' + owner] || 1) + 1; activities[owner] = `담당자 창 코드를 읽고 있습니다 (${update})`;
     await page.evaluate(() => window.__advance(250));
-    durations.push(await timed([{ type: 'control.flow.snapshot', chats: [ownerChat(revisions, activities, titled)], sessionDisplay: display },
-      ...(update % 6 === 0 ? [marks, { type: 'requests.state', requests: [] }] : [])]));
+    durations.push(await timed([{ type: 'control.flow.snapshot', chats: ownerChats([ownerChat(revisions, activities, titled)]), sessionDisplay: display },
+      ...(update % 6 === 0 ? [{ type: 'requests.state', requests: [] }] : [])]));
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   }
   const streamSeconds = (Date.now() - streamStart) / 1000;
@@ -166,7 +168,7 @@ async function checkOwnerWindowSmooth(page) {
 
   assert.deepEqual([sameChanges.nodes, sameChanges.attributes, sameChanges.text], [0, 0, 0], 'The same snapshot twice changes no node: ' + JSON.stringify(sameChanges));
   assert.deepEqual([sameTasksChanges.nodes, sameTasksChanges.attributes, sameTasksChanges.text], [0, 0, 0], 'The same tasks twice change no node: ' + JSON.stringify(sameTasksChanges));
-  assert.deepEqual(oneChanges.rows, [JSON.stringify([JSON.stringify(['session', JSON.stringify(['agent', agent(3)])]), JSON.stringify(['message', 'chat-owners', 'm-3-10'])])],
+  assert.deepEqual(oneChanges.rows, [JSON.stringify([JSON.stringify(['session', JSON.stringify(['agent', agent(3)])]), JSON.stringify(['message', 'chat-owners-' + agent(3), 'm-3-10'])])],
     'Only the changed query line changes: ' + JSON.stringify(oneChanges.rows));
   assert.equal(await tree.locator('[data-kind="request"] .work-query-title', { hasText: '제목이 바뀐 질의' }).count(), 1, 'The changed query shows its new text');
   // Time passed during the stream (the helpers' minutes moved), and still the same dots kept running.
@@ -193,7 +195,7 @@ async function checkOwnerWindowSmooth(page) {
     const owner = update % 5 + 1;
     revisions['out-' + owner]++; activities[owner] = `포커스 확인 ${update}`;
     await page.evaluate(() => window.__advance(1000));
-    await emit({ type: 'control.flow.snapshot', chats: [ownerChat(revisions, activities, titled)], sessionDisplay: display });
+    await emit({ type: 'control.flow.snapshot', chats: ownerChats([ownerChat(revisions, activities, titled)]), sessionDisplay: display });
     await emit(helperTasks(at(42)));
   }
   assert.equal(await page.evaluate(() => document.activeElement?.dataset?.treeKey), focusKey, 'The focused query keeps focus');

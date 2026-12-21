@@ -12,7 +12,6 @@ import type * as GeneralSettingsTypes from "../../common/types/general-settings"
 import { validGeneralSetting } from "../../common/types/general-settings";
 import type { VariablesSection } from "./brokers";
 import type { AccountUsage, ProviderAccountUsage } from "./composer-settings";
-import type { ConductorOwnerMarks } from "./conductor";
 import type * as NoteStoreTypes from "./notes";
 
 export interface ContractEntry { id: string; version: string; title: string; href: string }
@@ -370,11 +369,13 @@ export interface TeamRoomSummary {
 export interface TeamMemberProfile { readonly role?: string; readonly workProfile?: string; readonly provider?: string; readonly model?: string }
 
 /** A room entry: a post, a direct message kept in the room, or a project room form (claim, release, change notice or runtime conflict). */
-export type TeamRoomEntryKind = "room-post" | "room-direct" | "claim" | "release" | "change" | "conflict";
+export type TeamRoomEntryKind = "room-post" | "room-direct" | "room-mention" | "claim" | "release" | "change" | "conflict";
 
 export interface TeamRoomEntry {
   readonly id: string; readonly kind: TeamRoomEntryKind; readonly text: string; readonly createdAt?: string;
   readonly from: { readonly agentId?: string; readonly role?: string; readonly provider?: string; readonly actor?: string };
+  /** A `room-mention`: the owner chat the Human wrote it in. */
+  readonly chat?: string;
   readonly to?: string; readonly mentions?: readonly string[]; readonly replyTo?: string;
   readonly paths?: readonly string[]; readonly claimIds?: readonly string[]; readonly sessions?: readonly string[];
 }
@@ -488,8 +489,6 @@ export type ControlCenterClientMessage =
   /** `secrets` opens the separate Variables window, not a control-center screen; `section` picks its tab. */
   | { readonly type: "control.view.open"; readonly view: "home" | "performers" | "dashboard" | "flow" | "logs" | "docs" | "notes" | "connections" | "secrets"; readonly section?: VariablesSection }
   | { readonly type: "control.tabs.order"; readonly order: readonly string[] }
-  /** Project-scoped conductor session folding; display data only. */
-  | { readonly type: "control.flow.sessionLimit"; readonly count: number }
   | { readonly type: "control.flow.collapsed"; readonly ids: readonly string[] }
   | { readonly type: "experience.request"; readonly requestId: number; readonly action: DocumentContextTypes.ExperienceAction | "use"; readonly input: DocumentContextTypes.ExperienceInput }
   /** `reconcile` backs up changed host copies, then rebuilds every managed host from docs/skills under the same plan. */
@@ -554,8 +553,6 @@ export type ControlCenterHostMessage =
   | { readonly type: "general.updated"; readonly settings: GeneralSettingsTypes.GeneralSettings; readonly error?: string }
   | ({ readonly type: "docsAudit.updated" } & DocsAuditTypes.DocsAuditSchedule)
   | { readonly type: "docsAudit.due"; readonly requests?: Readonly<Record<string, string>> /* the plugin's text by language, K26 */ }
-  /** Each open conductor chat's primary session, the owners another owner called and the owners' reservations, for the owner window. */
-  | { readonly type: "control.flow.owners"; readonly chats: readonly ConductorOwnerMarks[] }
   | { readonly type: "control.flow.selection"; readonly chatId: string; readonly messageId?: string };
 
 /** Validates one control-center message (`parseClientMessage` has already checked its type name). */
@@ -584,8 +581,6 @@ export function parseControlCenterMessage(value: Record<string, unknown>): Contr
     if (value.section === undefined) return { type: value.type, view };
     return view === "secrets" && (value.section === "shortcuts" || value.section === "secrets") ? { type: value.type, view, section: value.section } : undefined;
   }
-  case "control.flow.sessionLimit":
-    return Number.isSafeInteger(value.count) && Number(value.count) > 0 ? { type: value.type, count: value.count as number } : undefined;
   case "control.flow.collapsed":
     return Array.isArray(value.ids) && value.ids.every(id => typeof id === "string" && id.length > 0 && id.length <= 4096 && !id.includes("\0")) && new Set(value.ids).size === value.ids.length
       ? { type: value.type, ids: [...value.ids] } : undefined;

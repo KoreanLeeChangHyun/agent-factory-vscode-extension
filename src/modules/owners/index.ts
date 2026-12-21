@@ -1,38 +1,23 @@
 /**
- * Owners (담당자, refactoring unit E9): the owner window and a conductor chat's owners show what the plugin decides. The
- * owner set (numbers, labels, closed owners, the project's display limit and the hidden owners; plugin unit P13, K16,
- * K18) and the reservations (plugin unit P12, K19) are the plugin's; the window sends the user's changes and shows the
- * record. The host's background timer calls `background.py reservations`. The webview side is static/js/chat/owners/
- * (the chat's owners' room and mentions) and static/js/control/owners/ (the owner window). Other features and adapters
- * import this file only.
+ * Owners (담당자): the owner chats and their internal sessions. Each owner chat is one Main session with its own window;
+ * owners talk to each other directly (사용자님 2026-12-20, message 435c57af) and the Human mentions another owner with
+ * `@이름` (answer "3", messages 480306c6 and e613610a). Owners' rooms, numbers and reservations queues are the plugin's
+ * (`messages.py dms|dm|mention`, `background.py reservations`). The webview side is static/js/chat/owners/. Other
+ * features and adapters import this file only.
  *
- *   owner-set.ts     the plugin's owner set port (`messages.py owners|owner-*`), the view the window draws and the one
- *                    hand-over of the window's earlier records
- *   project-owners.ts  each project's owner set as a window shows it: numbers, closed and hidden owners, the display
- *   reservations.ts  the reservations job's answer as the chat shows it
- *   mentions.ts      owners calling each other in their room within bounded starts, "@전체", the reservation type
- *   owner-sessions.ts  a chat's owner sessions: "+", stop, reset and compact of one session
- *   host.ts          a conductor chat's owners' room on the host: room, posts, reservations, "@전체" copies, mention starts
- *   session-models.ts   each owner's own models and helper models, the owner window's marks, unusable models let go or kept
- *   session-actions.ts  the chat's session tabs and the Human's add, close, reopen, reset, compact and stop of one owner
- *   lanes.ts         a chat's owner sessions as runs: start on the owner's model and provider, follow, follow-ups, recovery
+ *   session-lanes.ts  the chat's internal `-cN` sessions: which session takes a message, run state, restored runs
+ *   lanes.ts          those sessions as runs: provider move, concurrent context, follow-ups, recovery
+ *   owner-sessions.ts the sessions' next identity, turns and compacting one session
+ *   host.ts           one-to-one conversations with other owners and the Human's `@이름` mention
+ *   reservations.ts   the owners the plugin's reservations job started
  */
-export { DEFAULT_OWNER_LIMIT, ShownOwnerSet, ownersRoomOf, pluginOwnerSet, readOwnerSetView } from "./owner-set";
-export type { ActionVerdict, AdoptedChat, OwnerDisplay, OwnerSetChat, OwnerSetOwner, OwnerSetPort, OwnerSetView } from "./owner-set";
-export { OLD_OWNER_COUNT_KEY, ProjectOwners, chatPrimary } from "./project-owners";
+export { OwnerLanes, presentedRequest, startedExecution } from "./lanes";
+export type { DelegationCapabilities, LaneImage, LaneRuntime, MergedSends } from "./lanes";
+export { SessionLanes, internalSessionPrimary, isInternalMainSession } from "./session-lanes";
+export type { LaneSend, RouteChange, RoutedOutput, RoutedRun, RoutingEvents, RoutingRuntime, SessionLane, SessionOptions } from "./session-lanes";
 export { OwnerSessions } from "./owner-sessions";
 export type { OwnerLane, OwnerSessionsHost } from "./owner-sessions";
 export { OwnerRoomHost } from "./host";
-export { OwnerModels } from "./session-models";
-export type { OwnerModelCenter, OwnerModelsPort } from "./session-models";
-export { OwnerSessionActions } from "./session-actions";
-export type { OwnerCompaction, OwnerSessionActionsPort, OwnerSessionMessage, OwnerSessionCenter, OwnerSessionController, OwnerSessionPanel, OwnerSessionRequest, OwnerWindowRequest } from "./session-actions";
-export type { OwnerChatController, OwnerChatPanel, OwnerRoomHostPort, OwnerTeamClient } from "./host";
-export type { OwnerChatRecord, OwnerSession, ProjectOwnersHost } from "./project-owners";
-export { pendingReservations, reservationRecheckMs, skippedReservations, startedOwners } from "./reservations";
+export type { DirectSummary, OwnerChatPanel, OwnerHostMessage, OwnerListing, OwnerRequest, OwnerRoomHostPort, OwnerRoomPost, OwnerTeamClient } from "./host";
+export { reservationRecheckMs, startedOwners } from "./reservations";
 export type { ReservationOutcome, ReservationRecord } from "./reservations";
-export { OWNER_EVERYONE_MARKER, OWNER_MENTION_LIMITS, OWNER_MENTION_MARKER, OWNER_RESERVATION_MARKER, OwnerMentionWaker, everyoneMentionMessage,
-  ownerMentionMessage } from "./mentions";
-export type { OwnerReservation, OwnerRoomEntry, OwnerWake, OwnerWakeStop } from "./mentions";
-export { OwnerLanes, presentedRequest, startedExecution } from "./lanes";
-export type { DelegationCapabilities, LaneImage, LaneRuntime, MergedSends } from "./lanes";

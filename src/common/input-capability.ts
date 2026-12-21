@@ -27,7 +27,6 @@ export interface ImageInputRules {
 
 export interface InputCapability {
   readonly commands: readonly InputCommand[];
-  readonly fileReferences: boolean;
   readonly images: ImageInputRules;
 }
 
@@ -60,14 +59,13 @@ function readImages(value: unknown): ImageInputRules {
   };
 }
 
-/** The `input` capability, or undefined from an older runtime (the composer then offers no Skills or "@" files). */
+/** The `input` capability, or undefined from an older runtime (the composer then offers no Skills). */
 export function readInputCapability(value: unknown): InputCapability | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
   if (!Array.isArray(record.commands)) return undefined;
   return {
     commands: record.commands.map(readCommand).filter((command): command is InputCommand => command !== undefined),
-    fileReferences: record.fileReferences === true,
     images: readImages(record.images)
   };
 }

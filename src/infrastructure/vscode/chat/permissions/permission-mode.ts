@@ -40,7 +40,31 @@ export async function selectPermissionMode(host: Pick<PanelHost, "post">, manage
   await host.post(managed.panel, { type: "permission.updated", mode });
 }
 
-/** Sends one decision to its run; only this chat's own runs and its helpers' runs are answered from here. */
+type RunAncestry = { latestRunInfo?(agentId: string, runId?: string): Promise<{ readonly parentAgentId?: string; readonly parentRunId?: string }>;
+  chatSessionIds?(primaryAgentId: string): Promise<readonly string[]> };
+
+/**
+ * Whether a run was started by this chat: by one of its sessions (its primary or an internal `-cN` one), directly or
+ * through the helpers in between (a nested helper's request, design-main-chat 26.6). Each step is the run's recorded
+ * parent; a loop in the records ends the walk.
+ */
+export async function startedByChat(client: RunAncestry, owner: string, agentId: string, runId: string): Promise<boolean> {
+  if (!client.latestRunInfo) return false;
+  const sessions = new Set(await client.chatSessionIds?.(owner).catch(() => undefined) ?? [owner]);
+  sessions.add(owner);
+  const seen = new Set<string>();
+  let current: { agentId: string; runId?: string } = { agentId, runId };
+  while (!seen.has(current.agentId)) {
+    seen.add(current.agentId);
+    const run = await client.latestRunInfo(current.agentId, current.runId);
+    if (!run.parentAgentId) return false;
+    if (sessions.has(run.parentAgentId)) return true;
+    current = { agentId: run.parentAgentId, ...(run.parentRunId ? { runId: run.parentRunId } : {}) };
+  }
+  return false;
+}
+
+/** Sends one decision to its run; only this chat's own runs and the runs its helpers (and theirs) started are answered here. */
 export async function respondPermission(host: Pick<PanelHost, "post" | "connectPanelRuntime">, managed: ManagedPanel,
   message: Extract<PermissionsClientMessage, { type: "permission.respond" }>): Promise<void> {
   const fail = (text: string) => host.post(managed.panel, { type: "permission.failed", requestId: message.requestId, text });
@@ -48,9 +72,8 @@ export async function respondPermission(host: Pick<PanelHost, "post" | "connectP
   if (!connection.available) { await fail(connection.diagnostic); return; }
   const owner = managed.state.agentId;
   try {
-    if (message.agentId !== owner) {
-      const run = await connection.client.latestRunInfo?.(message.agentId, message.runId);
-      if (!owner || run?.parentAgentId !== owner) { await fail(localize("permission.respond.foreign")); return; }
+    if (message.agentId !== owner && (!owner || !await startedByChat(connection.client, owner, message.agentId, message.runId))) {
+      await fail(localize("permission.respond.foreign")); return;
     }
     if (!connection.client.respondPermission) { await fail(localize("permission.mode.unsupported")); return; }
     await connection.client.respondPermission(message.agentId, message.runId, message.requestId, message.decision, message.message, message.answers);

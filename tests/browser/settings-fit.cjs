@@ -110,10 +110,10 @@ async function checkSettingsFit(page) {
         assert.equal(await editor.inputValue(), prompt);
       }
       if (tab === 'agents') {
-        assert.equal(await page.locator('#global-agent-settings [data-agent-role="main"] [data-field="model"]').textContent(), 'gpt-6-astra');
+        assert.equal(await page.locator('#global-agent-settings [data-agent-role="direct"] [data-field="model"]').textContent(), 'gpt-6-astra');
         assert.equal(await page.locator('#global-agent-settings .agent-preset-caption').textContent(), '세트 복제');
         assert.deepEqual(await page.locator('.agent-settings-columns span').allTextContents(), ['에이전트', '모델', '대체 모델', '추론', '빠른 모드']);
-        assert.equal(await page.locator('.agent-fallback-model[data-agent-role="main"] .agent-fallback-value').textContent(), 'claude-opus-5-5');
+        assert.equal(await page.locator('.agent-fallback-model[data-agent-role="direct"] .agent-fallback-value').textContent(), 'claude-opus-5-5');
         assert.equal(await page.locator('.agent-fallback-model[data-agent-role="work"] .agent-fallback-value').textContent(), 'gpt-6-astra');
         assert.equal(await page.locator('.agent-fallback-model[data-agent-role="designer"] .agent-fallback-value').textContent(), '사용 가능 모델 없음');
         if (size.width === 850) {
@@ -172,9 +172,9 @@ async function checkSettingsFit(page) {
   }
   await page.locator('#settings-tab-agents').click();
   await emit({ type: 'models.list', models, fallbacks: providerFallbackModels(models, new Set(['claude'])) });
-  assert.equal(await page.locator('.agent-fallback-model[data-agent-role="main"] .agent-fallback-value').textContent(), '사용 가능 모델 없음', 'the display does not promise an already exhausted provider');
+  assert.equal(await page.locator('.agent-fallback-model[data-agent-role="direct"] .agent-fallback-value').textContent(), '사용 가능 모델 없음', 'the display does not promise an already exhausted provider');
   await emit({ type: 'models.list', models });
-  assert.equal(await page.locator('.agent-fallback-model[data-agent-role="main"] .agent-fallback-value').textContent(), '—', 'an older host without preview metadata remains an unknown, not an invented model');
+  assert.equal(await page.locator('.agent-fallback-model[data-agent-role="direct"] .agent-fallback-value').textContent(), '—', 'an older host without preview metadata remains an unknown, not an invented model');
   await emit({ type: 'models.list', models, fallbacks: providerFallbackModels(models) });
   await page.setViewportSize({ width: 850, height: 979 });
   await page.locator('#settings-tab-bot').click();

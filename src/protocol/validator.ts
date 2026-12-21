@@ -19,6 +19,7 @@ import { parseNotesMessage } from "./features/notes";
 import { parseBrokersMessage } from "./features/brokers";
 import { parsePermissionsMessage } from "./features/permissions";
 import { parseRunReviewMessage } from "./features/run-review";
+import { parseArtifactsMessage } from "./features/artifacts";
 import { parseDeployMessage } from "./features/deploy";
 import { parseAttachmentsMessage, parseSideQuestionMessage, sessionExecution, validSessionExecution } from "./features/chat";
 import { parseOwnersMessage } from "./features/work-chat";
@@ -39,7 +40,7 @@ const clientMessageTypes = new Set([
   "bot.prompt.save",
   "bot.model.save",
   "bot.character.save",
-  "permission.mode.select", "permission.respond", "changes.request", "changes.open", "sideQuestion.ask", "extensions.request", "extensions.mcp.toggle", "extensions.mcp.reconnect",
+  "permission.mode.select", "permission.respond", "changes.request", "changes.open", "changes.review", "helper.workspace", "artifact.call", "sideQuestion.ask", "extensions.request", "extensions.mcp.toggle", "extensions.mcp.reconnect",
   "reference.copy",
   "message.copy",
   "chat.fork",
@@ -70,7 +71,6 @@ const clientMessageTypes = new Set([
   "session.migrate",
   "conversation.clear",
   "conversation.compact",
-  "fileReferences.list",
   "goal.control",
   "sessions.request",
   "models.request",
@@ -107,10 +107,9 @@ const clientMessageTypes = new Set([
   "team.run.open",
   "team.run.result",
   "team.room.request",
-  "owners.room.request",
   "direct.request",
-  "owners.room.post",
-  "owners.reservation.cancel",
+  "owners.list.request",
+  "owner.mention",
   "handoff.models.request",
   "worker.order",
   "worker.visibility",
@@ -121,7 +120,6 @@ const clientMessageTypes = new Set([
   "control.home.settings",
   "control.tabs.order",
   "control.flow.collapsed",
-  "control.flow.sessionLimit",
   "docs.tree.state",
   "experience.request",
   "docs.sync.request",
@@ -135,23 +133,9 @@ const clientMessageTypes = new Set([
   "work.chat.message",
   "work.pending.action",
   "work.session.label",
-  "work.session.reopen",
-  "session.close",
-  "session.reset",
-  "session.compact",
-  "session.reopen",
-  "session.add",
-  "session.join",
-  "conductor.target",
-  "work.session.add",
-  "work.session.close",
-  "work.session.reset",
   "work.session.compact",
-  "work.session.detach",
   "work.session.stop",
-  "work.session.model",
   "work.query.cancel",
-  "work.room.open",
   "work.helper.report",
   "logs.runs.request",
   "usage.request",
@@ -187,7 +171,6 @@ const clientMessageTypes = new Set([
   "attachment.remove",
   "composer.settings",
   "workIsolation.set",
-  "chat.role",
   "tab.attention",
   "general.set",
   "docsAudit.set",
@@ -290,8 +273,6 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (value.language !== undefined && value.language !== "ko" && value.language !== "en") return undefined;
       return { type: value.type, runId: value.runId, ...(value.language ? { language: value.language } : {}) };
     case "workIsolation.set": return parseControlCenterMessage(value);
-    case "chat.role":
-      return value.role === "conductor" || value.role === "performer" ? { type: "chat.role", role: value.role } : undefined;
     case "tab.attention":
       return typeof value.asking === "boolean" ? { type: "tab.attention", asking: value.asking } : undefined;
     case "general.set": return parseControlCenterMessage(value);
@@ -301,7 +282,8 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (typeof value.action !== "string" || !["get", "refresh", "pause", "cancel", "disable", "reopen"].includes(value.action)) return undefined;
       return { type: "goal.control", action: value.action as AgentRuntimeTypes.GoalAction };
     case "permission.mode.select": case "permission.respond": return parsePermissionsMessage(value);
-    case "changes.request": case "changes.open": return parseRunReviewMessage(value);
+    case "changes.request": case "changes.open": case "changes.review": case "helper.workspace": return parseRunReviewMessage(value);
+    case "artifact.call": return parseArtifactsMessage(value);
     case "sideQuestion.ask": return parseSideQuestionMessage(value);
     case "attachments.createText": return parseAttachmentsMessage(value);
     case "attachments.createFile": return parseAttachmentsMessage(value);
@@ -393,7 +375,6 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "queue.answer":
     case "run.cancel":
     case "conversation.clear":
-    case "fileReferences.list":
     case "contracts.request":
     case "project.tasks.request":
     case "conversations.request":
@@ -426,10 +407,9 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       return { type: value.type, conversationId: value.conversationId as string | null, requestId: value.requestId, ...(value.before ? { before: value.before as string } : {}) };
     }
     case "history.request":
-      // A session tab's first page has no cursor; the chat-wide page always has one.
-      if (value.session !== undefined && (typeof value.session !== "string" || !/^[A-Za-z0-9._-]{1,200}$/.test(value.session))) return undefined;
-      if (value.before === undefined ? value.session === undefined : !isRuntimeId(value.before)) return undefined;
-      return { type: value.type, ...(value.before !== undefined ? { before: value.before as string } : {}), ...(value.session !== undefined ? { session: value.session as string } : {}) };
+      // An earlier page always has a cursor.
+      if (!isRuntimeId(value.before)) return undefined;
+      return { type: value.type, before: value.before as string };
     case "task.delete":
       if (!isRuntimeId(value.workflowId) || !isRuntimeId(value.taskId) || (value.mainAgentId !== undefined && !isRuntimeId(value.mainAgentId))) return undefined;
       return { type: value.type, workflowId: value.workflowId as string, taskId: value.taskId as string,
@@ -482,23 +462,8 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "work.pending.action":
       return isRuntimeId(value.chatId) && isRuntimeId(value.messageId) && (value.action === "retry" || value.action === "remove")
         ? { type: value.type, chatId: value.chatId, messageId: value.messageId, action: value.action } : undefined;
-    case "work.session.reopen":
-      return isRuntimeId(value.chatId) && isRuntimeId(value.agentId) ? { type: value.type, chatId: value.chatId, agentId: value.agentId } : undefined;
-    case "session.reopen":
-    case "session.close":
-    case "session.reset":
-    case "session.compact": return parseOwnersMessage(value);
-    case "session.add":
-    case "session.join": return parseOwnersMessage(value);
-    case "conductor.target": return parseOwnersMessage(value);
-    case "work.session.add":
-    case "work.room.open": return parseOwnersMessage(value);
-    case "work.session.close":
-    case "work.session.reset":
     case "work.session.compact":
-    case "work.session.detach":
     case "work.session.stop": return parseOwnersMessage(value);
-    case "work.session.model": return parseOwnersMessage(value);
     case "work.query.cancel": return parseOwnersMessage(value);
     case "work.helper.report": return parseOwnersMessage(value);
     case "work.session.label":
@@ -517,7 +482,6 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "control.home.settings":
       return parseControlHomeMessage(value);
     case "control.view.open": return parseControlCenterMessage(value);
-    case "control.flow.sessionLimit": return parseControlCenterMessage(value);
     case "control.flow.collapsed": return parseControlCenterMessage(value);
     case "docs.sync.request": return parseControlCenterMessage(value);
     case "experience.request": return parseControlCenterMessage(value);
@@ -576,10 +540,9 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "team.run.open": return parseControlCenterMessage(value);
     case "team.run.result": return parseControlCenterMessage(value);
     case "team.room.request": return parseControlCenterMessage(value);
-    case "owners.room.request": return parseOwnersMessage(value);
-    case "direct.request": return parseOwnersMessage(value);
-    case "owners.reservation.cancel": return parseOwnersMessage(value);
-    case "owners.room.post": return parseOwnersMessage(value);
+    case "direct.request":
+    case "owners.list.request":
+    case "owner.mention": return parseOwnersMessage(value);
     case "worker.visibility":
       if (!isRuntimeId(value.agentId) || typeof value.hidden !== "boolean") return undefined;
       return { type: value.type, agentId: value.agentId, hidden: value.hidden };
@@ -642,9 +605,6 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
         || (value.execution.sessionTarget !== undefined && answer.agentId !== value.execution.sessionTarget)
         || (isRecord(value.execution.intentAnswer) && (answer.agentId !== value.execution.intentAnswer.agentId
           || answer.questionId !== value.execution.intentAnswer.questionId)))) return undefined;
-      const target = value.conductorTarget;
-      if (target !== undefined && (!isRecord(target) || !["new", "followup"].includes(String(target.relation)) ||
-          (target.relation === "followup" ? !isRuntimeId(target.requestId) : target.requestId !== undefined))) return undefined;
       if (
         typeof value.id !== "string" ||
         !value.id ||
@@ -662,14 +622,8 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
         (value.execution.conversationTarget !== undefined && value.execution.conversationTarget !== "current" && value.execution.conversationTarget !== "new") ||
         (value.execution.sessionTarget !== undefined && (typeof value.execution.sessionTarget !== "string" || !/^[A-Za-z0-9._-]{1,200}$/.test(value.execution.sessionTarget))) ||
         (value.execution.editRunId !== undefined && (!isRuntimeId(value.execution.editRunId) || !isRuntimeId(value.execution.sessionTarget)
-          || value.execution.goal !== false || value.execution.newSession !== undefined || value.execution.intentAnswer !== undefined
-          || value.execution.docsAudit !== undefined || target !== undefined)) ||
-        (value.execution.newSession !== undefined && (value.execution.newSession !== true || value.execution.sessionTarget !== undefined)) ||
-        (value.execution.interviewTarget !== undefined && (value.execution.interviewTarget !== true || value.execution.sessionTarget === undefined)) ||
-        (value.execution.mentionGroup !== undefined && (!Array.isArray(value.execution.mentionGroup) || value.execution.mentionGroup.length < 2
-          || value.execution.mentionGroup.length > 100 || value.execution.sessionTarget === undefined
-          || value.execution.mentionGroup.some(number => typeof number !== "string" || !/^A\d{2,3}$/.test(number)))) ||
-        (value.execution.everyone !== undefined && (value.execution.everyone !== true || value.execution.sessionTarget === undefined)) ||
+          || value.execution.goal !== false || value.execution.intentAnswer !== undefined
+          || value.execution.docsAudit !== undefined)) ||
         (value.execution.workIsolation !== undefined && typeof value.execution.workIsolation !== "boolean") ||
         !validSessionExecution(value.execution) ||
         (value.execution.shellResults !== undefined && !parseShellResults(value.execution.shellResults)) ||
@@ -699,7 +653,6 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
         id: value.id,
         text: value.text,
         ...(value.secureInput === true ? { secureInput: true } : {}),
-        ...(isRecord(target) ? { conductorTarget: { relation: target.relation as "new" | "followup", ...(target.requestId ? { requestId: target.requestId as string } : {}) } } : {}),
         attachments,
         execution: {
           ...(value.execution.documentContext !== undefined ? { documentContext: parseDocumentContext(value.execution.documentContext) } : {}),
@@ -713,10 +666,6 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
           ...(typeof value.execution.editRunId === "string" ? { editRunId: value.execution.editRunId } : {}),
           ...(typeof value.execution.sessionTarget === "string" ? { sessionTarget: value.execution.sessionTarget } : {}),
           ...(answer ? { interviewAnswer: answer } : {}),
-          ...(value.execution.interviewTarget === true ? { interviewTarget: true as const } : {}),
-          ...(Array.isArray(value.execution.mentionGroup) ? { mentionGroup: [...new Set(value.execution.mentionGroup as string[])] } : {}),
-          ...(value.execution.everyone === true ? { everyone: true as const } : {}),
-          ...(value.execution.newSession === true ? { newSession: true as const } : {}),
           ...(typeof value.execution.workIsolation === "boolean" ? { workIsolation: value.execution.workIsolation } : {}),
           ...sessionExecution(value.execution),
           ...(value.execution.shellResults !== undefined && parseShellResults(value.execution.shellResults)!.length
@@ -741,8 +690,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (items.length !== value.items.length || new Set(items).size !== items.length) {
         return undefined;
       }
-      if (value.scope !== undefined && value.scope !== "conductor" && value.scope !== "performer") return undefined;
-      return { type: value.type, items, ...(value.scope === "performer" ? { scope: "performer" as const } : {}) };
+      return { type: value.type, items };
     }
   }
   return undefined;

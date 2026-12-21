@@ -150,12 +150,14 @@ exports.checkManagedState = async function (page) {
   // What it does now is said once, without a "now:" prefix (single-uiux #9).
   assert.equal(await detail.locator('.helper-result').textContent(), 'Reading the card tests.');
   assert.equal(await richLine.locator('.af-state-mark[data-kind="working"] .af-spinner').count(), 1);
-  const before = await detail.locator('.helper-elapsed').textContent();
-  await page.waitForFunction(previous => document.querySelector('#helper-dock-detail .helper-elapsed')?.textContent !== previous, before);
+  // One time rule with the rows (helper screen E): how long so far while it works, when it ended once it ends.
+  const before = await detail.locator('.helper-detail-time').textContent();
+  await page.waitForFunction(previous => document.querySelector('#helper-dock-detail .helper-detail-time')?.textContent !== previous, before);
   work.status = 'completed'; work.finishedAt = new Date().toISOString(); rich.status = 'completed'; rich.phase = 'ended';
   work.card = { result: { availability: 'recorded', summary: '**결과:** 보조자 줄을 확인했습니다.' } };
   await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true });
-  assert.ok(await detail.locator('.helper-elapsed').getAttribute('data-duration-end'));
+  assert.equal(await detail.locator('.helper-detail-time').getAttribute('data-duration-start'), null, 'An ended helper shows no running time');
+  assert.match(await detail.locator('.helper-detail-time').getAttribute('title'), /^Ended .+\nTook /);
   assert.equal(await richLine.locator('.af-spinner').count(), 0);
   assert.equal(await detail.locator('.helper-result strong').textContent(), '결과:', 'The report is the rendered result, shown without opening anything');
   assert.equal(await detail.locator('details').count(), 0, 'Nothing folds inside the detail');
@@ -182,10 +184,8 @@ exports.checkManagedState = async function (page) {
     { agentId: 'filter-failed', role: 'verification', status: 'failed' },
     { agentId: 'filter-completed', role: 'work', status: 'completed' }
   ];
-  await emit({ type: 'host.initialize', role: 'main', runtimeAvailable: true, statusItems: ['agents'],
-    capabilities: { submit: { taskModes: ['direct', 'orchestrate'] }, send: { taskModes: ['direct', 'orchestrate'] } } });
-  const mode = page.locator('#orchestrate-mode-button');
-  if (await mode.getAttribute('data-mode') !== 'conductor') await mode.click();
+  await emit({ type: 'host.initialize', role: 'main', runtimeAvailable: true, performerStatusItems: ['agents'],
+    capabilities: { submit: { taskModes: ['direct'] }, send: { taskModes: ['direct'] } } });
   await emit({ type: 'agents.list', agents: filterAgents, workflows: [], workflowsComplete: true });
   assert.match(await page.locator('[data-item-id="agents"]').innerText(), /결정 대기 1.*실패 1/);
   await page.locator('[data-item-id="agents"]').click();

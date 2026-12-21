@@ -164,11 +164,6 @@ body[data-control-view="flow"] .maestro-header > #control-tools { order: 2; }
 .work-controls { max-height: min(560px, 65vh); min-height: 0; overflow: auto; padding: 6px 8px; }
 .work-controls > #maestro-detail { display: flex; position: static; width: auto; min-width: 0; min-height: 0; overflow: visible; border: 0; padding: 0; }
 .work-controls > #maestro-detail > .maestro-worker-history-block { flex: none; max-height: 420px; overflow: auto; }
-.work-controls .role-pools { min-width: 0; padding: 10px 0; max-height: none; overflow: visible; }
-.work-controls .role-pools summary { white-space: normal; overflow: visible; line-height: 1.6; }
-.work-controls .role-pools summary span { display: inline-block; }
-.work-controls .performers-detail { border: 0; min-width: 0; }
-.work-controls .performers-detail, .work-controls .role-pool-groups { overflow-wrap: anywhere; }
 .work-related { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
 .work-related:empty { display: none; }
 
@@ -364,8 +359,8 @@ button.work-helper-count:hover:not(:disabled) { background: var(--vscode-list-ho
 .work-tree.work-queries :is(.work-query-count-icon, .work-arrow-icon) { flex: none; width: 12px; height: 12px; }
 .work-tree.work-queries .work-arrow-icon { margin-inline-end: 3px; vertical-align: -2px; }
 .work-tree.work-queries .work-query-helpers { display: inline-flex; align-items: center; }
-:is(.work-owner-close, .work-tree.work-queries .work-helper-dismiss) { display: inline-flex; align-items: center; justify-content: center; }
-:is(.work-owner-close, .work-tree.work-queries .work-helper-dismiss) > svg { width: 12px; height: 12px; }
+:is(.work-tree.work-queries .work-helper-dismiss) { display: inline-flex; align-items: center; justify-content: center; }
+:is(.work-tree.work-queries .work-helper-dismiss) > svg { width: 12px; height: 12px; }
 /* Every button on an owner's lines shows the theme's focus ring when the keyboard reaches it, as the rows do. */
 .work-tree.work-queries .work-session-head button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 /* High contrast keeps the theme's own colours (live audit L15: a blue band with orange text): the header reads in the
@@ -505,27 +500,15 @@ html[data-af-hidden="true"] .work-tree.work-queries .work-pulse > i { animation-
 .work-tree.work-queries .work-role-editor { display: flex; flex: 0 1 260px; min-width: 120px; }
 .work-tree.work-queries .work-role-editor input { flex: 1; min-width: 0; height: 16px; box-sizing: border-box; padding: 0 4px; font: inherit; font-size: 11px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-focusBorder); border-radius: 2px; outline: none; }
 .work-tree.work-queries .work-role-editor input[aria-invalid="true"] { border-color: var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground)); }
-/* Closed owner sessions (Human 2026-11-10, message 79079e3b): read-only rows with a quiet reopen control. */
-.work-closed-row .work-closed-name { cursor: default; color: var(--vscode-descriptionForeground); }
-/* The owner actions the chat's session tabs held (Human 2026-11-15): one quiet bar above the owners. */
+/* The weekly usage bar (Human 2026-11-15): one quiet bar above the owners. */
 .work-owner-bar { position: sticky; top: -4px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: -4px -8px 6px; padding: 4px 8px; background: var(--vscode-editor-background, var(--vscode-sideBar-background)); border-bottom: 1px solid color-mix(in srgb, var(--vscode-panel-border) 60%, transparent); }
 .work-owner-bar[hidden] { display: none; }
-/* In the control center the owner actions end the header row, after the counts and ↻ (Human 2026-11-15, message
-   551c42e1, "한줄로 합치고 디자인도 바꿔"): one row, quiet toolbar buttons with an icon, separated by a thin divider. */
+/* In the control center the usage ends the header row, after the counts and ↻ (Human 2026-11-15, message 551c42e1),
+   separated by a thin divider. */
 #control-tools > .work-owner-bar { position: static; flex: 0 1 auto; min-width: 0; flex-wrap: nowrap; margin: 0 0 0 auto; padding: 0 0 0 6px; border: 0; border-inline-start: 1px solid color-mix(in srgb, var(--vscode-panel-border) 70%, transparent); background: none; }
 body:not([data-control-view="flow"]) #control-tools > .work-owner-bar { display: none; }
-.work-owner-action { display: inline-flex; flex: none; align-items: center; gap: 4px; height: var(--settings-control-height, 24px); padding: 0 6px; border: 0; border-radius: 4px; background: transparent; color: var(--vscode-descriptionForeground); font: inherit; font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer; }
-.work-owner-action:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
-.work-owner-action:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-.work-owner-icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
-.work-owner-action.work-owner-add { color: var(--vscode-foreground); }
-.work-owner-action.work-owner-add .work-owner-icon { stroke-width: 1.7; }
-.work-owner-action[data-full], .work-owner-action:disabled { opacity: .45; cursor: not-allowed; }
-.work-owner-action[data-full]:hover { color: var(--vscode-descriptionForeground); background: transparent; }
-.work-owner-count { min-width: 14px; padding: 1px 4px; border-radius: 999px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); font-size: 10px; line-height: 12px; text-align: center; font-variant-numeric: tabular-nums; }
-.work-owner-action.work-owner-group[aria-expanded="true"] { color: var(--vscode-foreground); background: var(--vscode-toolbar-activeBackground, var(--vscode-toolbar-hoverBackground)); }
 /* The weekly usage per provider ends the bar (Human 2026-11-15): small quiet text, the level told by the text colour only.
-   It gives way first on a narrow window: short provider names, then an ellipsis; the buttons keep their size. */
+   It gives way on a narrow window: short provider names, then an ellipsis. */
 .work-owner-usage { display: block; flex: 0 1 auto; min-width: 0; height: var(--settings-control-height, 24px); margin-inline-start: 4px; padding: 0 4px; overflow: hidden; border: 0; border-radius: 4px; background: transparent; color: var(--vscode-descriptionForeground); font: inherit; font-size: 11px; line-height: var(--settings-control-height, 24px); white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; cursor: pointer; }
 .work-owner-usage[hidden] { display: none; }
 .work-owner-usage:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
@@ -542,41 +525,14 @@ body:not([data-control-view="flow"]) #control-tools > .work-owner-bar { display:
 .work-owner-usage-item[data-level="error"] .work-owner-usage-value { color: var(--vscode-errorForeground, #f48771); }
 .work-owner-usage-short { display: none; }
 @media (max-width: 760px) { :is(.work-owner-usage-label, .work-owner-usage-name) { display: none; } .work-owner-usage-short { display: inline; } }
-/* Narrower still, the buttons keep their icons and counts (the tooltip keeps the names) so the short usage stays readable. */
-@media (max-width: 680px) { #control-tools > .work-owner-bar:has(> .work-owner-usage:not([hidden])) .work-owner-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
-@media (max-width: 560px) { #control-tools > .work-owner-bar .work-owner-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
-/* An opened list of hidden or closed owners under the bar. */
-.work-tree.work-queries .work-owner[data-kind="group"] { padding-bottom: 6px; border-bottom: 1px solid color-mix(in srgb, var(--vscode-panel-border) 60%, transparent); }
-/* A clock for an owner's own reservation and a dot for an owner another owner called, inside its number. */
-.work-owner-signs { display: inline-flex; align-items: center; gap: 3px; margin-inline-start: 4px; vertical-align: 1px; }
-.work-owner-reserved { position: relative; display: inline-block; width: 8px; height: 8px; border: 1px solid var(--vscode-descriptionForeground); border-radius: 50%; box-sizing: border-box; }
-.work-owner-reserved::after { content: ""; position: absolute; left: 2.5px; top: 1px; width: 1px; height: 2.5px; background: var(--vscode-descriptionForeground); box-shadow: 1px 1.5px 0 0 var(--vscode-descriptionForeground); }
-/* The called mark is the shared status dot (af-status-dot, unit E9). */
-/* × closes an owner (not the chat's first session), muted at the header's end. */
-.work-owner-close { flex: none; margin-inline-start: auto; width: 18px; height: 16px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--vscode-descriptionForeground); font: inherit; font-size: 13px; line-height: 16px; cursor: pointer; }
-.work-owner-close:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
-/* The owner's own conversation reset, as quiet as ×, just before it (or at the end for the chat's first session). */
-.work-owner-reset { flex: none; display: inline-flex; align-items: center; justify-content: center; margin-inline-start: auto; width: 18px; height: 16px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--vscode-descriptionForeground); cursor: pointer; }
-.work-owner-reset svg { width: 12px; height: 12px; }
-.work-owner-reset:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
-.work-owner-reset + .work-owner-close { margin-inline-start: 2px; }
-/* Detaching an owner as a single (사용자님 2026-12-05) sits between ↺ and ×, as quiet as both. */
-.work-owner-detach { flex: none; display: inline-flex; align-items: center; justify-content: center; margin-inline-start: 2px; width: 18px; height: 16px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--vscode-descriptionForeground); cursor: pointer; }
-.work-owner-detach svg { width: 12px; height: 12px; }
-.work-owner-detach:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
-.work-owner-detach + .work-owner-close { margin-inline-start: 2px; }
-/* Without detach and × (the chat's first session) the reset keeps their places (each 18px wide, 2px margin and the 6px header gap)
-   free, so the resets line up. */
-.work-owner-reset:last-child { margin-inline-end: 52px; }
-/* Compact now, beside ↺ and as quiet: the pair moves to the header's end together. Off while the owner works or when its
-   provider cannot compact; it turns while compacting. */
+/* Compact now, quiet at the header's end. Off while the owner works or when its provider cannot compact; it turns while
+   compacting. */
 .work-owner-compact { flex: none; display: inline-flex; align-items: center; justify-content: center; margin-inline-start: auto; width: 18px; height: 16px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--vscode-descriptionForeground); cursor: pointer; }
 .work-owner-compact svg { width: 12px; height: 12px; }
 .work-owner-compact:hover:not([aria-disabled="true"]) { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
 .work-owner-compact[aria-disabled="true"] { opacity: .4; cursor: default; }
 .work-owner-compact[aria-busy="true"] { opacity: 1; color: var(--vscode-foreground); }
-.work-owner-compact + .work-owner-reset { margin-inline-start: 2px; }
-/* Stopping one owner and cancelling one waiting query (Human 2026-11-17): quiet icon buttons like ↺ and ×; the press stays
+/* Stopping one owner and cancelling one waiting query (Human 2026-11-17): quiet icon buttons; the press stays
    shown, without motion, until the owner stops or the query leaves. */
 .work-owner-stop, .work-tree.work-queries .work-query-cancel { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 16px; padding: 0;
   border: 0; border-radius: 3px; background: transparent; color: var(--vscode-descriptionForeground); cursor: pointer; }
@@ -586,13 +542,9 @@ body:not([data-control-view="flow"]) #control-tools > .work-owner-bar { display:
 .work-owner-stop[aria-disabled="true"], .work-tree.work-queries .work-query-cancel[aria-disabled="true"] { opacity: .4; cursor: default; }
 .work-owner-stop:focus, .work-tree.work-queries .work-query-cancel:focus { outline: none; }
 .work-owner-stop:focus-visible, .work-tree.work-queries .work-query-cancel:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-.work-owner-stop + :is(.work-owner-compact, .work-owner-reset, .work-owner-close) { margin-inline-start: 2px; }
+.work-owner-stop + .work-owner-compact { margin-inline-start: 2px; }
 .work-tree.work-queries .work-owner[data-kind="unassigned"] .work-session-name { font-weight: 600; }
 /* While the owner compacts, the button holds the shared spinner (af-spinner, unit E9). */
-.work-closed-reopen { flex: none; margin-left: 8px; padding: 0 6px; border: 1px solid var(--vscode-button-border, var(--vscode-panel-border)); border-radius: 3px; background: transparent; color: var(--vscode-textLink-foreground); font: inherit; font-size: 11px; line-height: 16px; cursor: pointer; }
-.work-closed-reopen:hover { background: var(--vscode-toolbar-hoverBackground); }
-.work-closed-reopen:disabled { opacity: .5; cursor: default; }
-.work-closed-group .work-session-kind { color: var(--vscode-descriptionForeground); }
 
 /* Align the work pane's queue with the chat pane's existing bottom status bar. */
 .work-queue-bar { flex: 0 0 22px; height: 22px; min-height: 22px; box-sizing: border-box; white-space: nowrap; overflow-y: hidden; gap: 8px; }
@@ -636,25 +588,6 @@ body:not([data-control-view="flow"]) #control-tools > .work-owner-bar { display:
 /* A working owner's moving mark sits at the start of its activity line, where "수행 중 · …" is told (Human 2026-11-15,
    message c885cc25), not on the header tag; with the helpers' dots it is all that moves in an owner's area. */
 /* The beat is the shared pulsing status dot (af-status-dot, unit E9); only its place on the line is set here. */
-
-/* An owner's own model (Human 2026-11-18, messages fa92db87 and f5f79959): the header's model label is a quiet button that
-   opens a small menu of the owner's provider's models and reasoning efforts; a chosen model reads in the normal text colour. */
-.work-tree.work-queries .work-session-head > button.work-owner-model { box-sizing: content-box; padding: 0; margin: 0; border: 0; border-radius: 2px; background: transparent; font: inherit; font-size: 11px; text-align: start; cursor: pointer; }
-/* The button follows the owner's buttons in the document (Tab reaches ■ first); it is drawn in the model column. */
-.work-tree.work-queries .work-session-head:has(> button.work-owner-model) > :is(.work-fold, .work-owner-state, .work-session-kind, .work-session-name, .work-owner-status) { order: -2; }
-.work-tree.work-queries .work-session-head > button.work-owner-model { order: -1; }
-.work-tree.work-queries .work-session-head > .work-owner-reset:has(+ button.work-owner-model:last-child) { margin-inline-end: 52px; }
-.work-tree.work-queries .work-session-head > button.work-owner-model:hover { background: var(--vscode-toolbar-hoverBackground); box-shadow: 0 0 0 2px var(--vscode-toolbar-hoverBackground); }
-.work-tree.work-queries .work-session-head > button.work-owner-model:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-.work-tree.work-queries .work-session-head > button.work-owner-model[aria-expanded="true"] { background: var(--vscode-toolbar-activeBackground, var(--vscode-toolbar-hoverBackground)); box-shadow: 0 0 0 2px var(--vscode-toolbar-activeBackground, var(--vscode-toolbar-hoverBackground)); }
-.work-tree.work-queries .work-session-head > button.work-owner-model[data-own="true"] { text-decoration: underline dotted; text-underline-offset: 2px; }
-/* The owner's model menu has the composer's frame and model rows (settings.css :is(#model-menu, .work-owner-model-menu)):
-   three columns, the role's name, its model picker and its reasoning slider, the same in every row (Human 2026-11-18). */
-.work-owner-model-menu { --af-control-radius: 0px; position: fixed; z-index: 6; display: flex; flex-direction: column; box-sizing: border-box; width: min(520px, calc(100vw - 8px)); max-height: calc(100vh - 8px); padding: 14px; overflow: auto; border-radius: 0; font-size: 12px;
-  color: var(--af-menu-foreground); background-color: var(--af-menu-background); border: 1px solid var(--af-menu-border); box-shadow: var(--af-menu-shadow); animation: af-fade-in var(--af-motion-short) var(--af-ease-enter); }
-.work-owner-model-menu .agent-model-row { grid-template-columns: 124px minmax(0, 1.35fr) minmax(84px, 1fr); }
-.work-owner-model-empty { padding: 6px 4px 0; color: var(--vscode-descriptionForeground); font-size: 11px; }
-.work-owner-model-empty { padding: 5px 9px; }
 
 /* Request stage activity dots (moved from static/css/loading.css by unit E12). */
 /* A readable activity cue beside the small routing glyph and live request state.

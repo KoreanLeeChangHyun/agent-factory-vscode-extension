@@ -163,7 +163,6 @@ async function checkInterviewChoices(page) {
   await page.locator('#prompt').press('Enter');
   const unrelated = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').at(-1));
   assert.equal(unrelated.execution.intentAnswer, undefined, JSON.stringify(unrelated.execution));
-  assert.equal(unrelated.execution.interviewTarget, undefined);
   assert.equal(unrelated.execution.interviewAnswer, undefined);
   await emit({ ...unrelated, type: 'chat.started' });
   assert.equal(await page.locator('#interview-dock').isVisible(), true, 'A composer message leaves the question open');
@@ -216,7 +215,6 @@ async function checkInterviewChoices(page) {
   const followUp = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').at(-1));
   assert.equal(followUp.text, '범위는 나중에 다시 정하겠습니다.');
   assert.equal(followUp.execution.sessionTarget, undefined, JSON.stringify(followUp.execution));
-  assert.equal(followUp.execution.interviewTarget, undefined);
   await emit({ ...followUp, type: 'chat.started' });
   await emit({ type: 'session.bound', agentId: 'interview', conversationId: 'owners', reset: true });
   for (const owner of ['owner-a', 'owner-b']) {
@@ -227,10 +225,12 @@ async function checkInterviewChoices(page) {
     } });
   }
   const picker = page.locator('.interview-picker');
-  assert.equal((await picker.textContent()).includes('owner-a'), false, 'No raw agent ID before the session numbers arrive');
-  await emit({ type: 'chat.sessions', sessions: [{ agentId: 'owner-a', number: 'A01' }, { agentId: 'owner-b', number: 'A02' }] });
-  const ownerA = await picker.locator('option').filter({ hasText: 'A01' }).getAttribute('value');
-  const ownerB = await picker.locator('option').filter({ hasText: 'A02' }).getAttribute('value');
+  assert.equal((await picker.textContent()).includes('owner-a'), false, 'The picker never shows a raw agent ID');
+  const values = await picker.locator('option').evaluateAll(options => options.map(option => option.value).filter(Boolean));
+  assert.equal(values.length, 2);
+  await picker.selectOption(values[0]);
+  const firstIsA = await page.locator('.interview-dock-question').textContent() === 'owner-a 질문';
+  const [ownerA, ownerB] = firstIsA ? values : values.slice().reverse();
   await page.locator('#prompt').fill('선택해도 유지되는 초안');
   await picker.selectOption(ownerA);
   assert.equal(await page.locator('.interview-dock-question').textContent(), 'owner-a 질문');
@@ -339,50 +339,6 @@ async function checkInterviewChoices(page) {
   await page.setViewportSize({ width: 786, height: 650 });
   if (process.env.AF_INTERVIEW_BADGE_SHOT) await page.screenshot({ path: process.env.AF_INTERVIEW_BADGE_SHOT });
 
-  // Human report 2026-11-14 (message e1da4153): in a conductor chat another owner running, or a message waiting for
-  // another owner, disabled every button of an owner's interview.
-  await emit({ type: 'host.initialize', panelId: 'interview', role: 'main', conductorChat: true, runtimeAvailable: true, capabilities: { submit: capability, send: capability } });
-  await emit({ type: 'session.bound', agentId: 'interview', conversationId: 'conductor-busy', reset: true });
-  await emit({ type: 'interview.question', runId: 'conductor-busy', question: {
-    id: 'scope-1-of-4', current: 1, total: 4, text: '리팩토링 범위를 어디까지 할까요?',
-    options: [{ value: '1', label: 'extension만' }, { value: '2', label: 'extension + plugin' }], recommendedValue: '1',
-    intent: { agentId: 'A06', requestId: 'refactor', questionId: 'scope-1-of-4', revision: 2 }
-  } });
-  await emit({ type: 'run.state', running: true });
-  await emit({ type: 'chat.restored', requests: [{ id: 'other-owner-request', text: '다른 담당자에게 보낸 질의', attachments: [], execution: { sessionTarget: 'A02' } }] });
-  // Human report 2026-11-15 (message 16388d04): a later, unrelated message to the interviewing owner (or one not yet
-  // routed) also disabled the open question; only a bound answer or the owner's next question closes it.
-  await emit({ type: 'chat.started', id: 'later-unrelated', text: '화면이 좀 이상하다', attachments: [], execution: { taskMode: 'direct', sessionTarget: 'A06' } });
-  assert.equal(await page.locator('.message').filter({ hasText: '화면이 좀 이상하다' }).count() > 0, true, 'The later message is in the timeline');
-  const busyDock = page.locator('#interview-dock');
-  assert.equal(await busyDock.locator('.interview-dock-question').textContent(), '리팩토링 범위를 어디까지 할까요?');
-  assert.equal(await busyDock.locator('.interview-dock-option').first().isEnabled(), true, 'Another owner working does not disable the answer');
-  assert.equal(await busyDock.locator('.interview-dock-action').first().isEnabled(), true);
-  await busyDock.locator('.interview-dock-option').nth(1).click();
-  const busyAnswer = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').at(-1));
-  assert.equal(busyAnswer.text, '2');
-  assert.deepEqual(busyAnswer.execution.intentAnswer, { agentId: 'A06', requestId: 'refactor', questionId: 'scope-1-of-4', revision: 2 });
-
-  // Human 2026-11-15 (message 8e5591d1, replacing 99af754c): with the box open, composer messages are still assigned as
-  // usual (session tab, mention or router); the interview is answered only from its own reply box.
-  await emit({ ...busyAnswer, type: 'chat.started' });
-  await emit({ type: 'chat.sessions', sessions: [{ agentId: 'A06', number: 'A06' }, { agentId: 'A02', number: 'A02' }] });
-  const lastSend = () => page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').at(-1));
-  assert.equal(await page.locator('#interview-dock').isVisible(), true, 'The interview awaiting its next question stays open');
-  await page.locator('#prompt').fill('인터뷰가 열린 채 보낸 다른 질의');
-  await page.locator('#prompt').press('Enter');
-  let routed = await lastSend();
-  assert.equal(routed.execution.sessionTarget, undefined, JSON.stringify(routed.execution));
-  assert.equal(routed.execution.interviewTarget, undefined);
-  assert.equal(routed.execution.interviewAnswer, undefined);
-  assert.equal(routed.execution.intentAnswer, undefined);
-  await emit({ ...routed, type: 'chat.started' });
-  await page.locator('#prompt').fill('@A02 인터뷰가 열린 채 멘션한 질의');
-  await page.locator('#prompt').press('Enter');
-  routed = await lastSend();
-  assert.equal(routed.execution.sessionTarget, 'A02', JSON.stringify(routed.execution));
-  assert.equal(routed.execution.interviewTarget, undefined);
-  assert.equal(routed.execution.interviewAnswer, undefined);
   // The interview button is always there in a Main chat and only opens and closes the interview window (Human 2026-11-15,
   // messages 8f431db4 and 5303f26f); with no interview in progress the window says so, and nothing is sent.
   const interviewButton = page.locator('#interview-button');
@@ -399,47 +355,22 @@ async function checkInterviewChoices(page) {
   assert.equal(await page.locator('#interview-dock').isHidden(), true, 'Pressing again closes it');
   assert.equal(await page.evaluate(() => window.sentMessages.length), sentBeforeToggle, 'Toggling sends nothing');
 
-  // In a conductor chat an owner's answer with a choice table stays choosable while other owners work and the Human writes to
-  // them; a later message to the same owner closes it (Human 2026-11-15, message 6ce17ba0: "인터뷰 선택이 안되는데").
-  await emit({ type: 'host.initialize', panelId: 'conductor-choices', agentId: 'main-c', conversationId: 'conductor-choices', role: 'main', runtimeAvailable: true, conductorChat: true, capabilities: { submit: capability, send: capability } });
-  await emit({ type: 'session.bound', agentId: 'main-c', conversationId: 'conductor-choices', reset: true });
-  await emit({ type: 'chat.sessions', sessions: [{ agentId: 'owner-a', number: 'A05' }, { agentId: 'owner-b', number: 'A02' }] });
-  const choiceTable = '**질문 [1/4]:** 어떻게 처리할까요?\n\n| 선택지 | 결정 | 장점 | 단점 |\n|---|---|---|---|\n| 1 | 자동 | 빠름 | 위험 |\n| 2 | 버튼 | 안전 | 번거로움 |\n\n**권고:** 1번';
-  const turn = (id, agentId, request, text, status) => [
-    { type: 'chat.route', route: { messageId: id, producer: 'host', revision: 1, observedAt: '2026-11-15T16:40:00Z', request, status: 'completed', agentId, selection: 'existing' } },
-    { type: 'chat.started', id, text: request, attachments: [], submission: { runId: 'run-' + id, taskMode: 'direct' } },
-    { type: 'chat.output', output: { id: 'out-' + id, producer: 'host', revision: 1, editor: { status: 'skipped', reason: 'single-source' },
-      runs: [{ agentId, runId: 'run-' + id, request, messageIds: [id], status, text, final: status !== 'running', conflicts: [] }] } }];
-  for (const message of turn('ask', 'owner-a', '제안 인터뷰', choiceTable, 'needs-human-decision')) await emit(message);
-  for (const message of turn('other', 'owner-b', '다른 담당자 일', '', 'running')) await emit(message);
-  await emit({ type: 'run.state', running: true });
-  const ownerChoices = page.locator('[data-id="out-ask"] .interview-choice, #interview-dock .interview-choice');
-  await ownerChoices.first().waitFor();
-  assert.equal(await ownerChoices.first().isEnabled(), true, 'Another owner working does not disable this owner\'s choices');
-  for (const message of turn('again', 'owner-a', 'A05에게 다른 질문', '답', 'completed')) await emit(message);
-  assert.equal(await page.locator('#interview-dock .interview-choice:enabled, [data-id="out-ask"] .interview-choice:enabled').count(), 0,
-    'A later message to the same owner closes its choices');
-  await checkConductorOwnerQuestions(page, emit, capability);
+  await checkOwnerQuestions(page, emit, capability);
 }
 
 // Human report 2026-11-16 ("@A02 지금 인터뷰 버그 있는데 선택이 안됨"), replayed from A05's real answers of 2026-11-15/16:
 // the owner re-asked "질문 [1/4] (다시):" and asked 2/4-4/4 as numbered [[proposal]] lists, so the box stayed on the
-// first question, and that question had every control disabled because the Human had written to A05 since.
-async function checkConductorOwnerQuestions(page, emit, capability) {
-  const A05 = 'main-0775-c4', A02 = 'main-a02', A06 = 'main-a06';
+// first question. The owner chat reads both forms, and a later message to the owner closes the question.
+async function checkOwnerQuestions(page, emit, capability) {
   const dock = page.locator('#interview-dock');
   const lastSend = () => page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').at(-1));
   const start = async name => {
-    await emit({ type: 'host.initialize', panelId: name, agentId: 'main-c', conversationId: name, role: 'main', runtimeAvailable: true, conductorChat: true, capabilities: { submit: capability, send: capability } });
+    await emit({ type: 'host.initialize', panelId: name, agentId: 'main-c', conversationId: name, role: 'main', runtimeAvailable: true, capabilities: { submit: capability, send: capability } });
     await emit({ type: 'session.bound', agentId: 'main-c', conversationId: name, reset: true });
-    await emit({ type: 'chat.sessions', sessions: [{ agentId: A05, number: 'A05' }, { agentId: A02, number: 'A02' }, { agentId: A06, number: 'A06' }] });
   };
-  // routed: the host's assignment of the message; owner: the run's recorded owner. Either may be missing in real records.
-  const turn = async (id, request, text, status, { routed, owner } = {}) => {
-    if (routed) await emit({ type: 'chat.route', route: { messageId: id, producer: 'host', revision: 1, observedAt: '2026-11-16T13:44:00Z', request, status: 'completed', agentId: routed, selection: 'existing' } });
+  const turn = async (id, request, text) => {
     await emit({ type: 'chat.started', id, text: request, attachments: [], submission: { runId: 'run-' + id, taskMode: 'direct' } });
-    await emit({ type: 'chat.output', output: { id: 'out-' + id, producer: 'host', revision: 1, editor: { status: 'skipped', reason: 'single-source' },
-      runs: [{ ...(owner ? { agentId: owner } : {}), runId: 'run-' + id, request, messageIds: [id], status, text, final: status !== 'running', conflicts: [] }] } });
+    if (text) await emit({ type: 'chat.assistant', id: 'out-' + id, text, phase: 'final', runId: 'run-' + id });
   };
   const open = async (progress, message) => {
     assert.equal(await dock.isVisible(), true, message + ': the box shows the question');
@@ -455,73 +386,38 @@ async function checkConductorOwnerQuestions(page, emit, capability) {
     '[[topic: 담당자 대화방 작업 기록 표시]]\n1. [[proposal: 작업 기록 한 줄로 축소]] 작업 기록을 한 줄로 줄이고 담당자 번호를 붙입니다. **(추천)**\n' +
     '2. [[proposal: 작업 기록 숨김 전환]] 기본 화면에는 대화만 보여 줍니다.\n\n번호로 답해 주시면 인터뷰를 마칩니다.';
 
-  await start('conductor-owner-questions');
-  await turn('a05-ask', '수정하셈 그리고 답을 기다리는 제안은 인터뷰 진행', reasked, 'needs-human-decision', { routed: A05, owner: A05 });
+  await start('owner-questions');
+  await turn('a05-ask', '수정하셈 그리고 답을 기다리는 제안은 인터뷰 진행', reasked);
   await open('질문 1/4', 'A re-asked question heading "(다시)"');
-  // Another owner working, a message waiting for another owner, and a message not yet assigned leave it answerable.
-  await turn('a02-work', '@A02 다른 일', '', 'running', { routed: A02, owner: A02 });
-  await emit({ type: 'run.state', running: true });
-  await emit({ type: 'chat.restored', requests: [{ id: 'a06-waiting', text: '@A06 대기 중인 질의', attachments: [], execution: { sessionTarget: A06 } }] });
-  await emit({ type: 'chat.started', id: 'unassigned', text: '아직 배정 전인 메시지', attachments: [], submission: { runId: 'run-unassigned', taskMode: 'direct' } });
-  await open('질문 1/4', 'Another owner running, another owner\'s waiting message and an unassigned message');
-  // A typed "@A05 1" answers it and the owner's next question, a numbered [[proposal]] list, takes the box.
-  await turn('a05-answer', '@A05 1', listed, 'needs-human-decision', { routed: A05, owner: A05 });
+  // A typed "1" answers it and the owner's next question, a numbered [[proposal]] list, takes the box.
+  await turn('a05-answer', '1', listed);
   await open('질문 4/4', 'A numbered [[proposal]] list question');
   assert.deepEqual(await dock.locator('.interview-dock-option-name').allTextContents(), ['작업 기록 한 줄로 축소', '작업 기록 숨김 전환']);
   assert.equal(await dock.locator('.interview-dock-table tbody tr').first().locator('.interview-dock-recommended').count(), 1);
-  if (process.env.AF_INTERVIEW_CONDUCTOR_SHOT) await page.screenshot({ path: process.env.AF_INTERVIEW_CONDUCTOR_SHOT });
+  if (process.env.AF_INTERVIEW_OWNER_SHOT) await page.screenshot({ path: process.env.AF_INTERVIEW_OWNER_SHOT });
   await dock.locator('.interview-dock-option').first().click();
   const chosen = await lastSend();
   assert.equal(chosen.text, '1');
-  assert.equal(chosen.execution.sessionTarget, A05, 'A clicked option goes to the asking owner, not the router');
   await closed('An answered question closes');
 
-  // The run's owner is missing from the record: the assignment of the message it answers names the owner.
-  await start('conductor-owner-missing');
-  await turn('a02-busy', '@A02 다른 일', '', 'running', { routed: A02, owner: A02 });
-  await emit({ type: 'run.state', running: true });
-  await turn('no-owner', '@A05 다음 질문', listed, 'needs-human-decision', { routed: A05 });
-  await open('질문 4/4', 'A run without its owner recorded');
-  await dock.locator('.interview-dock-input').fill('둘 다 보고 싶습니다.');
-  await dock.locator('.interview-dock-input').press('Enter');
-  assert.equal((await lastSend()).execution.sessionTarget, A05, 'The reply box answers the owner found from the assignment');
-  // Neither owner nor assignment is known: other work still leaves it answerable.
-  await start('conductor-owner-unknown');
-  await turn('a02-busy', '@A02 다른 일', '', 'running', { routed: A02, owner: A02 });
-  await emit({ type: 'run.state', running: true });
-  await turn('unknown', '질문', listed, 'needs-human-decision');
-  await open('질문 4/4', 'A question whose owner is unknown');
-
-  // A marker question has no answer binding: other owners working leave it open; a later message to its owner closes it.
-  await start('conductor-marker');
-  await turn('marker', '@A05 인터뷰', '질문을 드립니다.', 'needs-human-decision', { routed: A05, owner: A05 });
+  // A marker question has no answer binding: a later message to its owner closes it.
+  await start('owner-marker');
+  await turn('marker', '인터뷰', '질문을 드립니다.');
   await emit({ type: 'interview.question', runId: 'run-marker', question: { id: 'marker-2-of-3', current: 2, total: 3, text: '범위를 정할까요?',
     options: [{ value: '1', label: '작게', pros: '빠름', cons: '부족' }, { value: '2', label: '크게', pros: '충분', cons: '느림' }], yesNo: false } });
-  await turn('a02-busy', '@A02 다른 일', '', 'running', { routed: A02, owner: A02 });
-  await emit({ type: 'run.state', running: true });
-  await emit({ type: 'chat.started', id: 'marker-unassigned', text: '배정 전 메시지', attachments: [], submission: { runId: 'run-marker-unassigned', taskMode: 'direct' } });
-  await open('질문 2/3', 'A marker question while another owner works');
-  await turn('marker-again', '@A05 잠깐 다른 이야기', '네.', 'completed', { routed: A05, owner: A05 });
+  await open('질문 2/3', 'A marker question');
+  await turn('marker-again', '잠깐 다른 이야기', '네.');
   await closed('A later message to the same owner closes the marker question');
 
-  // The same for a Markdown question: once the Human writes to that owner again the box no longer keeps it with dead controls.
-  await start('conductor-moved-on');
-  await turn('moved-ask', '@A05 인터뷰', listed, 'needs-human-decision', { routed: A05, owner: A05 });
+  // A Markdown question: a message waiting for the owner closes it, so the box never keeps it with dead controls.
+  await start('owner-moved-on');
+  await turn('moved-ask', '인터뷰', listed);
   await open('질문 4/4', 'Before the Human writes to the owner again');
-  await page.locator('#prompt').fill('@A05 추가 인터뷰할 내용은?');
+  await page.locator('#prompt').fill('추가 인터뷰할 내용은?');
   await page.locator('#prompt').press('Enter');
   const followUp = await lastSend();
-  assert.equal(followUp.execution.sessionTarget, A05);
-  await closed('A message waiting for the same owner closes it');
-  await emit({ type: 'chat.route', route: { messageId: followUp.id, producer: 'host', revision: 1, observedAt: '2026-11-16T13:44:00Z', request: followUp.text, status: 'completed', agentId: A05, selection: 'existing' } });
-  await emit({ ...followUp, type: 'chat.started' });
-  await emit({ type: 'chat.output', output: { id: 'out-moved-on', producer: 'host', revision: 1, editor: { status: 'skipped', reason: 'single-source' },
-    runs: [{ agentId: A05, runId: 'run-moved-on', request: followUp.text, messageIds: [followUp.id], status: 'needs-human-decision', text: '남은 질문은 하나입니다.', final: true, conflicts: [] }] } });
-  // The owner's next answer asks in prose (needs-human-decision without a question): the old question's choices are gone
-  // and the box shows that answer as "답변 필요" with only the reply box (Human 2026-11-18, message f95610ed).
-  assert.equal(await page.locator('#interview-dock .interview-choice').count(), 0, 'A later message to the same owner closes the old question');
-  assert.equal(await dock.locator('.interview-dock-title').textContent(), '답변 필요');
-  assert.equal(await dock.locator('.interview-dock-input').isEnabled(), true, 'The prose decision is answered from the box');
+  assert.equal(followUp.text, '추가 인터뷰할 내용은?');
+  await closed('A message waiting for the owner closes it');
 }
 
 module.exports = { checkInterviewChoices };

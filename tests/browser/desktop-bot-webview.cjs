@@ -28,7 +28,7 @@ function fixtureServer() {
         localizationScriptUri: '/static/js/localization.js', chatModuleBaseUri: '/static/js', chatStyleBaseUri: '/static/css', scriptUri: '/static/js/chat.js',
         markdownScriptUri: '/static/vendor/markdown-it.min.js', svgScriptUri: '/static/js/archify-svg.js', syntaxScriptUri: '/static/vendor/syntax-highlighter.js',
         ansiScriptUri: '/static/js/ansi-renderer.js', executionReferencesScriptUri: '/static/js/execution-references.js', iconUri: '/static/images/agent-factory.svg',
-        conductorArtUri: '/static/images/role-conductor.svg', performerArtUri: '/static/images/role-soloist.svg' })) html = html.replaceAll('{{' + key + '}}', value);
+        performerArtUri: '/static/images/role-soloist.svg' })) html = html.replaceAll('{{' + key + '}}', value);
       response.setHeader('Content-Type', 'text/html');
       response.end(html);
       return;

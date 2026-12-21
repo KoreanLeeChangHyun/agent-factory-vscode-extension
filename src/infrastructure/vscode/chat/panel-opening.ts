@@ -1,6 +1,6 @@
 /**
  * Opening, restoring and attaching chat panels (refactoring unit 30 lane 3, moved from the chat panel manager): a saved
- * chat opened from the list or at startup, a tab VS Code restored, a new draft or conductor chat, renaming and the
+ * chat opened from the list or at startup, a tab VS Code restored, a new draft chat, renaming and the
  * bound panel's subscriptions. The manager keeps one-line delegates for these, so the steps tests replace on it are the
  * ones these call.
  */
@@ -9,7 +9,6 @@ import { join } from "node:path";
 import * as vscode from "vscode";
 import { describeError, diagnostics } from "../../../common/diagnostics";
 import { localize } from "../../../common/localization";
-import { CONDUCTOR_CHAT_TITLE, conductorRenameRefusal, joinedPrimary } from "../../../modules/conductor/index";
 import { createDraftChatState, restoreChatState, LAST_CHAT_KEY, type ChatPanelState } from "../../../modules/chat-panels/index";
 import type { AgentRuntimeClient } from "../../agent-factory/runtime/client/agent-client";
 import { ensureAgentPresets } from "../settings/agent-settings-store";
@@ -48,8 +47,6 @@ export class PanelOpening {
 
   public async openSidebarAgent(state: ChatPanelState, background = false): Promise<void> {
     state = this.host.restoreProjectBinding(state);
-    state = this.joinedChat(state);
-    if (this.host.isConductorChat(state) && !this.host.conductors.enabled(state.projectRoot)) return;
     if (this.host.removedChat(state) || this.host.deletingPanels.has(state.panelId)) return;
     state = await this.host.chatPanels.binding.recover(state);
     this.host.startupHandled = true;
@@ -59,19 +56,6 @@ export class PanelOpening {
     const operation = this.openSidebarPanel(state, background);
     this.openingChats.set(key, operation);
     try { await operation; } finally { if (this.openingChats.get(key) === operation) this.openingChats.delete(key); }
-  }
-
-  /**
-   * A single that joined a conductor chat answers there now (사용자님 2026-12-05, messages 54b69f92 and 27b4de82): opening
-   * its old chat from the list or the history opens that conductor chat instead.
-   */
-  private joinedChat(state: ChatPanelState): ChatPanelState {
-    const primary = state.agentId && !this.host.isConductorChat(state) ? joinedPrimary(state.agentId) : undefined;
-    if (!primary) return state;
-    const conductor = [...this.host.panels.values()].find(panel => !panel.disposed && this.host.sameProject(panel.state, state) && panel.state.agentId === primary)?.state
-      ?? this.host.savedAgents().find(saved => this.host.sameProject(saved, state) && saved.agentId === primary);
-    if (conductor) hostLog.info("chat.open.joined", { agentId: state.agentId, primary });
-    return conductor ?? state;
   }
 
   private async openSidebarPanel(state: ChatPanelState, background: boolean): Promise<void> {
@@ -113,7 +97,6 @@ export class PanelOpening {
   }
 
   public async renameSidebarAgent(state: ChatPanelState, title: string): Promise<void> {
-    if (await this.host.conductors.refuseRename(state, title)) return;
     const updated = { ...state, title };
     for (const managed of this.host.panels.values()) {
       if (!this.host.sameProject(managed.state, state) || (managed.state.panelId !== state.panelId && (!state.agentId || managed.state.agentId !== state.agentId))) continue;
@@ -121,7 +104,6 @@ export class PanelOpening {
       managed.panel.title = title;
       if (this.host.tabLoading(managed)) managed.runningTitle?.refresh();
       await this.host.post(managed.panel, { type: "chat.renamed", title });
-      this.host.conductors.renameFlowChat(managed.state);
     }
     await this.host.rememberAgent(updated);
   }
@@ -129,13 +111,12 @@ export class PanelOpening {
   public async openStartup(): Promise<void> {
     if (this.host.startupHandled || this.host.disposed) return;
     this.host.startupHandled = true;
-    this.host.conductors.updateContext();
     // VS Code owns the restored groups, tab order and selected editors. Startup preferences only fill an absent layout.
     if (this.host.tabs.hasRestoredLayout()) return;
     if (this.host.general.current().startup === "new") { await this.host.openDraft(); return; }
     if (this.host.context.workspaceState?.get<boolean>(LAST_CHAT_CLOSED_KEY)) return;
     const last = this.host.context.workspaceState?.get<string>(LAST_CHAT_KEY);
-    const saved = this.host.savedAgents().filter(entry => !this.host.isConductorChat(entry) || this.host.conductors.enabled(entry.projectRoot));
+    const saved = this.host.savedAgents();
     const state = saved.find(entry => entry.panelId === last) ?? saved.at(-1);
     if (state) await this.host.openSidebarAgent(state);
   }
@@ -174,13 +155,8 @@ export class PanelOpening {
     await this.host.createDraftChat(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath);
   }
 
-  public async createDraftChat(projectRoot: string | undefined, designateConductor = false, column = vscode.ViewColumn.Active): Promise<void> {
-    const draft = { ...createDraftChatState(this.host.newChatPreferences()), role: "main" as const, projectRoot };
-    const designated = designateConductor && projectRoot ? await this.host.conductors.ensure(projectRoot, draft.panelId) : undefined;
-    // A conductor recorded meanwhile is opened instead; the draft is never a second conductor, nor a stray soloist.
-    if (designated && designated !== draft.panelId) { await this.host.conductors.openDesignated(projectRoot!, designated); return; }
-    const conductor = Boolean(designated);
-    const state = conductor ? { ...draft, title: CONDUCTOR_CHAT_TITLE } : draft;
+  public async createDraftChat(projectRoot: string | undefined, column = vscode.ViewColumn.Active): Promise<void> {
+    const state = { ...createDraftChatState(this.host.newChatPreferences()), role: "main" as const, projectRoot };
     const panel = createLoadingWebviewPanel(
       this.host.viewType,
       state.title,
@@ -197,7 +173,6 @@ export class PanelOpening {
     this.host.tabs.remember(panel, panel.title || state.title);
     if (this.host.removedChat(state)) { panel.dispose(); return; }
     state = await this.host.chatPanels.binding.recover(state);
-    if (this.host.isConductorChat(state) && !this.host.conductors.enabled(state.projectRoot)) { panel.dispose(); return; }
     const panelMatch = this.host.panels.get(state.panelId);
     const existing = (panelMatch && !panelMatch.disposed && this.host.sameProject(panelMatch.state, state) ? panelMatch : undefined) ?? [...this.host.panels.values()].find(candidate =>
       Boolean(!candidate.disposed && this.host.sameProject(candidate.state, state) && state.agentId && candidate.state.agentId === state.agentId));
@@ -219,9 +194,6 @@ export class PanelOpening {
     const savedBefore = this.host.savedAgents();
     await this.host.attach(panel, state);
     this.host.tabs.remember(panel);
-    // A Main chat saved in performer mode shows its soloist icon until its view reports the current role.
-    const revived = this.host.panels.get(state.panelId);
-    if (revived && !revived.tabRole && (serializedState as { orchestrateMode?: unknown } | undefined)?.orchestrateMode === false) this.host.setTabRole(revived, "performer");
     await this.host.tabs.closeRestoredDuplicates(state, savedBefore);
   }
 
@@ -243,7 +215,6 @@ export class PanelOpening {
       await vscode.window.showInformationMessage(localize("ui.select.the.main.agent.chat.tab.to.rename.first"));
       return;
     }
-    if (await this.host.conductors.refuseRename(managed.state, managed.state.title)) return;
 
     const title = await vscode.window.showInputBox({
       title: localize("ui.rename.main.agent"),
@@ -258,7 +229,6 @@ export class PanelOpening {
         if (length > 80) {
           return localize("ui.the.name.must.be.no.more.than.80.characters");
         }
-        if (conductorRenameRefusal(false, value)) return localize("conductor.rename.reserved", CONDUCTOR_CHAT_TITLE);
         return undefined;
       }
     });
@@ -271,7 +241,6 @@ export class PanelOpening {
     managed.panel.title = normalizedTitle;
     if (this.host.tabLoading(managed)) managed.runningTitle?.refresh();
     await this.host.post(managed.panel, { type: "chat.renamed", title: normalizedTitle });
-    this.host.conductors.renameFlowChat(managed.state);
     this.host.rememberAgent(managed.state);
   }
 
@@ -287,9 +256,6 @@ export class PanelOpening {
   public async attach(panel: vscode.WebviewPanel, state: ChatPanelState, runtimeClient?: AgentRuntimeClient): Promise<void> {
     state = this.host.restoreProjectBinding(state);
     state = {...state, agentSettingsVersion: 1, projectRoot: state.projectRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath};
-    // The conductor's name is fixed: a saved or restored older name returns to it on every open.
-    const conductor = this.host.isConductorChat(state);
-    state = this.host.conductors.fixedTitle(state);
     const bound = state;
     // The tab's page starts loading while the chat's project binding, agent sets and sidebar entry are saved; it used to
     // start only after all three saves (단독자 추가 lag, 2026-12-09: 3.4 s on a busy host). This host reads a Memento value
@@ -300,14 +266,13 @@ export class PanelOpening {
     })();
     saved.catch(() => undefined);
     panel.title = state.title;
-    panel.iconPath = this.host.tabIcon(idleTabIcon(state.role, conductor ? "conductor" : "performer"));
+    panel.iconPath = this.host.tabIcon(idleTabIcon());
     panel.webview.options = this.host.webviewOptions(state.panelId);
 
     const subscriptions: vscode.Disposable[] = [];
     const managed: ManagedPanel = {
       panel,
       state,
-      tabRole: conductor ? "conductor" : "performer",
       runtimeClient,
       subscriptions,
       imageAttachments: new Map(),
@@ -316,7 +281,7 @@ export class PanelOpening {
     };
     managed.runningTitle = new RunningTitle(() => managed.state.title, (title, frame) => {
       panel.title = title;
-      const icon = frame === undefined ? idleTabIcon(managed.state.role, managed.tabRole, tabAttention(managed)) : `loading-squares-${frame}.svg`;
+      const icon = frame === undefined ? idleTabIcon(tabAttention(managed)) : `loading-squares-${frame}.svg`;
       panel.iconPath = this.host.tabIcon(icon);
     });
     subscriptions.push(managed.runningTitle);
@@ -365,10 +330,8 @@ export class PanelOpening {
     }
     const listed = this.host.rememberAgent(state);
     listed.catch(() => undefined);
-    this.host.conductors.renameFlowChat(state);
     if (panel.active) {
       this.host.activePanelId = state.panelId;
-      this.host.conductors.updateContext();
       if ((state.role ?? "main") === "main") void this.host.context.workspaceState?.update(LAST_CHAT_KEY, state.panelId);
     }
 
@@ -400,7 +363,6 @@ export class PanelOpening {
           this.host.markTabSeen(managed);
           this.host.tabs.remember(panel);
           this.host.activePanelId = state.panelId;
-          this.host.conductors.updateContext();
           if ((managed.state.role ?? "main") === "main") void this.host.context.workspaceState?.update(LAST_CHAT_KEY, state.panelId);
           void this.host.views.refreshTheme(managed);
           // Keeps the chat title the desktop bot lists in step with renames.
@@ -414,7 +376,7 @@ export class PanelOpening {
     );
 
     try {
-      panel.webview.html = await this.host.templates.render(panel.webview, "chat.html", { initialRole: conductor ? "conductor" : "performer" });
+      panel.webview.html = await this.host.templates.render(panel.webview, "chat.html");
     } catch (error) {
       if (this.host.panels.get(state.panelId) === managed) this.host.panels.delete(state.panelId);
       this.host.bots.broadcastCompanion();

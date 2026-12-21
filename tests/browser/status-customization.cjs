@@ -7,7 +7,7 @@ async function checkStatusCustomizationLayout(page) {
   // The free-floating companion can rest over the status bar after a resize; this layout check is about the status settings only.
   await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'bots.updated', enabled: false } })));
   const originalViewport = page.viewportSize();
-  const originalItems = await page.evaluate(() => window.saved.statusItems ??
+  const originalItems = await page.evaluate(() => window.saved.performerStatusItems ??
     Array.from(document.querySelectorAll('#status-bar [data-item-id]'), element => element.dataset.itemId));
   const settings = page.locator('#status-settings');
   const button = page.locator('#model-button');
@@ -27,10 +27,10 @@ async function checkStatusCustomizationLayout(page) {
     }
   };
   const setItems = async items => {
-    await page.evaluate(items => window.postMessage({ type: 'status.updated', items }, '*'), items);
-    await page.waitForFunction(items => JSON.stringify(window.saved.statusItems) === JSON.stringify(items), items);
+    await page.evaluate(items => window.postMessage({ type: 'status.updated', items, performerItems: items }, '*'), items);
+    await page.waitForFunction(items => JSON.stringify(window.saved.performerStatusItems) === JSON.stringify(items), items);
   };
-  // This check edits the conductor status bar, which a Main chat shows in conductor mode.
+  // This check edits the owner chat's status bar (the list owner and helper chats share).
   await page.evaluate(() => {
     const capabilities = { model: true, reasoning: true, goal: true, taskModes: ['direct', 'orchestrate'] };
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'runtime.updated', runtimeAvailable: true, capabilities: { submit: capabilities, send: capabilities } } }));
@@ -75,20 +75,20 @@ async function checkStatusCustomizationLayout(page) {
         const rect = element.getBoundingClientRect();
         return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === element;
       }), true);
-      const source = settings.locator('[data-scope="conductor"][data-item-id="agents"]');
-      const target = settings.locator('[data-scope="conductor"][data-item-id="status"]');
+      const source = settings.locator('.status-scope-column [data-item-id="agents"]');
+      const target = settings.locator('.status-scope-column [data-item-id="status"]');
       await source.dragTo(target, { targetPosition: { x: 12, y: 4 } });
-      await page.waitForFunction(() => window.saved.statusItems[0] === 'agents');
-      assert.deepEqual(await page.evaluate(() => window.saved.statusItems.slice(0, 2)), ['agents', 'status']);
-      const down = settings.locator('[data-scope="conductor"][data-item-id="agents"] button').last();
+      await page.waitForFunction(() => window.saved.performerStatusItems[0] === 'agents');
+      assert.deepEqual(await page.evaluate(() => window.saved.performerStatusItems.slice(0, 2)), ['agents', 'status']);
+      const down = settings.locator('.status-scope-column [data-item-id="agents"] button').last();
       assert.equal(await down.locator('svg[aria-hidden="true"]').count(), 1);
       assert.equal((await down.textContent()).trim(), '');
       await down.focus();
       await page.keyboard.press('Enter');
-      assert.deepEqual(await page.evaluate(() => window.saved.statusItems.slice(0, 2)), ['status', 'agents']);
-      assert.equal(await settings.locator('[data-scope="conductor"][data-item-id="agents"] button').last().evaluate(element => document.activeElement === element), true);
-      assert.ok(await settings.locator('[data-scope="conductor"][data-item-id="agents"]').evaluate(element => element.getBoundingClientRect().height < 60), 'Selected rows must stay compact');
-      await settings.locator('[data-scope="conductor"][data-item-id="goalBudget"] input').scrollIntoViewIfNeeded();
+      assert.deepEqual(await page.evaluate(() => window.saved.performerStatusItems.slice(0, 2)), ['status', 'agents']);
+      assert.equal(await settings.locator('.status-scope-column [data-item-id="agents"] button').last().evaluate(element => document.activeElement === element), true);
+      assert.ok(await settings.locator('.status-scope-column [data-item-id="agents"]').evaluate(element => element.getBoundingClientRect().height < 60), 'Selected rows must stay compact');
+      await settings.locator('.status-available-column [data-item-id="goalBudget"] input').scrollIntoViewIfNeeded();
       assert.equal(await settings.locator('.status-settings-heading').evaluate(element => {
         const rect = element.getBoundingClientRect();
         return element.contains(document.elementFromPoint(rect.x + 2, rect.y + rect.height / 2));
@@ -97,8 +97,8 @@ async function checkStatusCustomizationLayout(page) {
         const rect = element.getBoundingClientRect();
         return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
       }), true, 'Settings tabs must stay clickable while the content scrolls');
-      await settings.locator('[data-scope="conductor"][data-item-id="goalBudget"] input').check();
-      assert.ok(await page.evaluate(() => window.saved.statusItems.includes('goalBudget')));
+      await settings.locator('.status-available-column [data-item-id="goalBudget"] input').click(); // the row moves to the shown list at once
+      assert.ok(await page.evaluate(() => window.saved.performerStatusItems.includes('goalBudget')));
       assert.equal(await settings.locator('#settings-tab-usage, #account-usage').count(), 0, 'usage is available in the separate dashboard');
       await page.keyboard.press('Escape');
       assert.equal(await settings.isHidden(), true);
@@ -117,7 +117,7 @@ module.exports = { checkStatusCustomizationLayout };
 async function checkStatusAvailability(page) {
   const emit = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
   const items = ['status', 'goalTokens', 'goalBudget', 'goalTime', 'contextUsed', 'weekly'];
-  await emit({ type: 'host.initialize', role: 'main', conductorChat: true, runtimeAvailable: true, statusItems: items, capabilities: { submit: {}, send: {} } });
+  await emit({ type: 'host.initialize', role: 'main', runtimeAvailable: true, performerStatusItems: items, capabilities: { submit: {}, send: {} } });
   await emit({ type: 'goal.updated', goal: null });
   await require('./settings-fit.cjs').openRecoveryPreferences(page, 'status');
   await page.locator('#settings-tab-status').click();
@@ -125,17 +125,17 @@ async function checkStatusAvailability(page) {
   // Unavailable metrics leave the status bar; the settings list keeps them, marked unavailable.
   for (const id of items.slice(1)) {
     assert.equal(await bar.locator(`[data-item-id="${id}"]`).count(), 0);
-    assert.equal(await page.locator(`#status-settings [data-scope="conductor"][data-item-id="${id}"]`).getAttribute('data-available'), 'false');
+    assert.equal(await page.locator(`#status-settings .status-scope-column [data-item-id="${id}"]`).getAttribute('data-available'), 'false');
   }
   assert.equal(await page.getByText('Some metrics are unavailable', { exact: true }).count(), 0);
   await emit({ type: 'goal.updated', goal: { status: 'active', tokensUsed: 0, timeUsedSeconds: 0, tokenBudget: 500 } });
   for (const id of ['goalTokens', 'goalBudget', 'goalTime']) {
     assert.equal(await bar.locator(`[data-item-id="${id}"]`).count(), 1, 'Zero is a provided value');
-    assert.equal(await page.locator(`#status-settings [data-scope="conductor"][data-item-id="${id}"]`).getAttribute('data-available'), 'true');
+    assert.equal(await page.locator(`#status-settings .status-scope-column [data-item-id="${id}"]`).getAttribute('data-available'), 'true');
   }
   await emit({ type: 'goal.updated', goal: null });
   assert.equal(await bar.locator('[data-item-id="goalBudget"]').count(), 0);
-  assert.deepEqual(await page.evaluate(() => window.saved.statusItems), items, 'Hidden selections retain their saved order');
+  assert.deepEqual(await page.evaluate(() => window.saved.performerStatusItems), items, 'Hidden selections retain their saved order');
   await page.locator('#status-settings-close').click();
   await checkStatusAccountWindows(page);
 }
@@ -148,10 +148,10 @@ async function checkStatusAccountWindows(page) {
   const artifactDir = artifactDirectory('status-account-windows', process.env.AF_STATUS_ARTIFACT_DIR);
   fs.mkdirSync(artifactDir, { recursive: true });
   const emit = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
-  await emit({ type: 'host.initialize', role: 'main', conductorChat: false, performerStatusItems: ['status', 'project', 'branch', 'fiveHourRemaining', 'weeklyRemaining', 'queue'], runtimeAvailable: true, model: 'gpt-6.1-sol', locale: 'ko', projectName: 'factory', branch: 'main',
+  await emit({ type: 'host.initialize', role: 'main', performerStatusItems: ['status', 'project', 'branch', 'fiveHourRemaining', 'weeklyRemaining', 'queue'], runtimeAvailable: true, model: 'gpt-6.1-sol', locale: 'ko', projectName: 'factory', branch: 'main',
     contextUsedTokens: 10000, contextWindowTokens: 200000, capabilities: { submit: {}, send: {} } });
   const bar = page.locator('#status-bar');
-  assert.deepEqual(await page.evaluate(() => window.saved.statusItems), ['status', 'project', 'branch', 'fiveHourRemaining', 'weeklyRemaining', 'queue']);
+  assert.deepEqual(await page.evaluate(() => window.saved.performerStatusItems), ['status', 'project', 'branch', 'fiveHourRemaining', 'weeklyRemaining', 'queue']);
   assert.equal(await bar.locator('[data-item-id="agents"]').count(), 0, 'Performer counts are not a default item');
   assert.equal(await bar.locator('[data-item-id="context"]').count(), 0, 'Context remaining is no longer a default item');
   assert.equal(await bar.locator('[data-item-id="fiveHourRemaining"]').count(), 0, 'No window is shown before any report');
@@ -165,11 +165,20 @@ async function checkStatusAccountWindows(page) {
   assert.equal(await item('weeklyRemaining').locator('.context-token-meter-fill').getAttribute('data-level'), 'warning');
   assert.match(await item('fiveHourRemaining').getAttribute('title'), /\d{1,2}:\d{2}/, 'The tooltip names the next reset');
   await bar.screenshot({ path: path.join(artifactDir, 'status-bar-account-windows.png') });
+  // A window past its reset time has refilled, and a report without one ages out after its window: the old figure is
+  // unknown now, not shown (a Codex "주간 잔여 81%" reported 12 days earlier stayed on the bar, 2026-12-21).
+  const twelveDaysAgo = Date.now() - 12 * 24 * 3600_000;
+  await emit({ type: 'usage.accounts', accounts: { codex: { fiveHourUsedPercent: 40, weeklyUsedPercent: 19, weeklyResetsAt: Math.floor(Date.now() / 1000) - 3600, reportedAt: twelveDaysAgo } } });
+  assert.equal(await item('weeklyRemaining').count(), 0, 'A weekly figure past its reset is not shown');
+  assert.equal(await item('fiveHourRemaining').count(), 0, 'A 5-hour figure older than its window is not shown');
+  await emit({ type: 'usage.accounts', accounts: { codex: { fiveHourUsedPercent: 40, weeklyUsedPercent: 19, weeklyResetsAt: resetsAt + 86400, reportedAt: Date.now() - 60_000 } } });
+  assert.match(await item('weeklyRemaining').locator('.context-token-label').textContent(), /81%/, 'The current figure shows again');
+  assert.match(await item('fiveHourRemaining').locator('.context-token-label').textContent(), /60%/);
 }
 
-// The control screen's status settings show the conductor and performer status bars side by side (Human request
-// 2026-10-28, message 6b9c1eda): each column numbers its items in status bar order and the shared list below adds an
-// item to either bar. The lists and usage are the Human's own, as shown in that message's screenshots.
+// The control screen's status settings edit the one status bar owner and helper chats share (the conductor's own list
+// was removed with the conductor, 사용자님 2026-12-20): the shown items numbered in status bar order, the items it can
+// still add below them, and the list's own actions (Human requests 2026-10-28, messages bde65cac and dd014674).
 async function checkStatusRoleSettings(page) {
   const fs = require('node:fs'), path = require('node:path');
   const artifactDir = artifactDirectory('status-role-settings', process.env.AF_STATUS_ARTIFACT_DIR);
@@ -177,94 +186,74 @@ async function checkStatusRoleSettings(page) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const emit = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
-  const conductorItems = ['status', 'project', 'branch', 'fiveHourRemaining', 'weeklyRemaining', 'queue'];
+  const formerConductorItems = ['status', 'project', 'branch', 'fiveHourRemaining', 'weeklyRemaining', 'queue'];
   const performerItems = ['status', 'project', 'branch', 'elapsed', 'context', 'fiveHourRemaining', 'weeklyRemaining'];
   // The Human's control screen size (message 54b4ae50 screenshot).
   await page.setViewportSize({ width: 893, height: 943 });
   await page.goto(new URL('/center?lang=ko&view=home', page.url()).href);
   await page.evaluate(() => { document.documentElement.dataset.hostLanguage = 'ko'; });
   await emit({ type: 'host.initialize', panelId: 'configuration', title: 'Settings', projectName: 'agent-factory', role: 'main', locale: 'ko',
-    runtimeAvailable: false, running: false, queueCount: 0, branch: 'main', statusItems: conductorItems, performerStatusItems: performerItems,
+    runtimeAvailable: false, running: false, queueCount: 0, branch: 'main', statusItems: formerConductorItems, performerStatusItems: performerItems,
     capabilities: { submit: {}, send: {} } });
   await emit({ type: 'usage.accounts', accounts: { codex: { weeklyUsedPercent: 5, weeklyResetsAt: Date.parse('2026-11-04T15:23:00Z') / 1000, reportedAt: Date.now() } } });
   await emit({ type: 'control.center.project', projectRoot: '/home/deus/workspace/agent-factory', view: 'home' });
   await emit({ type: 'settings.open', section: 'status' });
   const settings = page.locator('#status-settings');
-  const column = scope => settings.locator(`.status-scope-column[data-scope="${scope}"]`);
-  const shown = scope => column(scope).locator('.status-catalog-row').evaluateAll(nodes => nodes.map(node => node.dataset.itemId));
-  const numbers = scope => column(scope).locator('.status-order-number').allTextContents();
+  const column = settings.locator('.status-scope-column');
+  const available = settings.locator('.status-available-column');
+  const shown = () => column.locator('.status-catalog-row').evaluateAll(nodes => nodes.map(node => node.dataset.itemId));
+  const numbers = () => column.locator('.status-order-number').allTextContents();
   const reorders = () => page.evaluate(() => window.sentMessages.filter(message => message.type === 'status.reorder'));
   const shot = name => page.locator('#settings-panel-status').screenshot({ path: path.join(artifactDir, name) });
 
-  assert.equal(await settings.locator('.status-scope-picker').count(), 0, 'no picker hides one of the two lists');
-  assert.deepEqual(await shown('conductor'), conductorItems);
-  assert.deepEqual(await shown('performer'), performerItems);
-  assert.deepEqual(await numbers('performer'), ['1', '2', '3', '4', '5', '6', '7']);
-  assert.deepEqual(await settings.locator('.status-scope-column .status-catalog-heading').allTextContents(), ['지휘자 상태바 · 6', '단독자·보조자 상태바 · 7']);
-  const [left, right] = await Promise.all(['conductor', 'performer'].map(scope => column(scope).boundingBox()));
-  assert.ok(left.x + left.width <= right.x && Math.abs(left.y - right.y) <= 1, 'conductor on the left, performer on the right');
-  assert.equal(await settings.locator('.status-preview').filter({ hasText: '다른 역할 상태바' }).count(), 0);
-  await shot('status-settings-split.png');
-  // The frame fills the window, so the whole tab, Restore defaults included, fits without scrolling (message 8f900df9).
+  assert.equal(await settings.locator('.status-scope-picker').count(), 0, 'no picker');
+  assert.equal(await column.count(), 1, 'one status bar list; the former conductor list is not shown');
+  assert.deepEqual(await shown(), performerItems);
+  assert.deepEqual(await numbers(), ['1', '2', '3', '4', '5', '6', '7']);
+  assert.deepEqual(await settings.locator('.status-scope-column .status-catalog-heading').allTextContents(), ['상태바 · 7']);
+  await shot('status-settings.png');
+  // The frame fills the window, so the whole tab fits without scrolling (message 8f900df9).
   const panelScroll = () => page.locator('#settings-panel-status').evaluate(panel => panel.scrollHeight - panel.clientHeight);
   assert.ok(await panelScroll() <= 1, 'status settings must not scroll at the Human\'s window size: ' + await panelScroll());
-  assert.deepEqual(await settings.locator('.status-available-column').evaluateAll(nodes => nodes.map(node => node.dataset.scope)), ['conductor', 'performer']);
-  const [availableLeft, availableRight] = await Promise.all(['conductor', 'performer'].map(scope => settings.locator(`.status-available-column[data-scope="${scope}"]`).boundingBox()));
-  assert.ok(Math.abs(availableLeft.y - availableRight.y) <= 1 && availableLeft.x + availableLeft.width <= availableRight.x, 'available lists sit side by side');
-  // The available lists show names only; a value appears once the item is chosen (message 4e1464e1).
+  // The available list shows names only; a value appears once the item is chosen (message 4e1464e1).
   assert.equal(await settings.locator('.status-available-column .status-preview').count(), 0);
   // Only unselected items are offered, so no checkbox below is checked.
   assert.equal(await settings.locator('.status-available-list input:checked').count(), 0);
-  await page.screenshot({ path: path.join(artifactDir, 'status-settings-split-window.png') });
-  // The roomy layout separates the sides and their lists and gives each side its own actions (message dd014674).
-  assert.equal(await column('performer').evaluate(node => getComputedStyle(node).borderLeftStyle), 'solid');
-  assert.equal(await settings.locator('.status-available-column').first().evaluate(node => getComputedStyle(node).borderTopStyle), 'solid');
-  assert.ok(await column('conductor').locator('.status-catalog-row').first().evaluate(node => node.getBoundingClientRect().height >= 30));
-  const sideActions = scope => settings.locator(`.status-side-actions[data-scope="${scope}"] button`);
-  assert.deepEqual(await sideActions('conductor').allTextContents(), ['기본값으로', '모두 해제', '단독자·보조자 상태바에 복사']);
-  assert.deepEqual(await sideActions('performer').allTextContents(), ['기본값으로', '모두 해제', '지휘자 상태바에 복사']);
-  assert.equal(await sideActions('conductor').first().isDisabled(), true, 'a list at its defaults has nothing to restore');
+  await page.screenshot({ path: path.join(artifactDir, 'status-settings-window.png') });
+  assert.ok(await column.locator('.status-catalog-row').first().evaluate(node => node.getBoundingClientRect().height >= 30));
+  const sideActions = settings.locator('.status-side-actions button');
+  assert.deepEqual(await sideActions.allTextContents(), ['기본값으로', '모두 해제']);
 
-  // Reordering in one column renumbers it and saves only that list.
-  await column('performer').locator('[data-item-id="weeklyRemaining"] .status-order-actions button').first().click();
-  assert.deepEqual((await reorders()).at(-1), { type: 'status.reorder', scope: 'performer',
-    items: ['status', 'project', 'branch', 'elapsed', 'context', 'weeklyRemaining', 'fiveHourRemaining'] });
-  assert.deepEqual(await column('performer').locator('[data-item-id="weeklyRemaining"] .status-order-number').textContent(), '6');
-  assert.deepEqual(await shown('conductor'), conductorItems, 'the conductor list is kept');
-  // Checking an item below moves it to the end of that side's shown list and out of its available list.
-  const available = scope => settings.locator(`.status-available-column[data-scope="${scope}"]`);
-  assert.equal(await available('conductor').locator('[data-item-id="queue"]').count(), 0);
+  // Reordering renumbers the list and saves it.
+  await column.locator('[data-item-id="weeklyRemaining"] .status-order-actions button').first().click();
+  const reordered = ['status', 'project', 'branch', 'elapsed', 'context', 'weeklyRemaining', 'fiveHourRemaining'];
+  assert.deepEqual((await reorders()).at(-1), { type: 'status.reorder', items: reordered });
+  assert.deepEqual(await column.locator('[data-item-id="weeklyRemaining"] .status-order-number').textContent(), '6');
+  // Checking an item below moves it to the end of the shown list and out of the available list.
   // The checked row moves up at once, so click instead of check(), which would wait for this input to stay checked.
-  await available('conductor').locator('[data-item-id="model"] input').click();
-  assert.deepEqual((await reorders()).at(-1), { type: 'status.reorder', items: [...conductorItems, 'model'] });
-  assert.deepEqual(await numbers('conductor'), ['1', '2', '3', '4', '5', '6', '7']);
-  assert.equal(await available('conductor').locator('[data-item-id="model"]').count(), 0);
-  assert.equal(await available('performer').locator('[data-item-id="model"]').count(), 1, 'the other side is unchanged');
-  assert.equal(await available('performer').locator('[data-item-id="agents"]').count(), 0, 'conductor-only items are not offered to the performer');
-  // Dragging stays inside one column.
-  await column('conductor').locator('[data-item-id="model"]').dragTo(column('conductor').locator('[data-item-id="status"]'), { targetPosition: { x: 12, y: 4 } });
+  await available.locator('[data-item-id="model"] input').click();
+  assert.deepEqual((await reorders()).at(-1), { type: 'status.reorder', items: [...reordered, 'model'] });
+  assert.deepEqual(await numbers(), ['1', '2', '3', '4', '5', '6', '7', '8']);
+  assert.equal(await available.locator('[data-item-id="model"]').count(), 0);
+  // The Work-unit counts open the owner's attachments, worktree and deploy menu, so an owner chat offers them.
+  assert.equal(await available.locator('[data-item-id="agents"]').count(), 1);
+  await column.locator('[data-item-id="model"]').dragTo(column.locator('[data-item-id="status"]'), { targetPosition: { x: 12, y: 4 } });
   assert.deepEqual((await reorders()).at(-1).items.slice(0, 2), ['model', 'status']);
-  await shot('status-settings-split-edited.png');
-  // Copying the performer list to the conductor's and clearing it act on one side each.
-  await sideActions('performer').nth(2).click();
-  assert.deepEqual(await shown('conductor'), await shown('performer'));
-  await sideActions('performer').nth(1).click();
-  assert.deepEqual(await shown('performer'), []);
-  assert.equal(await settings.locator('.status-available-column[data-scope="performer"] .status-catalog-row').count() > 20, true);
-  // Each side restores its own defaults; there is no second, combined restore button (message 9f9e2327).
+  await shot('status-settings-edited.png');
+  // Clearing empties the list; every item is offered again. There is no second, combined restore button (message 9f9e2327).
+  await sideActions.nth(1).click();
+  assert.deepEqual(await shown(), []);
+  assert.equal(await available.locator('.status-catalog-row').count() > 20, true);
   assert.equal(await settings.locator('#status-reset').count(), 0);
-  await sideActions('conductor').first().click();
-  await sideActions('performer').first().click();
-  assert.deepEqual(await shown('conductor'), ['status', 'project', 'branch', 'fiveHourRemaining', 'weeklyRemaining', 'queue']);
-  assert.deepEqual(await shown('performer'), performerItems);
+  await sideActions.first().click();
+  assert.deepEqual(await shown(), (await reorders()).at(-1).items, 'Restoring the defaults saves them');
+  assert.equal(await sideActions.first().isDisabled(), true, 'a list at its defaults has nothing to restore');
 
-  // A narrow screen stacks the columns and keeps every row inside the panel.
+  // A narrow screen keeps every row inside the panel.
   await page.setViewportSize({ width: 420, height: 760 });
   const fit = await page.locator('#settings-panel-status').evaluate(panel => ({ overflow: panel.scrollWidth - panel.clientWidth }));
   assert.ok(fit.overflow <= 1, JSON.stringify(fit));
-  const [top, bottom] = await Promise.all(['conductor', 'performer'].map(scope => column(scope).boundingBox()));
-  assert.ok(top.y + top.height <= bottom.y + 1, 'columns stack on a narrow screen');
-  await shot('status-settings-split-420.png');
+  await shot('status-settings-420.png');
   assert.deepEqual(errors, []);
 }
 module.exports.checkStatusRoleSettings = checkStatusRoleSettings;

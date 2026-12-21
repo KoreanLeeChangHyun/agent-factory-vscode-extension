@@ -3,9 +3,8 @@ globalThis.AgentFactoryControlFlow = function (host) {
   "use strict";
   const { container, vscode, t, show } = host;
   const chats = new Map();
-  const projection = new Map();
   const graph = globalThis.AgentFactoryConductorFlowGraph({ t, vscode, saved: host.saved, sessionCount: host.sessionCount, persistSessionCount: host.persistSessionCount, perSession: host.perSession, persistPerSession: host.persistPerSession, persist: host.persist, openDetail: host.openDetail, teamRooms: host.teamRooms });
-  let entries = [], helperNumbers = {}, ownerContext = {}, team, teamError, tasksError, pools, performers, modelAliases = {}, hiddenWorkers = [], workerOrder = [], queueEnabled = false, disconnected = false, snapshotPending = false, buffered = [], cursor = 0;
+  let entries = [], helperNumbers = {}, ownerContext = {}, team, teamError, tasksError, modelAliases = {}, hiddenWorkers = [], workerOrder = [];
   let selection, visible = false, tracked = [];
   const node = (tag, text, className) => {
     const element = document.createElement(tag);
@@ -15,7 +14,6 @@ globalThis.AgentFactoryControlFlow = function (host) {
   };
   function receive(message) {
     if (message.type === "work.session.label.result") { graph.labelResult(message); return true; }
-    if (message.type === "control.flow.owners") { graph.setOwners?.(message.chats); return true; }
     if (message.type === "control.center.project") {
       graph.restoreCollapsed(message.flowCollapsed);
       return false;
@@ -41,35 +39,11 @@ globalThis.AgentFactoryControlFlow = function (host) {
     }
     if (message.type === "worker.visibility.result" && Array.isArray(message.hiddenWorkers)) { hiddenWorkers = message.hiddenWorkers; render(); return false; }
     if (message.type === "worker.order.result" && Array.isArray(message.order)) { workerOrder = message.order; render(); return false; }
-    if (message.type === "conductor.state") {
-      if (message.enabled && !queueEnabled) snapshotPending = true;
-      queueEnabled = message.enabled;
-      disconnected = message.role === "disconnected" || message.role === "starting";
-      if (!queueEnabled) { projection.clear(); buffered = []; cursor = 0; snapshotPending = false; }
-      render(); return false;
-    }
-    if (message.type === "conductor.snapshot") {
-      if ((message.snapshot?.cursor || 0) >= cursor) { pools = message.snapshot?.rolePools || pools; performers = message.snapshot?.performers || performers; }
-      cursor = message.snapshot?.cursor || 0;
-      const later = [...buffered, ...projection.values()].filter(row => row.id > cursor);
-      projection.clear();
-      for (const row of message.snapshot?.state || []) accept(row);
-      snapshotPending = false;
-      for (const row of later) { accept(row); cursor = Math.max(cursor, row.id || 0); }
-      buffered = []; render(); return false;
-    }
-    if (message.type === "conductor.feed") {
-      if (snapshotPending) buffered.push(...message.entries.filter(row => row.kind === "state"));
-      else for (const row of message.entries) if (row.kind === "state" && row.id > cursor) accept(row);
-      if (!snapshotPending) cursor = Math.max(cursor, message.cursor || 0);
-      render(); return false;
-    }
     if (message.type === "control.flow.selection") {
       selection = { chatId: message.chatId, messageId: message.messageId };
       show(); render(); return true;
     }
     if (message.type !== "control.flow.snapshot" || !Array.isArray(message.chats)) return false;
-    if (message.sessionDisplay) { graph.setSessionDisplay(message.sessionDisplay); host.onSessionDisplay?.(message.sessionDisplay); }
     const current = new Set(message.chats.map(chat => chat.chatId));
     for (const id of chats.keys()) if (!current.has(id)) chats.delete(id);
     for (const incoming of message.chats) {
@@ -94,14 +68,6 @@ globalThis.AgentFactoryControlFlow = function (host) {
         outputs: chat.state.timeline.filter(item => item.presentation).map(item => item.presentation) };
     }
     render(); return true;
-  }
-  function accept(row) {
-    const old = projection.get(row.key);
-    if (!old || old.version < row.version) {
-      projection.set(row.key, row);
-      if (row.key === "role-pools") pools = row.payload;
-      if (row.key === "performers") performers = row.payload;
-    }
   }
   const empty = node("p", t("messageFlow.empty"));
   const queueBar = node("div", undefined, "status-bar work-queue-bar");
@@ -175,9 +141,9 @@ globalThis.AgentFactoryControlFlow = function (host) {
   }
   function render() {
     if (!visible) return;
-    const error = tasksError || teamError || (team?.status === "error" ? team.error : "") || (disconnected ? t("conductorFlow.disconnected") : "");
-    const model = globalThis.AgentFactoryConductorFlowModel({ chats: [...chats.values()].map(chat => chat.raw), entries, helperNumbers, ownerContext, team, pools, performers, modelAliases, hiddenWorkers, workerOrder,
-      rows: queueEnabled ? [...projection.values()] : [], disconnected, tasksError: Boolean(tasksError || teamError || team?.status === "error"), tracked });
+    const error = tasksError || teamError || (team?.status === "error" ? team.error : "");
+    const model = globalThis.AgentFactoryConductorFlowModel({ chats: [...chats.values()].map(chat => chat.raw), entries, helperNumbers, ownerContext, team, modelAliases, hiddenWorkers, workerOrder,
+      tasksError: Boolean(tasksError || teamError || team?.status === "error"), tracked });
     host.onModel?.(model);
     const moves = renderQueue(model);
     const surface = graph.render(model, error);

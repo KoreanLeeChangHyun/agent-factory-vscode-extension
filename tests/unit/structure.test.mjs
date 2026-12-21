@@ -22,7 +22,7 @@ const panelManager = (await Promise.all([
   "infrastructure/vscode/chat/panels/chat-panel-manager.ts", "infrastructure/vscode/chat/panels/features.ts",
   "infrastructure/vscode/chat/panels/control-center.ts", "infrastructure/vscode/chat/panels/messages.ts",
   "infrastructure/vscode/chat/panels/initialize.ts", "infrastructure/vscode/chat/sessions.ts", "infrastructure/vscode/chat/panel-opening.ts",
-  "modules/helpers/host.ts", "modules/owners/session-models.ts", "modules/owners/session-actions.ts", "modules/conductor/chats.ts"
+  "modules/helpers/host.ts", "modules/owners/host.ts"
 ].map(path => readFile(new URL(`../../src/${path}`, import.meta.url), "utf8")))).join("\n");
 const chatAttachments = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-attachments.ts", import.meta.url), "utf8");
 const queueHost = await readFile(new URL("../../src/modules/chat-queue/host.ts", import.meta.url), "utf8");
@@ -73,17 +73,16 @@ test("an active main chat exposes an add button in the editor title", function (
   assert.equal(command.icon, "$(add)");
 });
 
-test("an active main chat other than the conductor can be renamed from the tab context menu", function () {
+test("an active owner chat can be renamed from the tab context menu", function () {
   const items = packageJson.contributes.menus["editor/title/context"];
   const rename = items.find(function (item) {
     return item.command === "agentFactory.mainChat.rename";
   });
-  // The conductor chat's name is fixed (Human request 2026-10-20); the host sets this context for its tab.
-  assert.equal(rename.when, "activeWebviewPanelId == agentFactory.mainChat && !agentFactory.conductorChatActive");
+  assert.equal(rename.when, "activeWebviewPanelId == agentFactory.mainChat");
   const sidebar = packageJson.contributes.menus["view/item/context"];
   assert.equal(sidebar.find(item => item.command === "agentFactory.sidebar.rename").when, "view == agentFactory.agents && viewItem == agentFactoryAgent");
   for (const item of sidebar.filter(entry => ["agentFactory.sidebar.delete", "agentFactory.sidebar.move"].includes(entry.command))) {
-    assert.equal(item.when, "view == agentFactory.agents && viewItem =~ /^agentFactory(Agent|Conductor)$/", "the conductor can still be moved or deleted");
+    assert.equal(item.when, "view == agentFactory.agents && viewItem == agentFactoryAgent", "every chat, a former conductor chat included, can be moved or deleted");
   }
 });
 
@@ -96,7 +95,7 @@ test("chat template uses external static assets and a nonce CSP with WebAssembly
   // The 3.5 MB highlighter is not a page script: chat/syntax.js loads it with the page nonce on first need.
   assert.doesNotMatch(template, /\ssrc="\{\{syntaxScriptUri\}\}"/);
   assert.match(template, /<script nonce="\{\{nonce\}\}" src="\{\{chatModuleBaseUri\}\}\/chat\/syntax\.js" data-highlighter-src="\{\{syntaxScriptUri\}\}"><\/script>/);
-  assert.match(template, /src="\{\{conductorArtUri\}\}"/);
+  assert.doesNotMatch(template, /conductorArtUri/);
   assert.match(template, /src="\{\{performerArtUri\}\}"/);
   assert.match(template, /href="\{\{styleUri\}\}"/);
   assert.doesNotMatch(template, /<style[ >]/);
@@ -394,7 +393,7 @@ test("terminal commands show three lines before offering an accessible command e
 });
 
 test("terminal commands and extension-aware diffs use VS Code TextMate highlighting", function () {
-  assert.equal(packageJson.dependencies.shiki, "^4.4.3");
+  assert.equal(packageJson.dependencies.shiki, "^4.6.1");
   assert.match(syntaxHighlighter, /createHighlighterCore/);
   assert.match(syntaxHighlighter, /createOnigurumaEngine/);
   assert.match(syntaxHighlighter, /@shikijs\/themes\/catppuccin-mocha/);
@@ -437,7 +436,16 @@ test("every chat feature module is loaded before chat.js and installed once", as
   // The model menu order (unit E5 moved it beside the composer settings) is a shared helper, not a feature.
   // The task list and an answer's changed files (design-main-chat 29.2–29.3) are shared components the timeline, the
   // decisions and the helper dock draw with (globalThis.AgentFactoryTodoList, globalThis.AgentFactoryRunChanges).
-  const helpers = ["composer-settings/model-order.js", "runs/todo-list.js", "runs/run-changes.js"];
+  // A helper dock row's facts (helper screen A–E) are pure functions the dock draws with (globalThis.AgentFactoryHelperRow).
+  // An answer's and helper's tokens and cost (design-main-chat 32.4, globalThis.AgentFactoryRunUsage) and the card a
+  // notification leads to (32.2, globalThis.AgentFactoryNotificationFocus) are shared functions the screen draws with too.
+  // An owner's helper worktree with Merge and Discard (design-main-chat 29.7, globalThis.AgentFactoryHelperWorkspace) is a
+  // part the helper dock draws with, as are a helper's waiting approvals, plans and questions (design-main-chat 26.6,
+  // globalThis.AgentFactoryHelperRequests).
+  // An artifact's view by type and the diff between two versions (design-main-chat 33.4–33.5) are parts the artifact
+  // panel draws with (globalThis.AgentFactoryChat.artifactViewers, artifactDiff).
+  const helpers = ["composer-settings/model-order.js", "runs/todo-list.js", "runs/run-changes.js", "helpers/row-facts.js",
+    "runs/run-usage.js", "decisions/notification-focus.js", "helpers/helper-workspace.js", "helpers/pending-requests.js", "artifacts/viewers.js", "artifacts/diff.js"];
   const modules = (await readdir(new URL("../../static/js/chat/", import.meta.url), { recursive: true })).map(name => String(name).split("\\").join("/"))
     .filter(name => name.endsWith(".js") && !centerModules.includes(name));
   assert.ok(modules.length > 0);
@@ -504,21 +512,12 @@ test("control center assets belong to the separate window and use the shared the
 });
 
 
-test("both + buttons add soloists and the project conductor uses a stateful ON/OFF command", () => {
+test("both + buttons add owner chats and no conductor command remains", () => {
   const open = packageJson.contributes.commands.find(item => item.command === "agentFactory.mainChat.open");
-  assert.equal(nlsKo[open.title.slice(1, -1)], "단독자 추가");
+  assert.equal(nlsKo[open.title.slice(1, -1)], "담당자 추가");
   for (const menu of ["editor/title", "view/title"]) {
     assert.ok(packageJson.contributes.menus[menu].some(item => item.command === open.command));
   }
-  const toggle = packageJson.contributes.commands.find(item => item.command === "agentFactory.mainChat.toggleConductor");
-  const on = packageJson.contributes.commands.find(item => item.command === "agentFactory.mainChat.toggleConductorOff");
-  assert.equal(nlsKo[toggle.title.slice(1, -1)], "지휘자 OFF");
-  assert.equal(nlsKo[on.title.slice(1, -1)], "지휘자 ON");
-  const offEntry = packageJson.contributes.menus["view/title"].find(item => item.command === toggle.command);
-  const onEntry = packageJson.contributes.menus["view/title"].find(item => item.command === on.command);
-  assert.equal(offEntry.when, "view == agentFactory.agents && !agentFactory.conductorEnabled");
-  assert.equal(onEntry.when, "view == agentFactory.agents && agentFactory.conductorEnabled");
-  assert.equal(offEntry.group, onEntry.group, "one position, with mutually exclusive states");
-  assert.match(bootstrap, /command\("agentFactory\.mainChat\.toggleConductor", \(\) => container\.chatPanels\.setConductorEnabled\(true\)\)/);
-  assert.match(bootstrap, /command\("agentFactory\.mainChat\.toggleConductorOff", \(\) => container\.chatPanels\.setConductorEnabled\(false\)\)/);
+  assert.doesNotMatch(JSON.stringify(packageJson.contributes), /toggleConductor|conductorEnabled|conductorChatActive|agentFactoryConductor/);
+  assert.doesNotMatch(bootstrap, /toggleConductor|setConductorEnabled/);
 });

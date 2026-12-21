@@ -26,9 +26,9 @@ function brief(id, status = 'active') {
       runs: [{ agentId: 'worker-' + id, runId: 'run-' + id, parentRunId: 'main-run-' + id, role: 'work', status: status === 'active' ? 'running' : 'completed', updatedAt: '2026-12-08T00:00:00Z' }] }] };
 }
 
-// One conductor chat whose queries each dispatched one brief, so every brief's performer shows under its query.
+// One owner chat whose queries each dispatched one brief, so every brief's performer shows under its query.
 function chats(ids) {
-  return [{ chatId: 'chat-main', title: 'Refresh', sessionRole: 'conductor',
+  return [{ chatId: 'chat-main', title: 'Refresh', sessionRole: 'soloist', sessionNumbers: { 'main-a': 'A01' },
     routes: ids.map(id => ({ messageId: 'm-' + id, producer: 'host', revision: 1, request: 'Query ' + id, agentId: 'main-a', status: 'completed' })),
     outputs: ids.map(id => ({ id: 'o-' + id, producer: 'host', revision: 1, runs: [{ agentId: 'main-a', runId: 'main-run-' + id, messageIds: ['m-' + id], request: 'Query ' + id, status: 'completed', final: true, text: 'dispatched' }] })) }];
 }

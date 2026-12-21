@@ -1,0 +1,7 @@
+/* Tokens and cost of an answer or a helper (design-main-chat 32.4, references/notifications-usage.md): one muted line with a
+   ? tip, in theme colours only; no border, no fold. */
+.run-usage { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-width: 0; color: var(--vscode-descriptionForeground); font-size: 11.5px; line-height: 1.5; }
+.run-usage-text { min-width: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.answer-usage { margin: 6px 0 0; }
+.answer-changes + .answer-usage { margin-top: 2px; }
+.helper-usage { margin: 2px 0 6px; }

@@ -31,8 +31,8 @@ function deleteRefusal(error: unknown): string {
 const DRAG_MIME = "application/vnd.code.tree.agentfactory.agents";
 /** How often the "N minutes ago" lines are shown again while the view is visible (no runtime read). */
 const CLOCK_INTERVAL = 60_000;
-/** Each kind of chat's icon (사용자님 2026-12-06): the conductor chat, an owner that joined it, a single. */
-const KIND_ICONS = { conductor: "organization", owner: "person", single: "comment-discussion" } as const;
+/** Each kind of chat's icon: an owner (담당자) chat, and a former conductor chat kept as read-only history. */
+const KIND_ICONS = { formerConductor: "history", owner: "comment-discussion" } as const;
 
 export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeDragAndDropController<Node>, vscode.Disposable {
   public readonly dragMimeTypes = [DRAG_MIME];
@@ -245,16 +245,16 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
     }
     const { state, running, waiting } = node.agent;
     const title = sidebarTitle(node.agent);
-    const conductor = this.panels.isConductorChat(state);
+    const formerConductor = this.panels.isFormerConductorChat(state);
     const item = new vscode.TreeItem(title, vscode.TreeItemCollapsibleState.None);
     item.id = `agent:${state.panelId}`;
-    item.contextValue = conductor ? "agentFactoryConductor" : "agentFactoryAgent";
+    item.contextValue = "agentFactoryAgent";
     item.description = sidebarStatus(node.agent, Date.now());
     item.tooltip = [title, state.agentId, state.model].filter(Boolean).join("\n");
     // State shows on the icon only: a spinner while working, a question mark in the theme's warning colour while waiting.
     item.iconPath = waiting ? new vscode.ThemeIcon("question", new vscode.ThemeColor("notificationsWarningIcon.foreground"))
       : running ? new vscode.ThemeIcon("loading~spin")
-      : new vscode.ThemeIcon(KIND_ICONS[conductor ? "conductor" : node.agent.joinedChat ? "owner" : "single"]);
+      : new vscode.ThemeIcon(KIND_ICONS[formerConductor ? "formerConductor" : "owner"]);
     item.command = { command: "agentFactory.sidebar.open", title: localize("ui.open.agent"), arguments: [node] };
     return item;
   }
@@ -380,8 +380,6 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
 
   private async rename(node?: Node): Promise<void> {
     if (node?.kind !== "agent") return;
-    // The conductor chat's name is fixed; the manager explains that instead of asking for a name.
-    if (this.panels.isConductorChat(node.agent.state)) { await this.panels.renameSidebarAgent(node.agent.state, node.agent.state.title); return; }
     const title = await this.name(localize("ui.rename.agent"), node.agent.state.title);
     if (!title) return;
     await this.panels.renameSidebarAgent(node.agent.state, title);

@@ -79,18 +79,6 @@
         "category": "Agent Factory"
       },
       {
-        "command": "agentFactory.mainChat.toggleConductor",
-        "title": "%agentFactory.mainChat.conductor.off.title%",
-        "category": "Agent Factory",
-        "icon": "$(circle-outline)"
-      },
-      {
-        "command": "agentFactory.mainChat.toggleConductorOff",
-        "title": "%agentFactory.mainChat.conductor.on.title%",
-        "category": "Agent Factory",
-        "icon": "$(pass-filled)"
-      },
-      {
         "command": "agentFactory.mainChat.rename",
         "title": "%agentFactory.mainChat.rename.title%",
         "category": "Agent Factory"
@@ -201,16 +189,6 @@
       }
     ],
     "menus": {
-      "commandPalette": [
-        {
-          "command": "agentFactory.mainChat.toggleConductor",
-          "when": "!agentFactory.conductorEnabled"
-        },
-        {
-          "command": "agentFactory.mainChat.toggleConductorOff",
-          "when": "agentFactory.conductorEnabled"
-        }
-      ],
       "editor/title": [
         {
           "command": "agentFactory.sidebar.center",
@@ -230,7 +208,7 @@
         },
         {
           "command": "agentFactory.mainChat.rename",
-          "when": "activeWebviewPanelId == agentFactory.mainChat && !agentFactory.conductorChatActive",
+          "when": "activeWebviewPanelId == agentFactory.mainChat",
           "group": "2_workspace@1"
         },
         {
@@ -240,16 +218,6 @@
         }
       ],
       "view/title": [
-        {
-          "command": "agentFactory.mainChat.toggleConductor",
-          "when": "view == agentFactory.agents && !agentFactory.conductorEnabled",
-          "group": "navigation@0"
-        },
-        {
-          "command": "agentFactory.mainChat.toggleConductorOff",
-          "when": "view == agentFactory.agents && agentFactory.conductorEnabled",
-          "group": "navigation@0"
-        },
         {
           "command": "agentFactory.mainChat.open",
           "when": "view == agentFactory.agents",
@@ -284,12 +252,12 @@
         },
         {
           "command": "agentFactory.sidebar.delete",
-          "when": "view == agentFactory.agents && viewItem =~ /^agentFactory(Agent|Conductor)$/",
+          "when": "view == agentFactory.agents && viewItem == agentFactoryAgent",
           "group": "inline@2"
         },
         {
           "command": "agentFactory.sidebar.move",
-          "when": "view == agentFactory.agents && viewItem =~ /^agentFactory(Agent|Conductor)$/",
+          "when": "view == agentFactory.agents && viewItem == agentFactoryAgent",
           "group": "organization@1"
         },
         {
@@ -304,7 +272,7 @@
         },
         {
           "command": "agentFactory.sidebar.delete",
-          "when": "view == agentFactory.agents && viewItem =~ /^agentFactory(Agent|Conductor)$/",
+          "when": "view == agentFactory.agents && viewItem == agentFactoryAgent",
           "group": "organization@2"
         }
       ]
@@ -355,7 +323,8 @@
               "agentsTotal",
               "goalTokens",
               "goalTime",
-              "goalBudget"
+              "goalBudget",
+              "conversationUsage"
             ]
           },
           "description": "%agentFactory.mainChat.statusItems.description%",
@@ -405,7 +374,8 @@
               "agentsTotal",
               "goalTokens",
               "goalTime",
-              "goalBudget"
+              "goalBudget",
+              "conversationUsage"
             ]
           },
           "description": "%agentFactory.mainChat.performerStatusItems.description%",
@@ -740,28 +710,36 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@shikijs/langs": "^4.4.3",
-    "@shikijs/themes": "^4.4.3",
-    "@types/node": "^22.10.5",
+    "@shikijs/langs": "^4.6.1",
+    "@shikijs/themes": "^4.6.1",
+    "@types/node": "^22.20.8",
     "@types/vscode": "^1.96.0",
     "@vscode/vsce": "4.1.1",
-    "esbuild": "^0.24.2",
-    "eslint": "^10.12.0",
-    "eslint-plugin-sonarjs": "^4.2.2",
-    "globals": "^17.13.0",
-    "jscpd": "^5.4.3",
-    "katex": "^0.16.47",
-    "knip": "^6.45.1",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "eslint-plugin-sonarjs": "^4.2.3",
+    "globals": "^17.15.0",
+    "jscpd": "^5.4.4",
+    "katex": "^0.19.1",
+    "knip": "^6.57.0",
     "madge": "^8.0.0",
-    "mermaid": "^11.17.2",
-    "typescript": "^5.7.2",
-    "typescript-eslint": "^8.71.0"
+    "mermaid": "^13.0.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.76.0"
   },
   "dependencies": {
     "@iarna/toml": "^2.2.5",
-    "markdown-it": "^14.3.1",
-    "plist": "^5.0.0",
-    "shiki": "^4.4.3"
+    "markdown-it": "^15.1.1",
+    "plist": "^5.2.2",
+    "shiki": "^4.6.1"
+  },
+  "overrides": {
+    "@vscode/vsce": {
+      "minimatch": "^11.0.19"
+    },
+    "madge": {
+      "typescript": "$typescript"
+    }
   },
   "repository": {
     "type": "git",

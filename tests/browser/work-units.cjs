@@ -4,7 +4,7 @@ async function checkWorkUnits(page) {
   await page.goto(new URL('/?lang=ko', page.url()).href);
   const emit = async value => { await page.evaluate(v => window.postMessage(v, '*'), value); await page.evaluate(() => new Promise(requestAnimationFrame)); };
   const capability = { model: true, taskModes: ['direct'], worktrees: true };
-  await emit({ type: 'host.initialize', panelId: 'units', role: 'main', conductorChat: true, runtimeAvailable: true, statusItems: ['agents', 'project', 'branch'], capabilities: { submit: capability, send: capability } });
+  await emit({ type: 'host.initialize', panelId: 'units', role: 'main', runtimeAvailable: true, performerStatusItems: ['agents', 'project', 'branch'], capabilities: { submit: capability, send: capability } });
   await emit({ type: 'agents.list', agents: [] });
   await emit({ type: 'worktree.updated', supported: true });
   // The worktree control lives in the called-agents menu, opened from the status bar.

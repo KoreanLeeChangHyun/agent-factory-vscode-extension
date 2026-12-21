@@ -37,26 +37,61 @@ test('the client reads the plugin\'s dms and dm answers', async () => {
   assert.deepEqual(calls, [['messages.py', 'dms', '--agent', A], ['messages.py', 'dm', '--agent', A, '--with', B, '--limit', '0']]);
 });
 
-test('the host answers a single chat with its conversations, named by the chats the window knows', async () => {
+test('the host answers an owner chat with its conversations, named by the chats the window knows', async () => {
   const posted = [], asked = [];
   const team = {
     teamDirects: async agentId => { asked.push(['dms', agentId]); return { conversations: [{ with: B, entries: 2, lastText: '네, v2입니다' }] }; },
     teamDirect: async (agentId, other) => { asked.push(['dm', agentId, other]); return { entries }; } };
-  let single = true;
-  const host = new OwnerRoomHost({ single: () => single, conductor: () => !single, chatNames: () => ({ [A]: '단독 1', [B]: '단독 2' }),
-    team: async () => team, post: async (_panel, message) => { posted.push(message); } });
+  let owner = true;
+  const host = new OwnerRoomHost({ owner: () => owner, chatNames: () => ({ [A]: '담당 1', [B]: '담당 2' }),
+    team: async () => team, post: async (_panel, message) => { posted.push(message); }, delivered: async () => {} });
   const panel = { state: { panelId: 'p1', projectRoot: '/project', agentId: A, role: 'main' } };
   assert.equal(host.handles({ type: 'direct.request' }), true);
   await host.handle(panel, { type: 'direct.request' });
   await host.handle(panel, { type: 'direct.request', with: B });
   assert.deepEqual(asked, [['dms', A], ['dm', A, B]]);
-  assert.deepEqual(posted[0], { type: 'direct.result', self: A, names: { [A]: '단독 1', [B]: '단독 2' }, conversations: [{ with: B, entries: 2, lastText: '네, v2입니다' }] });
+  assert.deepEqual(posted[0], { type: 'direct.result', self: A, names: { [A]: '담당 1', [B]: '담당 2' }, conversations: [{ with: B, entries: 2, lastText: '네, v2입니다' }] });
   assert.deepEqual([posted[1].with, posted[1].entries.length], [B, 2]);
-  // A conductor chat has no one-to-one conversations; a failure is shown, never thrown.
-  single = false;
+  // A former conductor chat (read-only history) has no one-to-one conversations; a failure is shown, never thrown.
+  owner = false;
   await host.handle(panel, { type: 'direct.request' });
   assert.equal(posted.length, 2);
-  single = true; team.teamDirects = async () => { throw new Error('message_recipient_unknown'); };
+  owner = true; team.teamDirects = async () => { throw new Error('message_recipient_unknown'); };
   await host.handle(panel, { type: 'direct.request' });
   assert.match(posted[2].error, /message_recipient_unknown/);
+});
+
+// "@이름" in the composer mentions another owner (사용자님 2026-12-20, answer "3"): the composer asks for the other owners,
+// and a sent mention is recorded by the plugin (`messages.py mention`) and handed to the mentioned owner's open chat.
+test('the composer asks for the other owners and sends one mention; both are validated', () => {
+  assert.deepEqual(parseClientMessage({ type: 'owners.list.request' }), { type: 'owners.list.request' });
+  assert.deepEqual(parseClientMessage({ type: 'owner.mention', to: B, text: '@담당 2 확인해 주세요', messageId: 'm1' }),
+    { type: 'owner.mention', to: B, text: '@담당 2 확인해 주세요', messageId: 'm1' });
+  assert.equal(parseClientMessage({ type: 'owner.mention', to: '../x', text: 'a' }), undefined);
+  assert.equal(parseClientMessage({ type: 'owner.mention', to: B, text: '' }), undefined);
+  assert.equal(parseClientMessage({ type: 'owner.mention', to: B }), undefined);
+});
+
+test('the host lists the other owners and records a mention once, then hands it to the mentioned chat', async () => {
+  const posted = [], mentions = [], delivered = [];
+  const team = { teamMention: async (from, to, text, id) => { mentions.push({ from, to, text, id }); } };
+  const host = new OwnerRoomHost({ owner: () => true, chatNames: () => ({ [A]: '담당 1', [B]: ' 담당 2 ', 'main-x': '' }),
+    team: async () => team, post: async (_panel, message) => { posted.push(message); },
+    delivered: async (root, agentId) => { delivered.push([root, agentId]); } });
+  const panel = { state: { panelId: 'p1', projectRoot: '/project', agentId: A, role: 'main' } };
+  await host.handle(panel, { type: 'owners.list.request' });
+  assert.deepEqual(posted[0], { type: 'owners.list', owners: [{ agentId: B, name: '담당 2' }] }, 'itself and nameless sessions are not listed');
+  await host.handle(panel, { type: 'owner.mention', to: B, text: '@담당 2 봐 주세요', messageId: 'm1' });
+  assert.equal(mentions.length, 1);
+  assert.deepEqual([mentions[0].from, mentions[0].to, mentions[0].text], [A, B, '@담당 2 봐 주세요']);
+  assert.match(mentions[0].id, /^msg-[0-9]{8}T[0-9]{12}Z-[0-9a-f]{8}$/, 'the plugin entry ID has the plugin form');
+  assert.deepEqual(posted[1], { type: 'owner.mention.result', messageId: 'm1', to: B, text: '@담당 2 봐 주세요' });
+  assert.deepEqual(delivered, [['/project', B]]);
+  // A mention to itself, or without a runtime, is refused with a reason and nothing is recorded.
+  await host.handle(panel, { type: 'owner.mention', to: A, text: '나에게', messageId: 'm2' });
+  assert.ok(posted[2].error);
+  team.teamMention = async () => { throw new Error('message_recipient_unknown'); };
+  await host.handle(panel, { type: 'owner.mention', to: B, text: '다시', messageId: 'm3' });
+  assert.match(posted[3].error, /message_recipient_unknown/);
+  assert.equal(delivered.length, 1, 'a refused mention is not delivered');
 });

@@ -148,20 +148,6 @@ test("query navigation reopens a saved chat and waits for history; deleted chats
   assert.equal(await f.manager.centers.revealTrackedRequest(root, { ...request, chatId: 'missing-chat' }), false);
 });
 
-test("closed chats publish their role through the saved project binding without reviving a tab", async () => {
-  const f = await fixture(), calls = [];
-  await f.workspaceState.update('agentFactory.panel.project.chat-one', root);
-  f.manager.centers.current = { renameFlowChat(...args) { calls.push(args); }, flowRecords: () => [] };
-  f.manager.conductors.renameFlowChat({ ...saved, projectRoot: undefined });
-  assert.deepEqual(calls[0], [root, saved.panelId, saved.title, 'soloist']);
-  await f.workspaceState.update('agentFactory.mainChat.conductorChats', { [root]: saved.panelId });
-  f.manager.conductors.renameFlowChat({ ...saved, projectRoot: undefined, taskMode: 'direct' });
-  assert.deepEqual(calls[1], [root, saved.panelId, saved.title, 'conductor'], 'Direct execution does not make the designated conductor a soloist');
-  f.manager.conductors.renameFlowChat({ ...saved, projectRoot: root, role: 'work', title: 'Work agent · work-x' });
-  assert.deepEqual(calls[2], [root, saved.panelId, 'Work agent · work-x', 'performer'], 'A saved Work agent chat is marked as a performer, not a conductor');
-  assert.equal(f.created.length, 0);
-});
-
 test("startup leaves a restored but not yet revived chat tab to VS Code instead of opening it again", async () => {
   const f = await fixture({ tabs: [{ label: "Main Agent", input: { viewType: "mainThreadWebview-agentFactory.mainChat" } }] });
   await f.manager.openStartup();
@@ -171,8 +157,8 @@ test("startup leaves a restored but not yet revived chat tab to VS Code instead 
   const restored = f.panel();
   await f.manager.revive(restored, saved);
   assert.equal(restored.disposed, false);
-  assert.equal(restored.title, "단독자");
-  assert.equal((await f.manager.sidebarAgents())[0].state.title, "단독자");
+  assert.equal(restored.title, "담당자");
+  assert.equal((await f.manager.sidebarAgents())[0].state.title, "담당자");
   assert.deepEqual(f.live().map(managed => managed.panel), [restored]);
 });
 
@@ -416,162 +402,6 @@ test("a revived chat closes its other hidden restored copies, but never a tab an
 });
 
 // Project conductor is explicit ON/OFF; + always adds a soloist (Human request 2026-10-20).
-test("new projects start OFF and concurrent + requests create independent soloists", async () => {
-  const f = await fixture({ saved: [] });
-  assert.equal(f.manager.conductorEnabled(), false);
-  await Promise.all([f.manager.openDraft(), f.manager.openDraft(), f.manager.openDraft()]);
-  assert.equal(f.created.length, 3);
-  assert.equal(new Set(f.live().map(m => m.state.panelId)).size, 3);
-  assert.ok(f.live().every(m => !f.manager.isConductorChat(m.state)));
-  assert.equal(f.manager.conductorEnabled(), false);
-  assert.equal(f.workspaceState.get("agentFactory.mainChat.conductorChats"), undefined);
-});
-
-test("ON opens one conductor; OFF preserves it and ON restores its conversation", async () => {
-  const f = await fixture({ saved: [] });
-  await Promise.all([f.manager.setConductorEnabled(true), f.manager.setConductorEnabled(true), f.manager.setConductorEnabled(true)]);
-  assert.equal(f.created.length, 1);
-  const original = f.live()[0];
-  assert.equal(original.state.title, "지휘자");
-  assert.equal(f.manager.isConductorChat(original.state), true);
-  const state = { ...original.state, agentId: "main-existing", conversationId: "conversation-kept" };
-  original.state = state;
-  await f.manager.rememberAgent(state);
-  await f.manager.setConductorEnabled(false);
-  assert.equal(f.manager.conductorEnabled(), false);
-  assert.equal(f.live().length, 0);
-  assert.equal(f.workspaceState.get("agentFactory.sidebar.agents")[0].conversationId, "conversation-kept");
-  assert.equal((await f.manager.sidebarAgents()).length, 0);
-  const restored = f.panel();
-  await f.manager.revive(restored, state);
-  assert.equal(restored.disposed, true, "layout restoration respects OFF");
-  await f.manager.openStartup();
-  await f.manager.openSidebarAgent(state);
-  assert.equal(f.live().length, 0);
-  await f.manager.setConductorEnabled(true);
-  assert.equal(f.created.length, 2);
-  const reopened = f.live()[0];
-  assert.equal(reopened.state.panelId, state.panelId);
-  assert.equal(reopened.state.agentId, state.agentId);
-  assert.equal(reopened.state.conversationId, state.conversationId);
-  assert.equal((await f.manager.sidebarAgents()).length, 1);
-  await f.manager.openDraft();
-  assert.equal(f.live().length, 2);
-  assert.equal(f.live().filter(m => f.manager.isConductorChat(m.state)).length, 1);
-});
-
-test("soloists keep their names and history when the conductor is enabled", async () => {
-  const other = { ...saved, panelId: "chat-two", agentId: "main-two", title: "수행자테스트" };
-  const f = await fixture({ saved: [saved, other] });
-  await f.manager.openSidebarAgent(saved);
-  assert.equal(f.live()[0].state.title, "단독자");
-  await f.manager.setConductorEnabled(true);
-  assert.equal(f.live().filter(m => f.manager.isConductorChat(m.state)).length, 1);
-  assert.notEqual(f.live().find(m => f.manager.isConductorChat(m.state)).state.panelId, saved.panelId);
-  assert.equal(f.workspaceState.get("agentFactory.sidebar.agents").find(s => s.panelId === other.panelId).title, other.title);
-  assert.equal(f.workspaceState.get("agentFactory.sidebar.agents").length, 3);
-});
-
-test("existing designated conductors retain their identity, fixed name and initialization mode", async () => {
-  const f = await fixture();
-  await f.workspaceState.update("agentFactory.mainChat.conductorChats", { [root]: saved.panelId });
-  assert.equal(f.manager.conductorEnabled(), true);
-  const restored = f.panel(), posted = [];
-  restored.webview.postMessage = async message => { posted.push(message); return true; };
-  await f.manager.revive(restored, saved);
-  const m = f.live()[0];
-  assert.equal(m.state.title, "지휘자");
-  await f.manager.views.initialize(m, []);
-  assert.equal(posted.find(message => message.type === "host.initialize")?.conductorChat, true);
-  await f.manager.openDraft();
-  const solo = f.live().find(m => !f.manager.isConductorChat(m.state));
-  const soloMessages = [];
-  solo.panel.webview.postMessage = async message => { soloMessages.push(message); return true; };
-  await f.manager.views.initialize(solo, []);
-  assert.equal(soloMessages.find(message => message.type === "host.initialize")?.conductorChat, false);
-  f.manager.dispose();
-});
-
-test("the conductor cannot be renamed and no other chat can take its name", async () => {
-  const f = await fixture({ saved: [] });
-  const notices = [];
-  let prompted = 0;
-  f.vscode.window.showInformationMessage = async text => { notices.push(text); };
-  f.vscode.window.showInputBox = async options => { prompted++; return options.validateInput?.("지휘자") ?? "새 이름"; };
-  await f.manager.setConductorEnabled(true);
-  const conductor = f.live()[0];
-  conductor.panel.active = true;
-  await f.manager.renameActive();
-  assert.equal(prompted, 0);
-  await f.manager.renameSidebarAgent(conductor.state, "다른 이름");
-  assert.equal(conductor.panel.title, "지휘자");
-  assert.equal(notices.length, 2);
-  const other = { ...saved, panelId: "chat-other", agentId: "main-other", title: "작업 채팅" };
-  await f.manager.openSidebarAgent(other);
-  const solo = f.live().find(m => m.state.panelId === other.panelId);
-  await f.manager.renameSidebarAgent(solo.state, "지휘자");
-  assert.equal(solo.panel.title, "작업 채팅");
-});
-
-test("project switches are independent and rapid toggles keep the requested final state", async () => {
-  const f = await fixture({ saved: [] });
-  await f.manager.setConductorEnabled(true);
-  const a = f.live()[0].state.panelId;
-  assert.equal(f.manager.conductorEnabled("/projects/B"), false);
-  await f.manager.setConductorEnabled(true, "/projects/B");
-  assert.equal(f.live().filter(m => f.manager.isConductorChat(m.state)).length, 2);
-  await Promise.all([f.manager.toggleConductor(), f.manager.toggleConductor(), f.manager.toggleConductor()]);
-  assert.equal(f.manager.conductorEnabled(root), false);
-  assert.equal(f.manager.conductorEnabled("/projects/B"), true);
-  assert.ok(f.live().every(m => m.state.panelId !== a));
-  await f.manager.setConductorEnabled(true);
-  assert.equal(f.live().find(m => m.state.projectRoot === root).state.panelId, a);
-});
-
-test("deleting a conductor never promotes an older soloist; ON creates its replacement", async () => {
-  const f = await fixture();
-  await f.manager.setConductorEnabled(true);
-  const old = f.live().find(m => f.manager.isConductorChat(m.state));
-  await f.workspaceState.update("agentFactory.mainChat.deletedPanels", [old.state.panelId]);
-  old.panel.dispose();
-  await f.manager.openDraft();
-  assert.ok(f.live().every(m => !f.manager.isConductorChat(m.state)));
-  await f.manager.setConductorEnabled(true);
-  const replacement = f.live().find(m => f.manager.isConductorChat(m.state));
-  assert.notEqual(replacement.state.panelId, old.state.panelId);
-  assert.notEqual(replacement.state.panelId, saved.panelId);
-});
-
-
-test("OFF persists across host restart and ON restores the original chat", async () => {
-  const before = await fixture({ saved: [] });
-  await before.manager.setConductorEnabled(true);
-  const state = before.live()[0].state;
-  await before.manager.setConductorEnabled(false);
-  before.manager.dispose();
-  const after = await fixture({ existingState: before.workspaceState });
-  assert.equal(after.manager.conductorEnabled(), false);
-  await after.manager.openStartup();
-  assert.equal(after.created.length, 0, "startup cannot reopen the saved OFF conductor");
-  await after.manager.setConductorEnabled(true);
-  assert.equal(after.live()[0].state.panelId, state.panelId);
-  assert.equal(after.live()[0].state.title, "지휘자");
-  after.manager.dispose();
-});
-
-test("an opening failure restores OFF and a later ON retries successfully", async () => {
-  const f = await fixture({ saved: [] });
-  const create = f.vscode.window.createWebviewPanel;
-  f.vscode.window.createWebviewPanel = () => { throw new Error("fixture open failure"); };
-  await assert.rejects(f.manager.setConductorEnabled(true), /fixture open failure/);
-  assert.equal(f.manager.conductorEnabled(), false);
-  f.vscode.window.createWebviewPanel = create;
-  await f.manager.setConductorEnabled(true);
-  assert.equal(f.live().length, 1);
-  assert.equal(f.live()[0].state.title, "지휘자");
-  f.manager.dispose();
-});
-
 test("screen masking metadata survives a new panel and marks history without changing originals", async () => {
   const first = await fixture();
   const panel = first.panel(), managed = { state: { ...saved }, panel };
@@ -612,7 +442,7 @@ test("sandbox UI reset clears only deleted sandbox chats and prevents their rest
   f.vscode.workspace.workspaceFolders = [{ uri: { fsPath: sandbox } }];
   const resets = [], opened = [];
   f.manager.controlCenterWindows = () => ({ async resetObservations(project) { resets.push(project); return 6; } });
-  f.manager.createDraftChat = async (project, conductor, column) => { assert.equal(conductor, true); assert.equal(column, 1); opened.push(project); };
+  f.manager.createDraftChat = async (project, column) => { assert.equal(column, 1); opened.push(project); };
   const result = await f.manager.debugHost().resetSandboxView("message:reset");
   assert.equal(result.clearedChats, 1);
   assert.equal(result.clearedFlows, 6);

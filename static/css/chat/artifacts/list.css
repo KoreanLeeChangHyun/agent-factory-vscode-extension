@@ -1,0 +1,28 @@
+/* The project artifact list (design-main-chat 33.9), shared by the chat's artifact panel and the owner window's document library. */
+.artifact-list-host, .artifact-list { display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); height: 100%; min-height: 0; min-width: 0; }
+.artifact-list-toolbar { display: flex; align-items: center; gap: var(--af-space-2); padding: var(--af-space-2) var(--af-space-3); border-bottom: 1px solid var(--af-border); }
+.artifact-list-search { flex: 3 1 140px; min-width: 96px; }
+.artifact-list-toolbar select { flex: 0 1 auto; min-width: 0; max-width: 104px; white-space: nowrap; }
+.artifact-list-count { flex: none; color: var(--af-muted); font-size: 12px; white-space: nowrap; }
+.artifact-list-rows { min-height: 0; overflow: auto; padding: var(--af-space-1) 0; }
+.artifact-list-rows > .af-empty { margin: var(--af-space-3); }
+.artifact-list-rows .artifact-type-mark { min-width: 28px; text-align: center; }
+.artifact-list-more { margin: var(--af-space-2) var(--af-space-3); }
+
+
+.artifact-type-mark {
+  flex: none;
+  padding: 0 var(--af-space-1);
+  border-radius: var(--af-control-radius-small);
+  background: var(--af-hover-background);
+  color: var(--af-muted);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+/* The documents tab's artifact mode: the list takes the whole tab below the toolbar. */
+.control-docs.docs-artifacts > :is(.docs-pane, .docs-sash) { display: none; }
+.control-docs.docs-artifacts > .docs-view { grid-column: 1 / -1; display: flex; padding: 8px 12px; overflow: hidden; }
+.control-artifacts { display: flex; flex-direction: column; flex: 1 1 auto; gap: var(--af-space-2); min-width: 0; min-height: 0; }
+.control-artifacts > .artifact-list-host { flex: 1 1 auto; height: auto; }

@@ -257,7 +257,7 @@ html[data-af-hidden="true"] .provider-progress::after { animation-play-state: pa
 #global-agent-settings { display: flex; flex-direction: column; flex: 1 0 auto; }
 #global-agent-settings .agent-settings-heading,
 #global-agent-settings .agent-settings-columns { flex-shrink: 0; }
-:is(#global-agent-settings, #model-menu, .work-owner-model-menu) .agent-model-row { flex: 0 0 auto; }
+:is(#global-agent-settings, #model-menu) .agent-model-row { flex: 0 0 auto; }
 #settings-panel-providers #provider-settings { flex: 1 0 auto; display: flex; }
 #settings-panel-providers .provider-settings { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #settings-panel-providers .provider-row { flex: 1 0 auto; align-content: center; }
@@ -543,31 +543,31 @@ html[data-af-hidden="true"] .provider-progress::after { animation-play-state: pa
   .aligned-settings .agent-fast-control > .agent-model-caption { display: none; }
 }
 
-/* Control settings, chat and an owner's model menu (control/owners/model-menu.js; Human 2026-11-18: "기존 선택기와 포멧이 다른데")
+/* Control settings and the chat model menu (Human 2026-11-18: "기존 선택기와 포멧이 다른데")
    use the same row and control geometry. The range keeps a
    full-height pointer/keyboard target around its thin track. */
-:is(#global-agent-settings, #model-menu, .work-owner-model-menu) .agent-model-row { min-height: 28px; padding: 1px 4px; gap: 2px 6px; border-bottom: 1px solid var(--af-border); }
-:is(#global-agent-settings, #model-menu, .work-owner-model-menu) .agent-model-row:focus-within { background: var(--af-hover-background); }
-:is(#global-agent-settings, #model-menu, .work-owner-model-menu) .agent-model-row > :is(label, .agent-fast-control) { display: flex; align-items: center; gap: 6px; }
-:is(#global-agent-settings, #model-menu, .work-owner-model-menu) .agent-model-caption { display: none; }
+:is(#global-agent-settings, #model-menu) .agent-model-row { min-height: 28px; padding: 1px 4px; gap: 2px 6px; border-bottom: 1px solid var(--af-border); }
+:is(#global-agent-settings, #model-menu) .agent-model-row:focus-within { background: var(--af-hover-background); }
+:is(#global-agent-settings, #model-menu) .agent-model-row > :is(label, .agent-fast-control) { display: flex; align-items: center; gap: 6px; }
+:is(#global-agent-settings, #model-menu) .agent-model-caption { display: none; }
 /* One line for every effort label, "매우 높음" included, in one width on every row: the row height and the slider's
    start stay the same whatever the effort (Human report 2026-10-21, message 964b3a83). */
-:is(#global-agent-settings, #model-menu, .work-owner-model-menu) .agent-reasoning-value { flex: 0 0 4.6em; overflow: hidden; font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }
-:is(#global-agent-settings, #model-menu, .work-owner-model-menu) .model-picker-button { height: 26px; border-radius: var(--af-control-radius); }
-:is(#global-agent-settings, #model-menu, .work-owner-model-menu) .agent-reasoning-slider { flex: 1; min-width: 0; height: 26px; }
-:is(#global-agent-settings, #model-menu, .work-owner-model-menu) .agent-reasoning-slider progress { inset: 10px 0; height: 6px; }
-:is(#global-agent-settings, #model-menu, .work-owner-model-menu) .agent-reasoning-ticks { inset-inline: 8px; }
-:is(#global-agent-settings, #model-menu, .work-owner-model-menu) .agent-reasoning-ticks span { width: 3px; height: 3px; }
-:is(#global-agent-settings, #model-menu, .work-owner-model-menu) .agent-reasoning-control input[type="range"] { height: 26px; }
-:is(#global-agent-settings, #model-menu, .work-owner-model-menu) .agent-reasoning-control input::-webkit-slider-runnable-track { height: 6px; }
-:is(#global-agent-settings, #model-menu, .work-owner-model-menu) .agent-reasoning-control input::-webkit-slider-thumb { width: 14px; height: 14px; margin-top: -4px; }
-:is(#global-agent-settings, #model-menu, .work-owner-model-menu) .agent-fast-toggle { min-width: 28px; min-height: 26px; padding: 0; }
-:is(#global-agent-settings, #model-menu, .work-owner-model-menu) :is(.agent-fast-control, .agent-fast-placeholder) { min-height: 26px; justify-content: center; }
+:is(#global-agent-settings, #model-menu) .agent-reasoning-value { flex: 0 0 4.6em; overflow: hidden; font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }
+:is(#global-agent-settings, #model-menu) .model-picker-button { height: 26px; border-radius: var(--af-control-radius); }
+:is(#global-agent-settings, #model-menu) .agent-reasoning-slider { flex: 1; min-width: 0; height: 26px; }
+:is(#global-agent-settings, #model-menu) .agent-reasoning-slider progress { inset: 10px 0; height: 6px; }
+:is(#global-agent-settings, #model-menu) .agent-reasoning-ticks { inset-inline: 8px; }
+:is(#global-agent-settings, #model-menu) .agent-reasoning-ticks span { width: 3px; height: 3px; }
+:is(#global-agent-settings, #model-menu) .agent-reasoning-control input[type="range"] { height: 26px; }
+:is(#global-agent-settings, #model-menu) .agent-reasoning-control input::-webkit-slider-runnable-track { height: 6px; }
+:is(#global-agent-settings, #model-menu) .agent-reasoning-control input::-webkit-slider-thumb { width: 14px; height: 14px; margin-top: -4px; }
+:is(#global-agent-settings, #model-menu) .agent-fast-toggle { min-width: 28px; min-height: 26px; padding: 0; }
+:is(#global-agent-settings, #model-menu) :is(.agent-fast-control, .agent-fast-placeholder) { min-height: 26px; justify-content: center; }
 @container (max-width: 560px) {
   :is(#global-agent-settings, #model-menu) .agent-model-row > :is(.agent-fast-control, .agent-fast-placeholder) { justify-content: flex-end; }
 }
 @media (forced-colors: active) {
-  :is(#global-agent-settings, #model-menu, .work-owner-model-menu) .agent-model-row { border-bottom-color: CanvasText; }
+  :is(#global-agent-settings, #model-menu) .agent-model-row { border-bottom-color: CanvasText; }
 }
 @media (max-height: 480px) and (min-width: 465px) {
   /* Provider cards and the Agent Factory cards share the short window two by two; group titles take a short full row. */

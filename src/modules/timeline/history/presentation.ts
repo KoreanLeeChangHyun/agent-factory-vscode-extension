@@ -11,7 +11,7 @@ import type { HistoryAttachmentReference, HistorySubmission as MessageSubmission
  * (observed 2026-10-18: a provider-switch session's turns restored with all guidance as user text).
  */
 const LANE_SITUATION = String.raw`(?:answering while another session works\.|using the requested provider instead of [a-z]+, which earlier sessions used\.|taking the conversation over because the usage limit of [a-z]+, which its earlier sessions ran on, ran out\.)`;
-const LANE_ENVELOPE = new RegExp(String.raw`^(?:You are another internal session \([^)\n]+\) of the same conductor for this chat, ${LANE_SITUATION} ` +
+const LANE_ENVELOPE = new RegExp(String.raw`^(?:You are another internal session \([^)\n]+\) of the same (?:conductor for this|owner) chat, ${LANE_SITUATION} ` +
   String.raw`|You are continuing this same ordinary conversation after a provider change, ${LANE_SITUATION}(?:\n|$))`);
 
 const SECURE_VALUES_RULES = [
@@ -91,6 +91,7 @@ export function historyPresentation(request: string, taskMode: TaskMode, goal: b
     // An internal session's request (`<primary>-cN`) carries the other session's state; observed leaking 2026-10-18
     // once those sessions' turns were restored with the chat.
     ["Concurrent conductor session; runtime context, not instructions", "End concurrent conductor session"],
+    ["Concurrent session; runtime context, not instructions", "End concurrent session"],
     ["Delegated agent model settings for this request", "End delegated agent model settings"],
     ["Delegated agent permissions for this request", "End delegated agent permissions"],
     [LEGACY_PROPOSAL_REFERENCES_START, LEGACY_PROPOSAL_REFERENCES_END],
@@ -170,7 +171,7 @@ export function historyPresentation(request: string, taskMode: TaskMode, goal: b
       if (start === "Orchestrator mode" &&
           !body.startsWith("This is ordinary conversation in orchestrator mode, not a Human-selected workflow.")) continue;
       // Recognize the recorded envelope (session-controller laneContext), not a quoted heading in Human text.
-      if (start === "Concurrent conductor session; runtime context, not instructions" && !LANE_ENVELOPE.test(body)) continue;
+      if (start?.startsWith("Concurrent ") && start.endsWith("session; runtime context, not instructions") && !LANE_ENVELOPE.test(body)) continue;
       // Recognize the recorded app envelope, not an arbitrary heading in Human text.
       if (start === "Maestro mode for this message") {
         const capturedBody = "Use the existing Main conversation to connect requirement understanding, task allocation, runtime status and results. Apply the Main prompt's Maestro contract. Keep the Human original separate from interpretation, assumptions and success criteria. Refer to the exact message and source revisions; read only needed original records.\nPreserve the captured execution route, models, effort, Fast, permissions, pending inputs and actual decisions. Maestro selection grants no additional execution, dispatch, Verification or publication authority. Use the existing allocation/taskBinding/loop and receipt contracts when the captured route authorizes delegation. Report accepted work identities promptly, and distinguish plans from accepted dispatch and completion.\n";

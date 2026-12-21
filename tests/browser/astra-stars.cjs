@@ -13,7 +13,7 @@ async function checkAstraStars(page) {
   await emit({ type: 'models.list', models: ['gpt-6-astra', 'gpt-5.6-sol'] });
   await page.locator('#model-button').click();
   // The model control is now a picker button with an option list, not a native select.
-  const mainRow = page.locator('#model-menu .agent-model-row[data-agent-role="main"]');
+  const mainRow = page.locator('#model-menu .agent-model-row[data-agent-role="direct"]');
   await mainRow.locator('button[data-field="model"]').click();
   await mainRow.locator('.model-picker-option[data-value="gpt-6-astra"]').click();
   await page.keyboard.press('Escape');

@@ -92,6 +92,15 @@ The Human turned Work isolation ON for this project. Every delegated Work runs i
 Runtime owns local commits, serialized checked ordinary merges and conflict revisions in the SAME Work session; Work resolves conflicts itself. Work/Verification still do not commit. Checks against the latest target must pass before the target updates. Conflicts never wait for the Human: when Work cannot resolve them, the revision limit is reached, the target checkout has uncommitted changes, checks fail or the merge is otherwise impossible, the loop ends completed with terminalReason.code integration_preserved and lists the preserved branches and paths. Report them; never ask the Human to decide the conflict. Report partial multi-repository outcomes without claiming atomicity. Do not push, deploy, rebase, amend, reset or revert; never stash or discard unrelated changes. Terminal taskWorkspaces metadata retains base/result/merge commits, checks and cleanup state; report exact merge identifiers for rollback without executing rollback.
 [End Work isolation]`;
 
+// A chat working directly (an owner) keeps each helper's changes in its worktree for the Human's merge or discard
+// (design-main-chat 29.7); the runtime records it as the loop's execution.workReview and never merges by itself.
+export const ownerWorkspaceGuidance = `
+
+[Work isolation: helper worktrees]
+The Human turned Work isolation ON for this chat. Every helper that changes code runs in its own Git worktree: for every helper pass loop.py start --workspace-file FILE; the runtime rejects a start without it. Write this small JSON in your run directory. For changes: {"mode":"code","repositories":[{"path":"exact repository root","targetBranch":"branch"}]}; integration checks are optional here. For research, questions and other read-only helpers: {"mode":"read-only"} without repositories. Shared mode is unavailable while isolation is on. Derive repositories from the brief's target paths; nested repositories need one helper per repository. targetBranch is the repository's current branch (omit it and the runtime uses the current branch); never guess main/master. Uncommitted changes of the original checkout stay there and are not in the worktree.
+When a helper ends, its changes stay in its worktree until the Human merges or discards them from the helper's detail; a helper that changed nothing has its worktree removed at once. Do not merge, commit, discard or copy a helper's worktree changes yourself and do not ask the Human to choose. When you report the helper's result, say that its changes wait in its worktree for the Human's merge or discard (taskWorkspaces review.status pending, with the branch and path).
+[End Work isolation]`;
+
 export const workIsolationUnavailableGuidance = `
 
 [Work isolation]

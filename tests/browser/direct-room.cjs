@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { artifactDirectory } = require('../support/artifact-output.cjs');
 
-// Singles talk one to one (Human 2026-12-05, message 54b69f92). A single chat's one-to-one button opens the owners'
+// Owners talk one to one (Human 2026-12-05, message 54b69f92). An owner chat's one-to-one button opens the owners'
 // room's modal over the conversation: the list of the session's conversations, then the chosen one, its own session's
 // messages on the right. The Human reads them; the composer keeps writing to the chat.
 async function checkDirectRoom(page) {
@@ -14,17 +14,15 @@ async function checkDirectRoom(page) {
   await page.goto(new URL('/?lang=ko', page.url()).href);
   const capability = { model: true, reasoningEffort: true, fast: true, agentModels: true, agentPermissions: true, taskMode: true };
   const A = 'main-aaaa', B = 'main-bbbb', C = 'main-cccc';
-  const init = (conductorChat, agentId = A) => emit({ type: 'host.initialize', panelId: 'direct-room', agentId, conversationId: 'conversation-direct', role: 'main', title: '단독 1',
-    model: 'main-model', reasoning: 'medium', runtimeAvailable: true, conductorChat, capabilities: { submit: capability, send: capability } });
+  const init = (_unused, agentId = A) => emit({ type: 'host.initialize', panelId: 'direct-room', agentId, conversationId: 'conversation-direct', role: 'main', title: '담당자 1',
+    model: 'main-model', reasoning: 'medium', runtimeAvailable: true, capabilities: { submit: capability, send: capability } });
   const button = page.locator('#direct-button');
   const modal = page.locator('#owner-room-modal');
   const room = page.locator('#owner-room');
   const back = page.locator('#owner-room-close');
   const title = page.locator('#owner-room-title');
 
-  // Only a single chat with a session has the button; a conductor chat keeps its owners' room on the two-bubble button.
-  await init(true); await settled();
-  assert.equal(await button.isHidden(), true, 'A conductor chat has no one-to-one button');
+  // Only an owner chat with a session has the button.
   await init(false, null); await settled();
   assert.equal(await button.isHidden(), true, 'A chat without a session has nothing to show');
   await init(false); await settled();
@@ -125,7 +123,7 @@ async function checkRealDirect(page) {
   for (const chat of given.chats) {
     await page.goto(new URL('/?lang=ko', page.url()).href);
     await emit({ type: 'host.initialize', panelId: chat.panelId, agentId: chat.self, conversationId: 'conversation-' + chat.panelId, role: 'main', title: chat.title,
-      model: 'main-model', reasoning: 'medium', runtimeAvailable: true, conductorChat: false, capabilities: { submit: capability, send: capability } });
+      model: 'main-model', reasoning: 'medium', runtimeAvailable: true, capabilities: { submit: capability, send: capability } });
     await page.waitForFunction(() => !document.getElementById('direct-button').hidden);
     await page.locator('#direct-button').click(); await settled();
     await emit({ type: 'direct.result', self: chat.self, names: chat.names, conversations: chat.dms.conversations }); await settled();

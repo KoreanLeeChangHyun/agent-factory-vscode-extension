@@ -106,7 +106,7 @@ async function checkQuickJump(page) {
   await page.keyboard.press('Escape');
 
   // First conversation: the list and the timeline's first screen offer the first message.
-  await emit({ type: 'host.initialize', panelId: 'quick-jump', role: 'main', conductorChat: false, runtimeAvailable: true, running: false });
+  await emit({ type: 'host.initialize', panelId: 'quick-jump', role: 'main', runtimeAvailable: true, running: false });
   await emit({ type: 'conversation.cleared', conversationId: 'jump-empty' });
   assert.equal(await page.locator('#empty-state').isVisible(), true);
   assert.equal(await page.locator('#empty-state .empty-guide .af-empty').innerText(), 'No messages in this conversation yet.');
@@ -128,7 +128,7 @@ async function checkQuickJump(page) {
   assert.equal(await active(), 'prompt');
 
   // Loading: the host restores this agent's history; until it arrives the screens say so instead of "nothing yet".
-  await emit({ type: 'host.initialize', panelId: 'quick-jump', role: 'main', conductorChat: false, runtimeAvailable: true, running: false, agentId: 'jump-load' });
+  await emit({ type: 'host.initialize', panelId: 'quick-jump', role: 'main', runtimeAvailable: true, running: false, agentId: 'jump-load' });
   assert.equal(await page.locator('#empty-state .empty-guide .af-loading').innerText(), 'Loading this conversation…');
   await page.locator('#question-button').click();
   assert.equal(await page.locator('#question-list .question-empty').innerText(), 'Loading this conversation…');
@@ -136,7 +136,7 @@ async function checkQuickJump(page) {
   await emit({ type: 'conversation.history', agentId: 'jump-load', history: { conversationId: 'jump-load', messages: [] } });
   assert.match(await page.locator('#empty-state .empty-guide').innerText(), /No messages in this conversation yet\./);
   // A failed restore also ends the wait.
-  await emit({ type: 'host.initialize', panelId: 'quick-jump', role: 'main', conductorChat: false, runtimeAvailable: true, running: false, agentId: 'jump-fail' });
+  await emit({ type: 'host.initialize', panelId: 'quick-jump', role: 'main', runtimeAvailable: true, running: false, agentId: 'jump-fail' });
   assert.equal(await page.locator('#empty-state .empty-guide .af-loading').count(), 1);
   await emit({ type: 'host.notice', level: 'error', text: 'Unable to restore conversation history: offline' });
   assert.equal(await page.locator('#empty-state .empty-guide .af-loading').count(), 0);

@@ -8,6 +8,7 @@
  *                   (reservations: unit E9, when the plugin asks)
  *   numbers.ts      helper numbers from the project snapshot's `helpers`
  *   report.ts       a helper's request and report for the owner window's report modal (static/js/viewers/helper-report/)
+ *   requests.ts     the approvals, plans and questions helpers wait on, each new one notified once (design-main-chat 26.6)
  *
  * The reports a session's ledger receives are taken by the chat queue (`LedgerQueue.collectLedger`, modules/chat-queue).
  */
@@ -18,4 +19,6 @@ export { readHelperReport } from "./report";
 export type { HelperReport } from "./report";
 export type { HelperNumbers } from "./numbers";
 export { HelpersHost, helperChanges } from "./host";
+export { helperRequestChanges, waitingRequests } from "./requests";
+export type { HelperRequestChange } from "./requests";
 export type { HelperChange, HelperChild, HelperConnection, HelperDelegation, HelperPanel, HelperRequest, HelperRuntime, HelpersPort } from "./host";

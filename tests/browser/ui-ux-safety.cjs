@@ -77,7 +77,7 @@ async function checkUiUxSafety(page) {
     stream.push(result);
   }
   const emit = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
-  await page.evaluate(() => { const state = window.performanceChat.state; state.timeline = []; state.attachments = []; state.pendingRequests = []; state.orchestrateMode = false; window.performanceChat.renderTimeline(); });
+  await page.evaluate(() => { const state = window.performanceChat.state; state.timeline = []; state.attachments = []; state.pendingRequests = []; window.performanceChat.renderTimeline(); });
   await page.locator('#prompt').fill('첨부 응답 대기');
   const drop = uri => page.evaluate(uri => {
     const dataTransfer = new DataTransfer(); dataTransfer.setData('text/uri-list', uri);

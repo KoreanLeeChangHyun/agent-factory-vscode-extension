@@ -52,7 +52,7 @@ async function checkHistoryControls(page) {
       const retained = await walkUp();
       assert.equal(Object.keys(retained).length, 401, 'Every retained message is reached by scrolling up');
       for (let i = 0; i < 401; i++) assert.equal(retained['history-ui-' + i], 'Retained message ' + i);
-      assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'history.request')), [{ type: 'history.request', before: 'earlier-boundary', session: undefined }]);
+      assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'history.request')), [{ type: 'history.request', before: 'earlier-boundary' }]);
       const status = page.locator('#timeline > .history-feedback');
       assert.equal(await status.textContent(), '이력 응답 대기');
       const box = await status.boundingBox();

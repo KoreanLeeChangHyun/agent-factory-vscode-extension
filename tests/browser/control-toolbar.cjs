@@ -69,10 +69,10 @@ async function checkControlToolbar(page) {
   assert.equal(await page.locator('[data-flow-filter], [data-flow-filter-field]').count(), 0, 'Retired status and period filters do not return to the work toolbar');
   for (const width of [1280, 823, 808, 465, 360, 320]) {
     const flow = results['flow-' + width];
-    // The owner actions end the header row in the work view (Human 2026-11-15, message 551c42e1, "한줄로 합치고 디자인도
-    // 바꿔"; landed 2026-11-25 in 4d199fc): question limit, owner limit, refresh, then the owner add button.
-    assert.equal(flow.controls.length, 4, 'Question limit, owner limit, refresh and the owner add action share the header');
-    assert.equal(flow.ownerActions, 1, 'The fourth header control is the owner add action');
+    // One header row in the work view (Human 2026-11-15, message 551c42e1, "한줄로 합치고 디자인도 바꿔"): question limit,
+    // owner count and refresh. The owner add action went with the conductor (사용자님 2026-12-20).
+    assert.equal(flow.controls.length, 3, 'Question limit, owner count and refresh share the header');
+    assert.equal(flow.ownerActions, 0, 'No owner add action');
     // One row as tall as the single chat's screen row (Human 2026-12-05, message 4ab70783; tab-row-height.cjs).
     assert.equal(flow.header.height, 33, JSON.stringify(flow));
     assert.ok(flow.controls.every(control => control.top >= flow.header.top && control.bottom <= flow.header.bottom + 1));

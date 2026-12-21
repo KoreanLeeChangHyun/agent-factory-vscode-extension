@@ -206,7 +206,7 @@ function validSession(item: unknown): boolean {
   return Boolean(session && typeof session.agentId === "string" && Number.isSafeInteger(session.runCount)
     && typeof session.active === "boolean" && typeof session.waiting === "boolean"
     && (session.lastActivity === null || typeof session.lastActivity === "string") && Number.isSafeInteger(session.workingHelpers)
-    && (session.model === undefined || typeof session.model === "string") && (session.joinedChat === undefined || typeof session.joinedChat === "string")
+    && (session.model === undefined || typeof session.model === "string")
     && (session.revision === undefined || typeof session.revision === "string")
     && Array.isArray(session.requests) && session.requests.every(entry => {
       const request = record(entry);

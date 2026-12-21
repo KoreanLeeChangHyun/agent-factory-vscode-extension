@@ -71,8 +71,6 @@
   } };
   const center = globalThis.AgentFactoryChat.maestro({ state, t, vscode: workVscode, persist, language, inline: true,
     onClose() { workDetail?.close(); }, onNavigate(item) { workDetail?.select(item, true, "controls"); } });
-  const rolePools = globalThis.AgentFactoryRolePools?.({ container: document.getElementById("role-pools"), vscode: workVscode, language, contextual: true });
-  const performers = globalThis.AgentFactoryPerformers?.({ container: document.getElementById("performers"), vscode: workVscode, language, contextual: true });
   const workspace = document.getElementById("maestro-workspace");
   const dashboardSection = document.getElementById("control-dashboard");
   const dashboard = globalThis.AgentFactoryControlDashboard({ container: dashboardSection, vscode, t, language, saved: dashboardState,
@@ -124,12 +122,12 @@
   const flowSection = document.getElementById("control-flow");
   function showFlows() { if (controlView === "flow") { hideNotes(); showView(); persist(); } }
   const teamRooms = globalThis.AgentFactoryTeamRooms({ vscode: documentVscode, t });
-  const flows = globalThis.AgentFactoryControlFlow({ container: flowSection, vscode: documentVscode, t, show: showFlows, teamRooms, saved: flowCollapsed, sessionCount: flowSessionCount, persistSessionCount(value) { flowSessionCount = value; persist(); vscode.postMessage({ type: "control.flow.sessionLimit", count: value }); }, onSessionDisplay(value) { flowSessionCount = value.count; persist(); }, perSession: flowPerSession, persistPerSession(value) { flowPerSession = value; persist(); }, openDetail(item, tab) { workDetail?.select(item, true, tab); }, onModel(model) { workDetail?.update(model); },
+  const flows = globalThis.AgentFactoryControlFlow({ container: flowSection, vscode: documentVscode, t, show: showFlows, teamRooms, saved: flowCollapsed, sessionCount: flowSessionCount, persistSessionCount(value) { flowSessionCount = value; persist(); }, perSession: flowPerSession, persistPerSession(value) { flowPerSession = value; persist(); }, openDetail(item, tab) { workDetail?.select(item, true, tab); }, onModel(model) { workDetail?.update(model); },
     persist(value) { flowCollapsed = value; persist(); vscode.postMessage({ type: "control.flow.collapsed", ids: value }); } });
   workDetail = globalThis.AgentFactoryWorkDetail({ container: flowSection, vscode, t, language, saved: saved.work, persist,
-    onSelection(item) { center.showControls(item); performers?.setContext(item); rolePools?.setContext(item); },
+    onSelection(item) { center.showControls(item); },
     onClose() { state.centerDetailOpen = false; } });
-  // The conductor tools share the header row with the refresh button.
+  // The owner window's tools share the header row with the refresh button.
   const flowTools = flows.toolbar;
   if (flowTools) {
     flowTools.classList.add("control-tab-tools"); tools.insertBefore(flowTools, refreshButton);
@@ -221,10 +219,8 @@
     if (message.type === "notes.list.result" || message.type === "notes.save.result" || message.type === "notes.insert.result" || message.type === "notes.attachment.result") { notes.receiveNotes(message); return; }
     dashboard.receive(message);
     logs.receive(message);
-    if (message.type === "experience.result" || message.type === "docs.sync.result" || message.type === "control.docs.open" || message.type === "docs.list" || message.type === "docs.read" || message.type === "docs.diagram" || message.type === "docs.changed" || message.type === "docs.tree.state") { docs.receive(message); return; }
+    if (message.type === "experience.result" || message.type === "artifact.reply" || message.type === "docs.sync.result" || message.type === "control.docs.open" || message.type === "docs.list" || message.type === "docs.read" || message.type === "docs.diagram" || message.type === "docs.changed" || message.type === "docs.tree.state") { docs.receive(message); return; }
     if (message.type === "control.logs.selection") { showLogs(message.selection); return; }
-    rolePools?.receive(message);
-    performers?.receive(message);
     if (message.type === "project.tasks") {
       if (!message.error) {
         state.projectTasks = Array.isArray(message.entries) ? message.entries : [];
@@ -238,7 +234,6 @@
     } else if (message.type === "team.history") {
       center.teamHistoryResult(message);
     } else if (message.type === "control.center.project") {
-      if (message.view === "flow" && !Number.isSafeInteger(message.flowSessionCount)) vscode.postMessage({ type: "control.flow.sessionLimit", count: flowSessionCount });
       if (Array.isArray(message.flowCollapsed)) { flowCollapsed = message.flowCollapsed; persist(); }
       // VS Code returns this saved state to the host when it restores the tab after reload or restart.
       if (typeof message.projectRoot === "string" && message.projectRoot !== state.projectRoot) { state.projectRoot = message.projectRoot; persist(); }

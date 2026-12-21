@@ -17,7 +17,7 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
     const match = /^run-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})/.exec(run.runId || "");
     return (new Date(run.startedAt || 0).getTime() || 0) || (match ? Date.UTC(+match[1], +match[2] - 1, +match[3], +match[4], +match[5], +match[6]) : 0);
   };
-  const { chats = [], entries = [], helperNumbers = {}, ownerContext = {}, team, rows = [], disconnected = false, tasksError = false, tracked = [], pools, performers, modelAliases = {}, hiddenWorkers = [], workerOrder = [] } = source;
+  const { chats = [], entries = [], helperNumbers = {}, ownerContext = {}, team, tasksError = false, tracked = [], modelAliases = {}, hiddenWorkers = [], workerOrder = [] } = source;
   const nodes = new Map(), edges = new Map(), runRequests = new Map(), messageRequests = new Map();
   const key = (...parts) => JSON.stringify(parts);
   function bindMessage(agentId, messageId, requestId) {
@@ -88,7 +88,8 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
   }
 
   for (const chat of chats) {
-    if (chat.sessionRole === "conductor") for (const agentId of new Set([...Object.keys(chat.sessionNumbers || {}), ...Object.keys(chat.sessionLabels || {})])) {
+    // An owner chat's numbered session is listed before its first query, as a former conductor chat's sessions were.
+    if (chat.sessionRole === "conductor" || chat.sessionRole === "soloist") for (const agentId of new Set([...Object.keys(chat.sessionNumbers || {}), ...Object.keys(chat.sessionLabels || {})])) {
       Object.assign(conductor(agentId, chat.title), { registeredSession: true, chatId: chat.chatId, sessionRole: chat.sessionRole,
         sessionNumber: chat.sessionNumbers?.[agentId], sessionLabel: chat.sessionLabels?.[agentId], sessionClosed: Boolean(chat.closedSessions && Object.hasOwn(chat.closedSessions, agentId)) });
     }
@@ -243,44 +244,6 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
     }
   }
 
-  const payloads = kind => rows.filter(row => row.key.startsWith(kind + ":")).map(row => row.payload);
-  const queueOwners = new Map();
-  for (const item of payloads("conductor")) {
-    const owner = conductor(item.id, item.ordinal == null ? item.id : String(item.ordinal), [], "queue-conductor");
-    owner.states.push(disconnected ? "unknown" : statusOf(item.status)); queueOwners.set(item.id, owner);
-  }
-  const workersByRequest = new Map();
-  for (const worker of payloads("worker")) {
-    if (!workersByRequest.has(worker.requestId)) workersByRequest.set(worker.requestId, []);
-    workersByRequest.get(worker.requestId).push(worker);
-  }
-  for (const item of payloads("request")) {
-    const id = key("queue-request", item.id), requests = [id];
-    const status = disconnected && !terminal(item.status) ? "unknown" : statusOf(item.status);
-    add({ id, kind: "request", rank: 0, title: item.title, status, requests, identity: item.id, queueRequestId: item.id, chatId: item.chatId, routing: { status: item.conductorId ? "completed" : "waiting", agentId: item.conductorId }, queryAt: item.receivedAt, updatedAt: item.receivedAt });
-    const owner = queueOwners.get(item.conductorId);
-    if (!owner) continue;
-    owner.requests.add(id); connect(id, owner.id, "accepted", requests, status);
-    for (const worker of workersByRequest.get(item.id) || []) {
-      const state = disconnected && !terminal(worker.status) ? "unknown" : statusOf(worker.status);
-      const node = add({ id: key("queue-worker", worker.id), kind: "performer", rank: 3, title: worker.title, status: state,
-        requests, identity: worker.id, delegationId: worker.id, queueRequestId: item.id, agentId: worker.external?.agentId, runId: worker.external?.runId,
-        resultRecorded: Boolean(worker.result), resultText: worker.result?.summary, detail: worker.progress?.step || worker.result?.summary || worker.error?.message, waitReason: worker.waitReason, updatedAt: worker.lastUpdateAt });
-      connect(owner.id, node.id, "delegated", requests, state);
-      if (terminal(state) && worker.result) connect(node.id, owner.id, "result", requests, state);
-      owner.children.push(state);
-    }
-    if (item.output === "delivered") {
-      const result = add({ id: key("queue-output", item.id), kind: "output", rank: 4, title: item.title, status: "completed", identity: item.id, requests });
-      connect(owner.id, result.id, "answer", requests, "completed");
-    }
-  }
-  for (const question of payloads("question").filter(item => item.state === "pending")) {
-    const owner = queueOwners.get(question.conductor_id), requests = [key("queue-request", question.request_id)];
-    if (!owner) continue;
-    const item = add({ id: key("question", question.id), kind: "question", rank: 2, title: question.text, status: "needs-human-decision", identity: question.id, requests });
-    connect(owner.id, item.id, "question", requests, item.status); owner.children.push(item.status);
-  }
   for (const owner of nodes.values()) if (owner.kind === "conductor") {
     const states = owner.states, children = owner.children;
     owner.attention = [...states, ...children].includes("needs-human-decision");
@@ -367,16 +330,6 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
       title: worker.current?.[0]?.title || worker.agentId, status: shown.flow, runState: shown, requests: [id],
       agentId: worker.agentId, runId: run?.runId, identity: worker.agentId,
       relationship: "unconfirmed", detail: "", updatedAt: run?.updatedAt });
-  }
-  // The experimental conductor queue's areas are configuration targets; work-area domains were removed (2026-11-05).
-  const domains = new Map();
-  for (const domain of performers?.domains || []) if (!domains.has(domain.domainId)) domains.set(domain.domainId, { domainId: domain.domainId, title: domain.domainName });
-  for (const area of pools?.areas || []) {
-    const existing = domains.get(area.id);
-    domains.set(area.id, { ...existing, domainId: area.id, areaId: area.id, parentDomainId: area.domainId, title: existing?.title || area.name });
-  }
-  for (const domain of domains.values()) {
-    const id = key("domain", domain.domainId); add({ id, kind: "domain", rank: 0, status: "unknown", identity: domain.domainId, ...domain, requests: [id] });
   }
   const recordedRuns = new Map(entries.flatMap(entry => entry.tasks || []).flatMap(task => task.runs || []).map(run => [key("run", run.agentId, run.runId), run]));
   const observedWorkers = new Map((team?.workers || []).map(worker => [worker.agentId, worker]));

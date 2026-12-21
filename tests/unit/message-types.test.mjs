@@ -14,7 +14,7 @@ const validatorPath = "src/protocol/validator.ts";
 // The chat's message switch moved from the chat panel manager to its messages part (unit 30 lane 3); the owner window's
 // requests and the owner session actions are handled by parts outside src/modules/<feature>/host.ts.
 const panelMessagesPath = "src/infrastructure/vscode/chat/panels/messages.ts";
-const partHosts = ["src/infrastructure/vscode/chat/panels/control-center.ts", "src/modules/owners/session-actions.ts"];
+const partHosts = ["src/infrastructure/vscode/chat/panels/control-center.ts"];
 const contractPanelPath = "src/infrastructure/vscode/windows/contract-panel.ts";
 
 /** The chat webview: chat.js and its feature modules. Its requests go through parseClientMessage. */
@@ -42,16 +42,9 @@ const validatedButNotHandled = [
   {type:"work.chat.open", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The unified work window binds an inline view to its exact session owner."},
   {type:"work.chat.message", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The unified work window forwards the registered session's messages to the same chat controller."},
   {type:"work.session.label", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"Session labels are stored by the unified work window's flow store, not by a chat."},
-  {type:"work.session.reopen", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"Closed owner sessions are reopened from the work tab, whose window keeps them in its flow store."},
-  {type:"work.session.add", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The owner window adds a conductor chat's owner; the window hands it to that chat as its own session.add."},
-  {type:"work.session.close", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The owner window closes an owner; the window hands it to that chat as its own session.close."},
-  {type:"work.session.reset", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The owner window resets one owner's conversation; the window hands it to that chat as its own session.reset."},
   {type:"work.session.compact", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The owner window compacts one owner's conversation; the window hands it to that chat as its own session.compact."},
-  {type:"work.session.detach", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The owner window detaches an owner as a single; the window hands it to that conductor chat's owner actions, which open the single chat."},
   {type:"work.session.stop", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The owner window stops one owner's running turn; the window hands it to that chat's controller."},
-  {type:"work.session.model", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The owner window sets one owner's model; the window hands it to that chat's panel state."},
   {type:"work.query.cancel", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The owner window cancels one waiting query; the window hands it to that chat's queue withdrawal."},
-  {type:"work.room.open", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The owner window opens the owners' room, which the host then shows in that chat."},
   {type:"work.helper.report", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The owner window reads a helper's request and report from the runtime store for its modal; no chat is involved."},
   {type:"docs.sync.request", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"Document context synchronization is served by the project control center window."},
   {type:"experience.request", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"Run evidence and lesson searches are served by the project control center window."},
@@ -82,7 +75,6 @@ const intentionallyUnhandled = [
   {type:"work.selection", source:centerSource, reason:"Legacy session links select a record in the unified work screen."},
   {type:"requests.state", source:"static/js/control/flow/flow.js", reason:"Tracked requests are rendered by the control center's flow graph."},
   {type:"control.flow.snapshot", source:"static/js/control/flow/flow.js", reason:"Message flow observations belong to the control center."},
-  {type:"control.flow.owners", source:"static/js/control/flow/flow.js", reason:"Owner marks (primary session, calls, reservations) belong to the work tab's owner window."},
   {type:"control.flow.selection", source:"static/js/control/flow/flow.js", reason:"Message navigation belongs to the control center."},
   {type:"usage.report", source:"static/js/control/dashboard/dashboard.js", reason:"Project usage is rendered in the control center."},
   {type:"usage.account.report", source:"static/js/control/dashboard/dashboard.js", reason:"Account usage is rendered in the dashboard."},
@@ -289,9 +281,8 @@ test("every chat request type is sent, validated, handled and declared under the
   const chatScripts = scripts.filter(isChatSource);
   const sendingScripts = scripts.filter(path => /\bpostMessage\b/.test(parse(path).text));
   // A new script that posts messages must be assigned to a channel before its types can be checked.
-  // role-pools.js and performers.js post only on the control center's private role.pool.control channel;
-  assert.deepEqual(difference(sendingScripts, [...chatScripts, ...workSources, contractSource, secretManagerSource, centerSource, "static/js/control/logs/logs.js", "static/js/control/docs/docs.js", "static/js/control/tools/tools.js", "static/js/image-tool.js", "static/js/developer-tools.js", "static/js/control/docs/experience.js", "static/js/control/dashboard/dashboard.js", "static/js/control/flow/flow.js", "static/js/control/flow/graph.js", "static/js/role-pools.js", "static/js/performers.js", ...archifySources]), []);
-  const sent = unique([...chatScripts, "static/js/control/owners/work-detail.js", "static/js/team-room.js", centerSource, "static/js/control/logs/logs.js", "static/js/control/docs/docs.js", "static/js/control/tools/tools.js", "static/js/image-tool.js", "static/js/developer-tools.js", "static/js/control/docs/experience.js", "static/js/control/dashboard/dashboard.js", "static/js/control/flow/flow.js", "static/js/control/flow/graph.js"].flatMap(sentTypes));
+  assert.deepEqual(difference(sendingScripts, [...chatScripts, ...workSources, contractSource, secretManagerSource, centerSource, "static/js/control/logs/logs.js", "static/js/control/docs/docs.js", "static/js/control/tools/tools.js", "static/js/image-tool.js", "static/js/developer-tools.js", "static/js/control/docs/experience.js", "static/js/control/docs/artifacts.js", "static/js/control/dashboard/dashboard.js", "static/js/control/flow/flow.js", "static/js/control/flow/graph.js", ...archifySources]), []);
+  const sent = unique([...chatScripts, "static/js/control/owners/work-detail.js", "static/js/team-room.js", centerSource, "static/js/control/logs/logs.js", "static/js/control/docs/docs.js", "static/js/control/tools/tools.js", "static/js/image-tool.js", "static/js/developer-tools.js", "static/js/control/docs/experience.js", "static/js/control/docs/artifacts.js", "static/js/control/dashboard/dashboard.js", "static/js/control/flow/flow.js", "static/js/control/flow/graph.js"].flatMap(sentTypes));
   assert.ok(sent.length > 0, "the chat webview sends no types");
   assert.deepEqual(difference(Object.keys(dynamicSends), [...usedDynamicSends]), [], "dynamicSends lists a call that no longer exists");
 

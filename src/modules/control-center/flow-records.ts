@@ -1,23 +1,31 @@
 /**
  * The owner window's flow records on the host (refactoring unit 30 lane 5, moved from the control center window): the
- * chats' routing and output observations kept in VS Code storage, the project's owner set as the plugin records it
- * (`ProjectOwners`, unit E9), the tracked requests the owner window and the chats show, and settling cached runs and
+ * chats' routing and output observations kept in VS Code storage, the tracked requests the owner window and the chats
+ * show, an old conductor chat's role kept for its read-only history, and settling cached runs and
  * messages from the plugin's run records. The window hands this part its flow screen, storage, task records and run
  * reads (`FlowRecordsPort`); nothing here starts or resumes a run.
  */
 import { localize } from "../../common/localization";
-import { describeError, diagnostics } from "../../common/diagnostics";
 import type { ProjectTaskEntry, TeamRoomSummary } from "../../protocol/messages";
 import type { RequestTrackingMessage } from "../../protocol/features/control-center";
 import type { SessionLabelRequest } from "../../protocol/features/work-chat";
 import { MessageFlowStore, type ChatOutput, type ConversationFlow, type FlowRoute, type MessageRoute } from "../chat";
-import { ProjectOwners, type OwnerSetPort } from "../owners";
 import { runStartedAt, trackRequests, type TrackedRequest } from "./request-ledger";
 
-// The window's log, as before the move: owner and flow events stay under host.control.
-const log = diagnostics("host.control");
-
 const FLOWS_KEY = "agentFactory.controlCenter.messageFlows";
+/** Where the owner window keeps its flow records (VS Code global state), for readers outside the window. */
+export const MESSAGE_FLOWS_KEY = FLOWS_KEY;
+/** The fixed name the one conductor chat of a project had (Human 2026-10-20, message 03274d73). */
+const FORMER_CONDUCTOR_TITLE = "지휘자";
+
+/**
+ * Whether a chat was its project's conductor chat (사용자님 2026-12-20, message 435c57af: the conductor is gone and its
+ * records stay readable): its flow record's role says so, and a chat without one is known by the conductor's fixed name.
+ */
+export function formerConductorChat(flows: readonly Pick<ConversationFlow, "chatId" | "sessionRole">[], chatId: string, title: string | undefined): boolean {
+  const recorded = flows.find(flow => flow.chatId === chatId)?.sessionRole;
+  return recorded ? recorded === "conductor" : title?.trim() === FORMER_CONDUCTOR_TITLE;
+}
 /** A failed message-reference scan reads every run request of a conductor, so it is retried slowly. */
 const MESSAGE_RECHECK_MS = 5 * 60_000;
 /** Task records older than this are read again when a chat asks for its tracked requests. */
@@ -37,10 +45,8 @@ export interface RequestBridge {
 export interface FlowScreen {
   readonly ready: boolean;
   readonly closed: boolean;
-  /** The owner marks last posted to the work tab, so unchanged marks are not posted again. */
-  ownersPosted?: string;
-  /** The flow records and owner display last posted to the work tab, so the same snapshot is not posted (and drawn) again. */
-  flowPosted?: { readonly chats: readonly ConversationFlow[]; readonly display: string };
+  /** The flow records last posted to the work tab, so the same snapshot is not posted (and drawn) again. */
+  flowPosted?: { readonly chats: readonly ConversationFlow[] };
   flowSelection?: { chatId: string; messageId?: string };
   readonly panel: { readonly webview: { postMessage(message: unknown): PromiseLike<boolean> } };
 }
@@ -68,10 +74,6 @@ export interface FlowRecordsPort {
   storage(): FlowStorage | undefined;
   runs(): FlowRuns | undefined;
   readTasks(root: string): Promise<readonly ProjectTaskEntry[]>;
-  /** Each conductor chat's owner marks, read from the chats; undefined when no chat provides them. */
-  ownerMarks(root: string): readonly unknown[] | undefined;
-  /** A chat's session tabs must show the changed owners, labels or roles. */
-  sessionsChanged(root: string, chatId: string): void;
 }
 
 type Own = { agentId: string; runId: string };
@@ -92,18 +94,7 @@ export class FlowRecordsHost {
   private readonly requestsPosted = new Map<string, string>();
   private readonly flowChecked = new Map<string, number>();
 
-  /** Each project's owner set as the plugin records it (unit E9, P13; modules/owners ProjectOwners). */
-  public readonly owners: ProjectOwners;
-
-  public constructor(private readonly port: FlowRecordsPort) {
-    this.owners = new ProjectOwners({
-      chats: root => this.flowStore(root).snapshot(),
-      kept: () => this.port.storage(),
-      changed: root => this.ownerSetChanged(root),
-      unavailable: () => new Error(localize("ownerRoom.unavailable")),
-      warn: (event, { error, ...fields }) => log.warn(event, { ...fields, ...(error === undefined ? {} : { error: describeError(error) }) })
-    });
-  }
+  public constructor(private readonly port: FlowRecordsPort) {}
 
   /** The open and loaded work tab of the project. */
   private openScreen(root: string): FlowScreen | undefined {
@@ -132,8 +123,6 @@ export class FlowRecordsHost {
     if ("route" in event) {
       const center = this.openScreen(root);
       if (center) void this.deliverFlows(root, center);
-      // A conductor chat's session the plugin has not numbered yet takes the plugin's next number (unit E9).
-      if ((sessionRole ?? this.flowStore(root).snapshot().find(chat => chat.chatId === chatId)?.sessionRole) === "conductor") void this.owners.numberRecorded(root, chatId);
     } else this.scheduleFlowDelivery(root);
     // Coalesce streaming UI snapshots. This storage is never execution state; dispose() flushes a pending save.
     this.scheduleSave(1000);
@@ -161,48 +150,11 @@ export class FlowRecordsHost {
     return this.flowStore(root).snapshot().find(chat => chat.chatId === chatId)?.routes.find(route => route.messageId === messageId);
   }
 
-  /** The owner set changed: the window and every conductor chat of the project show it again. */
-  private ownerSetChanged(root: string): void {
-    const center = this.openScreen(root);
-    if (center) void this.deliverFlows(root, center);
-    for (const chat of this.flowStore(root).snapshot()) this.port.sessionsChanged(root, chat.chatId);
-  }
-
-  private chat(root: string, chatId: string): ConversationFlow | undefined { return this.flowStore(root).snapshot().find(item => item.chatId === chatId); }
-
-  /** A session's fixed number and the role the Human assigned to it, as the session itself is told. */
+  /** A session's fixed number and the role the Human assigned to it, as the owner window shows them. */
   public sessionIdentity(root: string, chatId: string, agentId: string): { readonly number?: string; readonly role?: string } | undefined {
-    const store = this.flowStore(root), role = store.sessionRole(chatId, agentId), chat = this.chat(root, chatId);
-    const number = chat?.sessionRole === "conductor" ? this.owners.number(root, chat, agentId) : store.sessionNumber(chatId, agentId);
+    const store = this.flowStore(root), role = store.sessionRole(chatId, agentId), number = store.sessionNumber(chatId, agentId);
     return number || role ? { ...(number ? { number } : {}), ...(role ? { role } : {}) } : undefined;
   }
-
-  public sessionClosed(root: string, chatId: string, agentId: string): boolean {
-    return this.owners.closed(root, this.chat(root, chatId), agentId) ?? this.flowStore(root).sessionClosed(chatId, agentId);
-  }
-
-  /** Closes or reopens an owner session through the plugin (Human 2026-11-10, message 79079e3b); false when it refuses. */
-  public setSessionClosed(root: string, chatId: string, agentId: string, closed: boolean): Promise<boolean> {
-    return this.owners.setClosed(root, this.chat(root, chatId), agentId, closed);
-  }
-
-  /** A conductor chat's numbered Main sessions with their roles, in number order, for that chat's session tabs. */
-  public sessionIdentities(root: string, chatId: string): readonly { readonly agentId: string; readonly number?: string; readonly role?: string; readonly closed?: true }[] {
-    return this.owners.sessions(root, this.chat(root, chatId));
-  }
-
-  /** A conductor chat's held target (`#N`, the plugin's owner set); undefined for automatic assignment. */
-  public sessionTarget(root: string, chatId: string): { readonly agentId: string; readonly number: string } | undefined {
-    return this.owners.target(root, this.chat(root, chatId));
-  }
-
-  /** The owners the window shows (the plugin's `shown`, `hidden`, limit and "+" verdict). */
-  public sessionDisplay(root: string): { count: number; agentIds: string[]; open: number; canAdd: boolean } {
-    const { count, agentIds, open, canAdd } = this.owners.display(root);
-    return { count, agentIds: [...agentIds], open, canAdd };
-  }
-
-  public setOwnerSetPort(port: (root: string) => Promise<OwnerSetPort | undefined>): void { this.owners.setPort(port); }
 
   /** Queues a session label edit after the earlier ones; a failure reaches `notice`. */
   public editLabel(root: string, center: FlowScreen, message: SessionLabelRequest, notice: (error: unknown) => Promise<void>): void {
@@ -226,11 +178,7 @@ export class FlowRecordsHost {
       });
       this.flowWrite = writing.catch(() => undefined);
       await writing;
-      // The plugin's owner set keeps the label of a started owner too (K18), for the owners' room and routing.
-      const chat = this.flowStore(root).snapshot().find(item => item.chatId === message.chatId);
-      await this.owners.label(root, chat, message.agentId, message.label);
       await this.deliverFlows(root, center);
-      this.port.sessionsChanged(root, message.chatId);
       await center.panel.webview.postMessage(result);
     } catch (error) {
       await center.panel.webview.postMessage({ ...result, error: error instanceof Error ? error.message : String(error) });
@@ -256,24 +204,6 @@ export class FlowRecordsHost {
     const center = this.openScreen(root);
     if (center) void this.deliverFlows(root, center);
     this.scheduleSave(250);
-  }
-
-  /**
-   * Shows the conductor chats the plugin demoted (unit E8, `conductor-on|recover` `demoted`) as soloist chats (Human
-   * 2026-11-25, messages 14073c41, 75d2077c): owner window, numbering and routing count only the kept conductor's owners.
-   * Soloist chats never change; records and former owner numbers stay. Returns the IDs whose flow record changed.
-   */
-  public async showDemotedConductors(root: string, chatIds: readonly string[], title: (chat: ConversationFlow) => string): Promise<readonly string[]> {
-    const store = this.flowStore(root);
-    const demoted = store.snapshot().filter(chat => chat.sessionRole === "conductor" && chatIds.includes(chat.chatId));
-    for (const chat of demoted) store.demoteConductor(chat.chatId, title(chat));
-    if (!demoted.length) return [];
-    await this.saveFlows(true);
-    const center = this.openScreen(root);
-    if (center) await this.deliverFlows(root, center);
-    this.ownersChanged(root, true);
-    for (const chat of demoted) this.port.sessionsChanged(root, chat.chatId);
-    return demoted.map(chat => chat.chatId);
   }
 
   /** Forgets this project's flow records and saves that; returns how many chats were recorded. */
@@ -465,17 +395,6 @@ export class FlowRecordsHost {
     return changed;
   }
 
-  /** Posts the owner marks to the project's work tab when they changed (or always, when forced). */
-  public ownersChanged(root: string, force = false): void {
-    const center = this.openScreen(root);
-    const chats = center && this.port.ownerMarks(root);
-    if (!center || !chats) return;
-    const signature = JSON.stringify(chats);
-    if (!force && center.ownersPosted === signature) return;
-    center.ownersPosted = signature;
-    void Promise.resolve(center.panel.webview.postMessage({ type: "control.flow.owners", chats })).catch(() => false);
-  }
-
   /**
    * Posts the flow snapshot unless this screen already has the same one. The store replaces a chat's record whenever it
    * changes, so the same records mean the same snapshot: a route event that changed nothing, or a delivery right after
@@ -483,19 +402,16 @@ export class FlowRecordsHost {
    * marks and the requests, three full repaints of the owner window).
    */
   private postFlowSnapshot(root: string, center: FlowScreen, force = false): Promise<boolean> | undefined {
-    const chats = this.flowStore(root).snapshot(), sessionDisplay = this.sessionDisplay(root);
-    const owners = this.owners.set(root)?.current();
-    const display = JSON.stringify([sessionDisplay, owners?.chats ?? null]);
+    const chats = this.flowStore(root).snapshot();
     const posted = center.flowPosted;
-    if (!force && posted && posted.display === display && posted.chats.length === chats.length && posted.chats.every((chat, index) => chat === chats[index])) return undefined;
-    center.flowPosted = { chats, display };
-    return Promise.resolve(center.panel.webview.postMessage({ type: "control.flow.snapshot", sessionDisplay, chats: this.owners.regroup(chats).map(chat => this.owners.shown(root, chat)) }));
+    if (!force && posted && posted.chats.length === chats.length && posted.chats.every((chat, index) => chat === chats[index])) return undefined;
+    center.flowPosted = { chats };
+    return Promise.resolve(center.panel.webview.postMessage({ type: "control.flow.snapshot", chats }));
   }
 
   /** `force` answers a screen that just loaded or asked to refresh: it receives everything, even when nothing changed. */
   public async deliverFlows(root: string, center: FlowScreen, force = false): Promise<void> {
     await this.postFlowSnapshot(root, center, force);
-    this.ownersChanged(root, force);
     // A newly opened screen always receives the tracked requests, even when they did not change.
     if (force) this.requestsPosted.delete(root);
     this.publishRequests(root);

@@ -9,16 +9,18 @@ import { FRAME_COUNT } from "./running-title";
  * ended while the tab was not the active one, until it is shown. The role icon gets a small dot in a theme chart colour.
  */
 export type TabAttention = "asking" | "unseen";
-const ATTENTION_ICONS = ["conductor", "soloist"].flatMap(role => ["asking", "unseen"].flatMap(attention =>
+const ATTENTION_ICONS = ["soloist"].flatMap(role => ["asking", "unseen"].flatMap(attention =>
   ["light", "dark"].map(theme => `tab-${role}-${attention}-${theme}.svg`)));
 
 // agent-factory.png stays for tabs restored with the icon saved before role icons existed.
-export const TAB_ICON_FILES = ["agent-factory.png", "tab-conductor.svg", "tab-soloist.svg", "tab-soloist-light.svg", "control-flow-light.svg", "control-flow-dark.svg", ...ATTENTION_ICONS, ...Array.from({ length: FRAME_COUNT }, (_, frame) => `loading-squares-${frame}.svg`)];
+export const TAB_ICON_FILES = ["agent-factory.png", "tab-soloist.svg", "tab-soloist-light.svg", ...ATTENTION_ICONS, ...Array.from({ length: FRAME_COUNT }, (_, frame) => `loading-squares-${frame}.svg`)];
 
-/** The idle tab icon names the chat's role, with the attention dot when the tab needs the Human. */
-export function idleTabIcon(chatRole: "main" | "work" | "verification" | undefined, reported?: "conductor" | "performer", attention?: TabAttention): string {
-  const role = (reported ?? ((chatRole ?? "main") === "main" ? "conductor" : "performer")) === "conductor" ? "conductor" : "soloist";
-  return attention ? `tab-${role}-${attention}.svg` : `tab-${role}.svg`;
+/**
+ * The idle tab icon of every chat is the owner (담당자) icon, with the attention dot when the tab needs the Human. The
+ * file names keep the older "soloist" word: tabs VS Code restored still carry those stored icon URIs.
+ */
+export function idleTabIcon(attention?: TabAttention): string {
+  return attention ? `tab-soloist-${attention}.svg` : "tab-soloist.svg";
 }
 
 /** The attention a tab shows: an open question first, then an unseen finished run. */
@@ -33,12 +35,11 @@ export interface TabIconSet {
   files: Readonly<Record<string, string>>;
 }
 
-/** Share the Work tab's conductor asset and the editor tabs' light/dark palette. */
+/** The editor tabs' light/dark palette for each bundled icon. */
 export function resolveTabIcon(icons: TabIconSet, name: string): vscode.Uri | { light: vscode.Uri; dark: vscode.Uri } {
   const file = (bundled: string) => vscode.Uri.joinPath(icons.root, icons.files[bundled] ?? bundled);
-  if (name === "tab-conductor.svg") return { light: file("control-flow-light.svg"), dark: file("control-flow-dark.svg") };
   if (name === "tab-soloist.svg") return { light: file("tab-soloist-light.svg"), dark: file(name) };
-  if (/^tab-(conductor|soloist)-(asking|unseen)\.svg$/.test(name)) return { light: file(name.replace(/\.svg$/, "-light.svg")), dark: file(name.replace(/\.svg$/, "-dark.svg")) };
+  if (/^tab-soloist-(asking|unseen)\.svg$/.test(name)) return { light: file(name.replace(/\.svg$/, "-light.svg")), dark: file(name.replace(/\.svg$/, "-dark.svg")) };
   return file(name);
 }
 

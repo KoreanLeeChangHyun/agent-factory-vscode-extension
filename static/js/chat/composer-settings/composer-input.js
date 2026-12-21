@@ -1,7 +1,7 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 // The composer's input as Claude Code has it (design-main-chat 27, docs/skills/design-main-chat/references/input-commands.md):
 // "/" lists the app commands of the common registry and the provider's Skills and custom commands above the saved prompts,
-// "@" lists the working folder's files and folders, and images follow the provider's limits. What a provider cannot do is
+// "@" names another owner (chat/owners/owner-mentions.js), files go with attach and drag-and-drop, and images follow the provider's limits. What a provider cannot do is
 // shown disabled with its reason; nothing here branches on the provider's name except through the plugin's capability.
 globalThis.AgentFactoryChat.composerInput = function (host) {
   "use strict";
@@ -28,7 +28,7 @@ globalThis.AgentFactoryChat.composerInput = function (host) {
     { name: "skills" },
     ...session.registry
   ];
-  const single = () => state.role === "main" && state.conductorChat !== true;
+  const single = () => state.role === "main" && state.readOnly !== true;
   const input = () => state.capabilities?.input;
   const modelOf = () => host.agentSettings()?.sessionAgentValue?.("model", true) || state.model || "";
   const FAST_REASON = { antigravity: "ui.fast.unavailable.antigravity", codex: "ui.fast.unavailable.codex", claude: "ui.fast.unavailable.claude.model" };
@@ -177,8 +177,6 @@ globalThis.AgentFactoryChat.composerInput = function (host) {
   const shortcuts = host.promptShortcuts({ t, vscode, prompt, menu: document.getElementById("prompt-shortcut-menu"),
     isComposing, onDraftChanged: function () { resizePrompt(); updateComposerControls(); persist(); },
     commands, chooseCommand: choose, rewindPoints, rewindTo, components });
-  const files = globalThis.AgentFactoryChat.fileReferences({ t, vscode, prompt, menu: document.getElementById("file-reference-menu"), isComposing,
-    enabled: () => single() && input()?.fileReferences === true, onDraftChanged: changed });
   const extensions = globalThis.AgentFactoryChat.extensionsMenu({ t, vscode, prompt, menu: document.getElementById("extensions-menu"), components, isComposing,
     insertCommand: text => { prompt.value = text; prompt.focus(); prompt.setSelectionRange(text.length, text.length); changed(); } });
 
@@ -202,7 +200,6 @@ globalThis.AgentFactoryChat.composerInput = function (host) {
 
   window.addEventListener("message", event => {
     const message = event.data;
-    if (message?.type === "fileReferences.result") files.receive(message);
     if (message?.type === "extensions.result") extensions.receive(message);
     if (message?.type === "conversation.compacted") compacted(message);
     if (message?.type === "context.usage") warnNearLimit(message);
@@ -281,7 +278,7 @@ globalThis.AgentFactoryChat.composerInput = function (host) {
   let lastEscape = 0;
   prompt.addEventListener("keydown", event => {
     if (event.key !== "Escape" || isComposing(event) || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) { lastEscape = 0; return; }
-    if (shortcuts.open || files.open || prompt.value.trim() || !single()) { lastEscape = 0; return; }
+    if (shortcuts.open || prompt.value.trim() || !single()) { lastEscape = 0; return; }
     const now = Date.now();
     if (now - lastEscape > DOUBLE_ESCAPE_MS) { lastEscape = now; return; }
     lastEscape = 0;
@@ -295,7 +292,7 @@ globalThis.AgentFactoryChat.composerInput = function (host) {
 
   return {
     intercept, commands, imageRejection, reason, renderCompactionRecord, executionField: session.executionField, renderSideQuestion: session.renderEntry,
-    promptShortcuts: { receive: message => shortcuts.receive(message), close: () => { shortcuts.close(); files.close(); extensions.close(); session.close(); },
-      get open() { return shortcuts.open || files.open || extensions.open || session.open; } }
+    promptShortcuts: { receive: message => shortcuts.receive(message), close: () => { shortcuts.close(); extensions.close(); session.close(); },
+      get open() { return shortcuts.open || extensions.open || session.open; } }
   };
 };

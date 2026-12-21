@@ -45,7 +45,7 @@ async function setup(page, extensions) {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   };
   const capability = { model: true, reasoning: true, fast: true, goal: true, taskModes: ['direct', 'work', 'work-verification'] };
-  await post({ type: 'host.initialize', panelId: 'extensions-menu', role: 'main', conductorChat: false, agentId: 'single-1', title: 'extensions',
+  await post({ type: 'host.initialize', panelId: 'extensions-menu', role: 'main', agentId: 'single-1', title: 'extensions',
     runtimeAvailable: true, botsEnabled: false, botsAvailable: false, companionAvailable: false, executionMode: 'workspace-write',
     capabilities: { submit: capability, send: capability, input: { commands: [], fileReferences: false }, compact: false, ...(extensions ? { extensions } : {}) } });
   return post;

@@ -30,8 +30,6 @@ export function bootstrap(context: vscode.ExtensionContext): void {
     container.chatPanels,
     new AgentSidebar(context, container.chatPanels),
     command("agentFactory.mainChat.open", () => container.chatPanels.openDraft()),
-    command("agentFactory.mainChat.toggleConductor", () => container.chatPanels.setConductorEnabled(true)),
-    command("agentFactory.mainChat.toggleConductorOff", () => container.chatPanels.setConductorEnabled(false)),
     command("agentFactory.mainChat.resume", () => container.chatPanels.requestResume()),
     command("agentFactory.mainChat.rename", () => container.chatPanels.renameActive()),
     command("agentFactory.mainChat.clearConversation", () => container.chatPanels.clearActiveConversation()),
@@ -68,7 +66,5 @@ export function bootstrap(context: vscode.ExtensionContext): void {
   const startup = setTimeout(() => { void container.chatPanels.openStartup().catch(error => log.diagnostics.warn("startup.chat.failed", { error: describeError(error) })); }, 0);
   // After visible tabs had time to revive, chats with messages still waiting resume in the background.
   const resume = setTimeout(() => { void container.chatPanels.resumePendingQueues().catch(error => log.diagnostics.warn("queue.resume.failed", { error: describeError(error) })); }, 5_000);
-  // A project keeps one conductor chat: a designation lost with the workspace state is restored, and a duplicate is demoted.
-  const conductor = setTimeout(() => { void container.chatPanels.repairConductorChats().catch(error => log.diagnostics.warn("conductor.repair.failed", { error: describeError(error) })); }, 5_000);
-  context.subscriptions.push(new vscode.Disposable(() => { clearTimeout(startup); clearTimeout(resume); clearTimeout(conductor); }));
+  context.subscriptions.push(new vscode.Disposable(() => { clearTimeout(startup); clearTimeout(resume); }));
 }

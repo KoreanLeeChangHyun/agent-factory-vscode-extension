@@ -4,7 +4,6 @@
  * operation is its feature's function over this client (unit 30, lane 2): conversations, composer, run tracking,
  * children, workflows, workers, team rooms and project tools. Run records are read only through the plugin.
  */
-import type * as OwnerMentionsTypes from "../../../../modules/owners";
 import type { Dirent } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -134,9 +133,11 @@ export interface AgentRuntimeClient {
   /** Answers one open approval or plan request (design-main-chat 26.4); optional for test doubles and older hosts. */
   /** A side question (`/btw`) or recap (`/recap`) answered without tools and outside the conversation (`exec.py side-question`). */
   sideQuestion?(agentId: string, question: string | undefined, recap: boolean): Promise<Record<string, unknown>>;
+  /** The conversation's tokens and cost by answer, by helper and in total (`exec.py conversation-usage`, design-main-chat 32.4). */
+  conversationUsage?(agentId: string): Promise<Record<string, unknown>>;
   respondPermission?(agentId: string, runId: string, requestId: string, decision: string, message?: string,
     answers?: Readonly<Record<string, readonly string[]>>): Promise<void>;
-  latestRunInfo?(agentId: string, runId?: string): Promise<{ readonly parentAgentId?: string }>;
+  latestRunInfo?(agentId: string, runId?: string): Promise<{ readonly parentAgentId?: string; readonly parentRunId?: string }>;
   activeRun(agentId: string): Promise<RunAcceptance | undefined>;
   /** The agent's open decision as the plugin judges it (unit E2); undefined when the next message answers none. */
   pendingDecision?(agentId: string): Promise<DecisionVerdict | undefined>;
@@ -171,6 +172,7 @@ export interface AgentRuntimeClient {
   screenMismatch?(): SnapshotMismatch | undefined;
   decideRevisionLimit?(mainAgentId: string, workAgentId: string, loopId: string, decision: RevisionLimitDecision): Promise<Record<string, unknown>>;
   answerWorkflow?(mainAgentId: string, workAgentId: string, loopId: string, decisionId: string, questionHash: string, answer: string): Promise<Record<string, unknown>>;
+  reviewHelperWorkspace?(mainAgentId: string, workAgentId: string, loopId: string, action: "merge" | "discard"): Promise<Record<string, unknown>>;
   advanceWorkflows?(mainAgentId: string, agents: readonly ChildAgentSession[], drive?: boolean): Promise<readonly Record<string, unknown>[]>;
   logRuns?(includeAnalysis?: boolean): Promise<LogCatalog>;
   runLogs?(query: LogQuery): Promise<LogPage>;
@@ -203,22 +205,16 @@ export interface AgentRuntimeClient {
   requestView?(agentId: string, runId: string): Promise<RequestView>;
   /** The project's team rooms (messages.py rooms); empty when the installed plugin has no team messages. */
   teamRooms?(): Promise<readonly TeamRoomSummary[]>;
+  /** The project's versioned artifacts (`artifact.py`, design-main-chat 33), run as the user. */
+  artifacts?(arguments_: readonly string[]): Promise<Record<string, unknown>>;
   /** One team room's members and entries, read for display (messages.py room). */
   teamRoom?(room: string): Promise<TeamRoomContent>;
   /** A session's one-to-one conversations with Main sessions of other chats (messages.py dms). */
   teamDirects?(agentId: string): Promise<rooms.TeamDirects>;
   /** A session's one-to-one conversation with another session (messages.py dm). */
   teamDirect?(agentId: string, other: string): Promise<TeamRoomContent>;
-  /** Posts the user's own text to a room. */
-  teamPost?(room: string, text: string): Promise<void>;
-  /** Sends the user's own message to one agent (messages.py send); a working agent receives it between its tool calls. */
-  teamSend?(agentId: string, text: string): Promise<void>;
-  /** Pending reservations owners of a conductor chat made of their own later starts. */
-  teamReservations?(room: string): Promise<readonly OwnerMentionsTypes.OwnerReservation[]>;
-  /** Cancels a pending reservation for the user; starting and letting go are the plugin's (`background.py reservations`). */
-  teamReservationCancel?(room: string, id: string): Promise<void>;
-  /** One `messages.py` owner set command (`owners`, `owner-add|close|open|label|limit`, `numbers`; unit E9). */
-  ownerSetCommand?(args: readonly string[]): Promise<Record<string, unknown>>;
+  /** The Human's `@이름` message from one owner to another (messages.py mention). */
+  teamMention?(agentId: string, to: string, text: string, messageId: string): Promise<Record<string, unknown>>;
 
   toolCatalog?(): Promise<readonly ToolCatalogEntry[]>;
 }
@@ -351,6 +347,13 @@ export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
       "--decision", decision, ...(message ? ["--message", message] : []), ...(answers ? ["--answers", JSON.stringify(answers)] : [])]);
   }
 
+  /** One file's hunks, or the Human's accept or revert of the file or one hunk of a run's change (`exec.py changes`, design 29.6). */
+  public async runChangeReview(agentId: string, runId: string, path: string, review?: { readonly decision: "accept" | "revert"; readonly hunk?: number }): Promise<Record<string, unknown>> {
+    if (!MANAGED_ID.test(agentId) || !MANAGED_ID.test(runId)) throw new Error("Invalid run binding.");
+    return await this.command(["changes", "--project-root", this.projectRoot, "--agent", agentId, "--run-id", runId, "--path", path,
+      ...(review ? ["--review", review.decision, ...(review.hunk === undefined ? [] : ["--hunk", String(review.hunk)])] : ["--hunks"])]);
+  }
+
   /** The files one run changed and their lines, or one file's content before or after it (`exec.py changes`, design 29.3). */
   public async runChanges(agentId: string, runId: string, file?: { readonly path: string; readonly side: "before" | "after" }): Promise<Record<string, unknown>> {
     if (!MANAGED_ID.test(agentId) || !MANAGED_ID.test(runId)) throw new Error("Invalid run binding.");
@@ -373,6 +376,11 @@ export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
   public async sideQuestion(agentId: string, question: string | undefined, recap: boolean): Promise<Record<string, unknown>> {
     if (!MANAGED_ID.test(agentId)) throw new Error("Invalid side question binding.");
     return await this.command(["side-question", "--project-root", this.projectRoot, "--agent", agentId, ...(recap ? ["--recap"] : ["--question", question ?? ""])]);
+  }
+
+  public async conversationUsage(agentId: string): Promise<Record<string, unknown>> {
+    if (!MANAGED_ID.test(agentId)) throw new Error("Invalid conversation usage binding.");
+    return await this.command(["conversation-usage", "--project-root", this.projectRoot, "--agent", agentId]);
   }
 
   public async cancel(agentId: string, runId: string): Promise<void> {
@@ -401,6 +409,7 @@ export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
   public screenMismatch(): SnapshotMismatch | undefined { return this.screen.mismatch("project"); }
   public decideRevisionLimit(mainAgentId: string, workAgentId: string, loopId: string, decision: RevisionLimitDecision) { return workflows.decideRevisionLimit(this, mainAgentId, workAgentId, loopId, decision); }
   public answerWorkflow(mainAgentId: string, workAgentId: string, loopId: string, decisionId: string, questionHash: string, answer: string) { return workflows.answerWorkflow(this, mainAgentId, workAgentId, loopId, decisionId, questionHash, answer); }
+  public reviewHelperWorkspace(mainAgentId: string, workAgentId: string, loopId: string, action: "merge" | "discard") { return workflows.reviewHelperWorkspace(this, mainAgentId, workAgentId, loopId, action); }
   public advanceWorkflows(mainAgentId: string, agents: readonly ChildAgentSession[], drive = true) { return workflows.advanceWorkflows(this, mainAgentId, agents, drive); }
   public refreshWorkflows(mainAgentId: string, agents: readonly ChildAgentSession[], drive: boolean, fullScan = false) { return workflows.refreshWorkflows(this, mainAgentId, agents, drive, fullScan); }
   public listProjectTasks(): Promise<readonly ProjectTaskEntry[]> {
@@ -438,20 +447,11 @@ export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
 
   // Team rooms (team-rooms.ts).
   public teamRooms(): Promise<readonly TeamRoomSummary[]> { return rooms.teamRooms(this); }
-  public teamReservations(room: string): Promise<readonly OwnerMentionsTypes.OwnerReservation[]> { return rooms.teamReservations(this, room); }
+  public artifacts(arguments_: readonly string[]): Promise<Record<string, unknown>> { return this.pluginCommand("artifact.py", arguments_); }
   public teamRoom(room: string): Promise<TeamRoomContent> { return rooms.teamRoom(this, room); }
   public teamDirects(agentId: string): Promise<rooms.TeamDirects> { return rooms.teamDirects(this, agentId); }
   public teamDirect(agentId: string, other: string): Promise<TeamRoomContent> { return rooms.teamDirect(this, agentId, other); }
-  public async teamReservationCancel(room: string, id: string): Promise<void> {
-    await this.pluginCommand("messages.py", ["unreserve", "--room", room, "--id", id, "--actor", "human"]);
-  }
-  public async ownerSetCommand(args: readonly string[]): Promise<Record<string, unknown>> { return this.pluginCommand("messages.py", args); }
-  public async teamPost(room: string, text: string): Promise<void> {
-    await this.pluginCommand("messages.py", ["post", "--room", room, "--message", text, "--actor", "human"]);
-  }
-  public async teamSend(agentId: string, text: string): Promise<void> {
-    await this.pluginCommand("messages.py", ["send", "--to", agentId, "--message", text, "--actor", "human"]);
-  }
+  public teamMention(agentId: string, to: string, text: string, messageId: string): Promise<Record<string, unknown>> { return rooms.teamMention(this, agentId, to, text, messageId); }
 
   // Project tools (project-tools.ts), the control center (control-center.ts) and run logs (runs/logs.ts).
   public experience(action: ExperienceAction, input: ExperienceInput) { return projectTools.experience(this, action, input); }

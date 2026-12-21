@@ -13,7 +13,6 @@ import { diagnostics, describeError } from "../../../../common/diagnostics";
 import { localize } from "../../../../common/localization";
 import type { ConversationWorktree, GoalAction, NativeGoal, SavedConversation, WorktreeOptions, WorktreeRepository } from "../../../../common/types/agent-runtime";
 import type { HistoryFork, ScreenSession } from "../../../../common/types/screen-snapshot";
-import { detachedSession, joinedSessions } from "../../../../modules/conductor/index";
 import { conversationQuestions, endsCurrentConversation, historyPage, savedConversations } from "../../../../modules/timeline";
 import type { HomeRun } from "../../../../protocol/features/control-center";
 import { isMissingFile } from "../managed-files";
@@ -214,13 +213,13 @@ export async function sessionConversationId(client: ClientCore, agentId: string)
 }
 
 /** The agents folder's session names, worked out once per listing (`managedDirectoryEntries` keeps an unchanged one). */
-interface AgentFolderIndex { readonly present: ReadonlySet<string>; readonly internal: Map<string, readonly string[]> }
+interface AgentFolderIndex { readonly internal: Map<string, readonly string[]> }
 const agentFolderIndexes = new WeakMap<readonly Dirent[], AgentFolderIndex>();
 
 function agentFolderIndex(entries: readonly Dirent[]): AgentFolderIndex {
   let index = agentFolderIndexes.get(entries);
   if (!index) {
-    index = { present: new Set(entries.filter(entry => entry.isDirectory()).map(entry => entry.name)), internal: new Map() };
+    index = { internal: new Map() };
     agentFolderIndexes.set(entries, index);
   }
   return index;
@@ -232,7 +231,7 @@ export async function chatSessionIds(client: ClientCore, primaryAgentId: string)
   const prefix = primaryAgentId + "-c";
   const entries = await client.managedDirectoryEntries(location.agentsRoot);
   const folder = agentFolderIndex(entries);
-  // Its own `-c<N>` sessions in number order (the listing's part), then those it did not detach as singles.
+  // Its own `-c<N>` sessions in number order (the listing's part).
   let numbered = folder.internal.get(primaryAgentId);
   if (!numbered) {
     numbered = entries.flatMap(entry => {
@@ -241,10 +240,7 @@ export async function chatSessionIds(client: ClientCore, primaryAgentId: string)
     }).sort((left, right) => left[0] - right[0]).map(([, agentId]) => agentId);
     folder.internal.set(primaryAgentId, numbered);
   }
-  const internal = numbered.filter(agentId => !detachedSession(agentId));
-  // Then the sessions that joined it (`modules/conductor` membership).
-  const joined = joinedSessions(primaryAgentId).filter(agentId => folder.present.has(agentId) && MANAGED_ID.test(agentId));
-  return [primaryAgentId, ...internal, ...joined];
+  return [primaryAgentId, ...numbered];
 }
 
 /**
@@ -327,8 +323,7 @@ export async function sessionSummaries(client: ClientCore): Promise<readonly Mai
       workingHelpers: session.workingHelpers,
       ...(session.model ? { model: session.model } : {}),
       ...(session.lastActivity ? { lastActivity: session.lastActivity } : {}),
-      ...(firstQuestion ? { firstQuestion } : {}),
-      ...(session.joinedChat ? { joinedChat: session.joinedChat } : {})
+      ...(firstQuestion ? { firstQuestion } : {})
     };
   });
 }

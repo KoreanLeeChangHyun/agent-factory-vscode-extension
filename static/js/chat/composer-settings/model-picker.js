@@ -86,7 +86,7 @@ globalThis.AgentFactoryChat.modelPicker = function (host) {
     } else {
       control.type = "button";
       control.id = "agent-model-" + role + "-" + createId();
-      renderModelPicker(wrapper, control, values, current || "", lockRoute && role === "main" ? lockedProvider() : undefined);
+      renderModelPicker(wrapper, control, values, current || "", lockRoute && (role === "main" || role === "direct") ? lockedProvider() : undefined);
     }
     const selectedValue = () => isReasoning ? values[Number(control.value)] : control.value;
     const showEffort = () => {

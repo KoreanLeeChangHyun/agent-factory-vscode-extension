@@ -21,6 +21,3 @@ export const DEFAULT_PERFORMER_STATUS_ITEMS: readonly StatusItemId[] = [
   "fiveHourRemaining",
   "weeklyRemaining"
 ];
-
-/** Items that only describe the conductor's own delegation; a performer status bar never offers them. */
-export const CONDUCTOR_ONLY_STATUS_ITEMS: readonly StatusItemId[] = ["agents", "agentsTotal"];

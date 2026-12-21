@@ -1,7 +1,7 @@
 /**
  * The chat panel manager: chat panel lifecycle (open, revive, attach, dispose), the tab icons, the agent settings it
  * converts with the configuration core, and the wiring of the chat features (refactoring unit 30 lane 3). Feature logic
- * lives in modules/* (conductor chats, owners, helpers, chat queue, …) and in this folder's parts: features.ts (the
+ * lives in modules/* (owners, helpers, chat queue, …) and in this folder's parts: features.ts (the
  * feature ports), control-center.ts (the owner window and its work chat), messages.ts (the webview message switch),
  * initialize.ts (a loaded view's host.initialize) and ../sessions.ts (controllers, sends and conversation transitions).
  */
@@ -10,10 +10,12 @@ import type * as MessagesTypes from "../../../../protocol/messages";
 import type { AgentDefaults } from "../../../../core/config/agent-settings";
 import { AGENT_ROLES, directProfileModel, effectiveResolver, semanticProfileModels } from "../../../../core/config/agent-settings";
 import type { BackgroundOutcome } from "../../../../modules/helpers";
+import { formerConductorChat, MESSAGE_FLOWS_KEY } from "../../../../modules/control-center";
+import type { ConversationFlow } from "../../../../modules/chat";
 import { restoredControlCenterRoot, restoredControlCenterView, type ControlCenterWindows } from "../../windows/control-center-window";
 import type { EmbeddedChatSurface } from "../embedded-chat-surface";
 import { readAgentDefaults, ensureAgentPresets, watchAgentSets } from "../../settings/agent-settings-store";
-import { localize, describeLocalizedMessage } from "../../../../common/localization";
+import { localize, describeLocalizedMessage, type LocalizedMessage } from "../../../../common/localization";
 import { stat } from "node:fs/promises";
 import { NoteStore } from "../../settings/note-store";
 import { NoteBroker } from "../../brokers/note-broker";
@@ -38,7 +40,6 @@ import type { ManagedPanel, PostMessage, RuntimeConnection } from "./managed-pan
 import type { DebugBridgeHost, DebugTap } from "../../debug/debug-bridge";
 import { modelProvider } from "./managed-panel";
 import { diagnostics } from "../../../../common/diagnostics";
-import type { AgentModelSetting } from "../../../../common/types/agent-models";
 import { ChatAttachments, assertAttachmentScopeId, uniqueUris } from "../chat-attachments";
 import { ChatDeploy } from "../chat-deploy";
 import { ChatBots } from "../../bots/chat-bots";
@@ -79,10 +80,8 @@ export class ChatPanelManager implements vscode.Disposable, PanelHost {
   public readonly links = features.links(this);
   public readonly workUnits = features.workUnits(this);
   public readonly owners = features.ownerRoom(this);
-  public readonly conductors = features.conductors(this);
-  public readonly ownerModels = features.ownerModels(this);
-  public readonly ownerSessions = features.ownerSessions(this);
   public readonly helpers = features.helpers(this);
+  public readonly artifacts = features.artifacts(this);
   public readonly docsAudits = features.docsAudits(this);
   /** The owner window, its work chat and request tracking. */
   public readonly centers = new ChatCenters(this);
@@ -164,27 +163,17 @@ export class ChatPanelManager implements vscode.Disposable, PanelHost {
     else this.taskHistoryRevision++;
   }
 
-  /** Whether this Main chat is its project's conductor chat, whose name is fixed (modules/conductor chats.ts). */
-  public isConductorChat(state: ChatPanelState): boolean {
-    return this.conductors.isConductorChat(state);
-  }
-
-  /** ON or OFF as the plugin records it; existing projects retain their designated conductor; new projects start OFF. */
-  public conductorEnabled(projectRoot?: string): boolean {
-    return this.conductors.enabled(projectRoot);
-  }
-
-  public toggleConductor(): Promise<void> {
-    return this.setConductorEnabled();
-  }
-
-  public setConductorEnabled(enabled?: boolean, projectRoot?: string): Promise<void> {
-    return this.conductors.setEnabled(enabled, projectRoot);
-  }
-
-  /** Startup repair of the one-conductor rule for the workspace's project (`conductor-recover`, unit E8). */
-  public repairConductorChats(projectRoot?: string, retry?: number): Promise<void> {
-    return this.conductors.repair(projectRoot, retry);
+  /**
+   * An old conductor chat (사용자님 2026-12-20, message 435c57af: the conductor is gone, its records stay readable): the
+   * owner window's flow record still names its role, else its fixed name does. It opens as read-only history.
+   */
+  public isFormerConductorChat(state: ChatPanelState): boolean {
+    if ((state.role ?? "main") !== "main") return false;
+    const root = state.projectRoot;
+    let flows: readonly ConversationFlow[] = [];
+    if (root && this.centers.current) flows = this.centers.current.flowRecords(root);
+    else if (root) flows = this.context.globalState?.get<Record<string, readonly ConversationFlow[]>>(MESSAGE_FLOWS_KEY)?.[root] ?? [];
+    return formerConductorChat(Array.isArray(flows) ? flows : [], state.panelId, state.title);
   }
 
 
@@ -211,7 +200,6 @@ export class ChatPanelManager implements vscode.Disposable, PanelHost {
   }
 
   public rememberAgent(state: ChatPanelState): Promise<void> {
-    if (state.projectRoot && state.agentId) this.conductors.designations.bind(state.projectRoot, state.panelId, state.agentId);
     return this.chatPanels.chats.rememberAgent(state);
   }
 
@@ -320,8 +308,8 @@ export class ChatPanelManager implements vscode.Disposable, PanelHost {
 
   public dispose(): void {
     this.disposed = true;
-    this.conductors.dispose();
     this.views.dispose();
+    this.artifacts.dispose();
     this.userShell.dispose();
     this.sudoBroker.dispose();
     this.secretBroker.dispose();
@@ -345,41 +333,37 @@ export class ChatPanelManager implements vscode.Disposable, PanelHost {
     this.tabIconPreparation ??= prepareTabIcons(this.context.extensionUri, this.context.globalStorageUri).then(icons => {
       this.tabIcons = icons;
       for (const managed of this.panels.values()) {
-        if (!managed.disposed && !this.tabLoading(managed)) managed.panel.iconPath = this.tabIcon(idleTabIcon(managed.state.role, managed.tabRole, tabAttention(managed)));
+        if (!managed.disposed && !this.tabLoading(managed)) managed.panel.iconPath = this.tabIcon(idleTabIcon(tabAttention(managed)));
       }
     }).catch(() => undefined);
     return resolveTabIcon(this.tabIcons ?? { root: vscode.Uri.joinPath(this.context.extensionUri, "static", "images"), files: {} }, name);
   }
 
-  public setTabRole(managed: ManagedPanel, role: "conductor" | "performer"): void {
-    managed.tabRole = role;
-    // A running tab keeps its loading frames; the idle icon follows the role once the run ends.
-    if (!managed.disposed && !this.tabLoading(managed)) managed.panel.iconPath = this.tabIcon(idleTabIcon(managed.state.role, role, tabAttention(managed)));
+  /** The idle tab icon with its attention dot; a running tab keeps its loading frames until the run ends. */
+  public refreshTabIcon(managed: ManagedPanel): void {
+    if (!managed.disposed && !this.tabLoading(managed)) managed.panel.iconPath = this.tabIcon(idleTabIcon(tabAttention(managed)));
   }
 
   public setTabAsking(managed: ManagedPanel, asking: boolean): void {
     if (managed.tabAsking === asking) return;
     managed.tabAsking = asking;
-    this.setTabRole(managed, managed.tabRole ?? (this.isConductorChat(managed.state) ? "conductor" : "performer"));
+    this.refreshTabIcon(managed);
   }
 
   public markTabSeen(managed: ManagedPanel): void {
     if (!managed.tabUnseen) return;
     managed.tabUnseen = false;
-    this.setTabRole(managed, managed.tabRole ?? (this.isConductorChat(managed.state) ? "conductor" : "performer"));
+    this.refreshTabIcon(managed);
   }
 
   public tabLoading(managed: ManagedPanel): boolean {
-    // The conductor's tab spins while the plugin decides where a message goes (unit E8).
-    if ((managed.state.role ?? "main") === "main" && managed.tabRole === "conductor") return managed.controller?.routing === true;
     return shouldShowTabLoading(managed.controller?.running === true, managed.activeChildRuns);
   }
 
   public refreshTabLoading(managed: ManagedPanel): void {
     const loading = this.tabLoading(managed);
-    // A run that ends while another tab is active leaves the unseen dot until this tab is shown. A conductor tab's
-    // loading is its routing, not an answer.
-    if (managed.tabWasLoading && !loading && !managed.panel.active && managed.tabRole !== "conductor") managed.tabUnseen = true;
+    // A run that ends while another tab is active leaves the unseen dot until this tab is shown.
+    if (managed.tabWasLoading && !loading && !managed.panel.active) managed.tabUnseen = true;
     managed.tabWasLoading = loading;
     managed.runningTitle?.setRunning(loading);
   }
@@ -405,18 +389,13 @@ export class ChatPanelManager implements vscode.Disposable, PanelHost {
     return this.opening.liveDuplicate(state, panel);
   }
 
-  /** Both + buttons always create a new soloist chat. */
+  /** Both + buttons always create a new owner chat. */
   public openDraft(): Promise<void> {
     return this.opening.openDraft();
   }
 
-  /** The conductor opened: the recorded one, or a new chat when the project has none. */
-  public openConductor(projectRoot: string): Promise<void> {
-    return this.createDraftChat(projectRoot, true);
-  }
-
-  public createDraftChat(projectRoot: string | undefined, designateConductor = false, column = vscode.ViewColumn.Active): Promise<void> {
-    return this.opening.createDraftChat(projectRoot, designateConductor, column);
+  public createDraftChat(projectRoot: string | undefined, column = vscode.ViewColumn.Active): Promise<void> {
+    return this.opening.createDraftChat(projectRoot, column);
   }
 
   public revive(panel: vscode.WebviewPanel, serializedState: unknown): Promise<void> {
@@ -643,8 +622,8 @@ export class ChatPanelManager implements vscode.Disposable, PanelHost {
   }
 
   /** Conversation history restore and its pages live in modules/timeline; the manager keeps this name for its callers. */
-  public async restoreConversationHistory(managed: ManagedPanel, client: AgentClientTypes.AgentRuntimeClient, before?: string, session?: string): Promise<void> {
-    return this.timeline.restore(managed, client, before, session);
+  public async restoreConversationHistory(managed: ManagedPanel, client: AgentClientTypes.AgentRuntimeClient, before?: string): Promise<void> {
+    return this.timeline.restore(managed, client, before);
   }
 
   private statusItemsWrite: Promise<void> = Promise.resolve();
@@ -720,11 +699,6 @@ export class ChatPanelManager implements vscode.Disposable, PanelHost {
     return Number.isInteger(value) ? Math.min(4, Math.max(1, value)) : 2;
   }
 
-  /** The chat's router setting, for a message sent without one. */
-  public routerModel(state: ChatPanelState): AgentModelSetting | undefined {
-    return semanticProfileModels(this.agentSettingsFromState(state)).router;
-  }
-
   public async post(panel: vscode.WebviewPanel, message: HostMessage): Promise<void> {
     if (this.disposedPanels.has(panel)) return;
     // Only messages that carry the Human's own text need the secure-input masks.
@@ -748,8 +722,9 @@ export class ChatPanelManager implements vscode.Disposable, PanelHost {
     }
     if (this.disposedPanels.has(panel)) return;
     if (this.debugTap) this.debugTap.outbound([...this.panels.values()].find(managed => managed.panel === panel)?.state.panelId, message);
-    const text = (message.type === "host.notice" || message.type === "run.progress")
-      ? describeLocalizedMessage(message.text) : message.type === "chat.assistant" ? message.localization?.text : undefined;
+    let text: LocalizedMessage | undefined;
+    if (message.type === "host.notice" || message.type === "run.progress") text = describeLocalizedMessage(message.text);
+    else if (message.type === "chat.assistant") text = message.localization?.text;
     const error = message.type === "goal.updated" && message.error ? describeLocalizedMessage(message.error) : undefined;
     const localized: MessagesTypes.LocalizedHostMessage = text || error
       ? { ...message, localization: { ...(text ? { text } : {}), ...(error ? { error } : {}) } }

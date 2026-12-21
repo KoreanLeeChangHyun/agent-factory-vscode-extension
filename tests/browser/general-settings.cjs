@@ -246,7 +246,7 @@ async function checkGeneralSettings(page) {
   await page.evaluate(global => window.postMessage({type:'agent.defaults',settings:{global,project:{},projectAvailable:true}},'*'),global);
   await page.locator('#settings-tab-agents').click();
   assert.deepEqual(await page.locator('#global-agent-settings .agent-model-row').evaluateAll(rows => rows.map(row => row.dataset.agentRole)),
-    ['router', 'main', 'direct', 'explore', 'workLight', 'work', 'scribe', 'designer', 'verification']);
+    ['direct', 'explore', 'workLight', 'work', 'scribe', 'designer', 'verification']);
   const fs=require('node:fs'),path=require('node:path');
   const artifactDir=artifactDirectory('model-settings-copy-20261004', process.env.AF_RENDERING_ARTIFACT_DIR);
   fs.mkdirSync(artifactDir,{recursive:true});

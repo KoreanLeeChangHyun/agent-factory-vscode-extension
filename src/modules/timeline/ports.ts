@@ -26,12 +26,12 @@ export interface TimelinePanel {
   };
 }
 
-/** The `history.request` message the webview sends for an earlier page or a session tab. */
-export interface HistoryRequest { readonly type: "history.request"; readonly before?: string; readonly session?: string }
+/** The `history.request` message the webview sends for an earlier page. */
+export interface HistoryRequest { readonly type: "history.request"; readonly before?: string }
 
 /** The host messages the timeline posts. */
 export type TimelineMessage =
-  | { readonly type: "conversation.history"; readonly agentId: string; readonly history: ConversationHistory; readonly session?: string }
+  | { readonly type: "conversation.history"; readonly agentId: string; readonly history: ConversationHistory }
   | { readonly type: "host.notice"; readonly level: "error"; readonly text: string };
 
 /** Capabilities of the panel manager, called when used so a replaced manager method is the one called. */

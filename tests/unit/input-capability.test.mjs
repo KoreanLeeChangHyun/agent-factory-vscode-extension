@@ -18,13 +18,12 @@ test('input capability keeps valid commands and image rules and drops malformed 
   });
   assert.deepEqual(input.commands.map(command => command.name), ['review', 'deploy:prod']);
   assert.equal(input.commands[1].description, '');
-  assert.equal(input.fileReferences, true);
   assert.deepEqual(input.images, { supported: true, delivery: 'file', mediaTypes: ['image/png'], maxBytes: 1024, reasons: { 'image/gif': 'No GIF' } });
 });
 
 test('an older runtime without input offers nothing, and missing image rules mean unsupported', () => {
   for (const value of [undefined, null, [], {}, { commands: 'x' }]) assert.equal(readInputCapability(value), undefined);
-  assert.deepEqual(readInputCapability({ commands: [] }), { commands: [], fileReferences: false, images: { supported: false } });
+  assert.deepEqual(readInputCapability({ commands: [] }), { commands: [], images: { supported: false } });
 });
 
 test('image rules report the first broken limit as a localization key', () => {

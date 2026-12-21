@@ -196,14 +196,6 @@ async function checkShellMode(page) {
     [['sleep', null, true], ['ls sr', 2, false], ['sleep', null, true]], 'the interrupted, the real and the stopped command go with the message');
   runner.dispose();
 
-  // In a conductor chat the command goes to the host alone: no chat.send, no conductor routing.
-  await initialize({ conductorChat: true, agentId: 'main-conductor', conversationId: 'conversation-shell' });
-  await clearSent();
-  await prompt.click();
-  await page.keyboard.type('!pwd');
-  await page.keyboard.press('Enter');
-  const types = (await page.evaluate(() => window.sentMessages.map(message => message.type))).filter(type => !['client.log', 'debug.report', 'chat.status', 'state.persist'].includes(type));
-  assert.deepEqual(types, ['shell.run'], 'a conductor chat sends only shell.run: ' + types.join(', '));
 }
 
 module.exports = { checkShellMode };

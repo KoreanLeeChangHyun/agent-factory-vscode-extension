@@ -11,6 +11,7 @@ import { diagnostics } from "../../common/diagnostics";
 import type { DocsAuditRecord } from "../../common/types/docs-audit";
 import type { ClientMessage, RequestView, TeamHistory, TeamMemberProfile, TeamRoomEntry, TeamRoomSummary, TeamRoster, TeamStatusRow, ToolCatalogEntry } from "../../protocol/messages";
 import type { LogCatalog, LogPage, RunLogQuery } from "../../protocol/features/control-center";
+import type { ArtifactCallArguments } from "../../protocol/features/artifacts";
 import { readHelperReport, type HelperNumbers } from "../helpers";
 
 // The window's log, as before the move.
@@ -69,6 +70,8 @@ export interface WorkerControl {
   supervise?(root: string): Promise<unknown>;
   /** Detected models a handoff may target. */
   models?(root: string): Promise<readonly { readonly id: string; readonly provider: string }[]>;
+  /** The project artifact list of the documents tab, and showing one artifact in its owner chat (design-main-chat 33.9). */
+  artifacts?(root: string, op: "list" | "reveal", args: ArtifactCallArguments): Promise<Record<string, unknown> | undefined>;
 }
 
 /** The team requests this part answers. */

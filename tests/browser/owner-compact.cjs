@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { artifactDirectory } = require('../support/artifact-output.cjs');
+const { ownerChats } = require('../support/owner-chats.cjs');
 
 // Each owner's header compacts its conversation now, beside ↺ (Human 2026-11-16, message cc65f550): off while the owner
 // works or when its provider cannot compact in place, turning while it compacts; the chat's first session has it too.
@@ -24,12 +25,10 @@ async function checkOwnerCompact(page) {
       run('main-chat-c1', 'r2', 'q2', '문서 정리', 'gpt-6-astra', secondStatus),
       run('main-chat-c2', 'r3', 'q3', '이미지 만들기', 'gemini-3-pro'),
       run('main-chat-c3', 'r4', 'q4', '빌드 점검', 'gpt-6-astra')] }] });
-  await emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 5, agentIds: Object.keys(owners), open: 4, canAdd: true }, chats: [chat()] });
+  await emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 5, agentIds: Object.keys(owners), open: 4, canAdd: true }, chats: ownerChats([chat()]) });
   await emit({ type: 'project.tasks', entries: [], ownerContext: {
     'main-chat': { usedTokens: 180000, contextWindowTokens: 1000000 }, 'main-chat-c1': { usedTokens: 96000, contextWindowTokens: 258000 },
     'main-chat-c2': { usedTokens: 40000, contextWindowTokens: 1000000 }, 'main-chat-c3': { usedTokens: 210000, contextWindowTokens: 258000 } } });
-  const marks = compacting => emit({ type: 'control.flow.owners', chats: [{ chatId: 'chat-main', primaryAgentId: 'main-chat', mentioned: [], reservations: [], ...(compacting ? { compacting } : {}) }] });
-  await marks();
   const tree = page.locator('.work-tree.work-queries');
   await tree.locator('[data-kind="conductor"]').first().waitFor();
   const header = number => tree.locator('[data-kind="conductor"]', { has: page.locator('.work-session-name', { hasText: number }) });
@@ -59,10 +58,9 @@ async function checkOwnerCompact(page) {
   await compact('A04').click();
   await compact('A02').click({ force: true });
   await compact('A03').click({ force: true });
-  assert.deepEqual((await sent()).map(message => [message.chatId, message.agentId]), [['chat-main', 'main-chat'], ['chat-main', 'main-chat-c3']]);
+  assert.deepEqual((await sent()).map(message => [message.chatId, message.agentId]), [['chat-main', 'main-chat'], ['chat-main-main-chat-c3', 'main-chat-c3']]);
   assert.equal(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'work.session.reset').length), 0, 'Compacting resets nothing');
-  // While compacting the button turns and takes no second press.
-  await marks(['main-chat']);
+  // While compacting (until the owner's context reading changes) the button turns and takes no second press.
   await page.waitForFunction(() => document.querySelector('.work-owner-compact[aria-busy="true"]'));
   assert.equal(await compact('A01').getAttribute('aria-busy'), 'true');
   assert.equal(await compact('A01').getAttribute('title'), 'A01 대화를 압축하고 있습니다…');
@@ -82,17 +80,16 @@ async function checkOwnerCompact(page) {
   await still();
   const shot = process.env.AF_OWNER_COMPACT_SHOT || path.join(artifactDirectory('owner-compact'), 'owner-compact-button.png');
   await page.screenshot({ path: shot, clip: { x: 0, y: 0, width: 900, height: 300 } });
-  await marks();
   await emit({ type: 'project.tasks', entries: [], ownerContext: {
     'main-chat': { usedTokens: 42000, contextWindowTokens: 1000000 }, 'main-chat-c1': { usedTokens: 96000, contextWindowTokens: 258000 },
-    'main-chat-c2': { usedTokens: 40000, contextWindowTokens: 1000000 }, 'main-chat-c3': { usedTokens: 210000, contextWindowTokens: 258000 } } });
+    'main-chat-c2': { usedTokens: 40000, contextWindowTokens: 1000000 }, 'main-chat-c3': { usedTokens: 120000, contextWindowTokens: 258000 } } });
   await page.waitForFunction(() => !document.querySelector('.work-owner-compact[aria-busy="true"]'));
   await page.waitForFunction(() => document.querySelector('.work-context')?.title !== undefined);
   const after = await meter('A01').getAttribute('title');
   assert.notEqual(after, before, 'The context meter shows the compacted value: ' + after);
   assert.equal(await compact('A01').getAttribute('aria-disabled'), null, 'After compaction the button is ready again');
   // When the working owner finishes, its button turns on.
-  await emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 5, agentIds: Object.keys(owners), open: 4, canAdd: true }, chats: [chat('completed')] });
+  await emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 5, agentIds: Object.keys(owners), open: 4, canAdd: true }, chats: ownerChats([chat('completed')]) });
   await page.waitForFunction(() => [...document.querySelectorAll('.work-owner-compact')].filter(button => button.getAttribute('aria-disabled') === 'true').length === 1);
   assert.equal(await compact('A02').getAttribute('aria-disabled'), null);
   console.log('Owner compact: a button per owner beside ↺, off while working or unsupported, turning while compacting, sends work.session.compact');

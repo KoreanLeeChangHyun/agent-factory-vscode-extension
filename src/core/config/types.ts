@@ -28,7 +28,8 @@ export const STATUS_ITEM_IDS = [
   "agentsTotal",
   "goalTokens",
   "goalTime",
-  "goalBudget"
+  "goalBudget",
+  "conversationUsage"
 ] as const;
 
 export type StatusItemId = (typeof STATUS_ITEM_IDS)[number];

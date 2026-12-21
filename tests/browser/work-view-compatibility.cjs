@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { ownerChats } = require('../support/owner-chats.cjs');
 
 // Saved performer/domain editors now open the query view. Old host snapshots must neither
 // restore removed controls nor lose the current queries, and opening a query only navigates.
@@ -16,7 +17,7 @@ async function checkWorkViewCompatibility(page) {
     team: { status: 'ok', workers: [{ agentId: 'old-helper', role: 'work', availability: 'idle', current: [], queued: [], failed: [], holds: [] }] } };
   for (const view of ['performers', 'flow']) {
     await emit({ type: 'control.center.project', view });
-    await emit({ type: 'control.flow.snapshot', chats });
+    await emit({ type: 'control.flow.snapshot', chats: ownerChats(chats) });
     await emit(tasks);
     assert.equal(await page.locator('body').getAttribute('data-control-view'), 'flow');
     assert.equal(await page.locator('.work-query-title').textContent(), '원문 <img src=x> 보존');

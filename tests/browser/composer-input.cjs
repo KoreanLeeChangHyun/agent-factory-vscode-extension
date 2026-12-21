@@ -3,14 +3,14 @@ const path = require('node:path');
 
 // The single's composer input as Claude Code has it (design-main-chat 27): "/" lists the common registry's app commands
 // and the provider's Skills and custom commands, a command the provider cannot run is shown disabled with its reason,
-// Enter runs and Tab inserts; "@" lists the working folder with fuzzy matching; images break the provider's rules are
-// refused at input with the reason. A conductor chat keeps its own menus.
+// Enter runs and Tab inserts; images that break the provider's rules are refused at input with the reason. Files are added
+// by attach or drag and drop; "@" names another owner (owner-mentions.cjs).
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9XcAAAAASUVORK5CYII=';
 const GIF = 'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 const APP = ['clear', 'compact', 'context', 'rewind', 'model', 'effort', 'fast', 'plan', 'branch', 'mcp', 'hooks', 'skills', 'output-style', 'btw', 'recap', 'usage'];
 
-// AF_COMPOSER_INPUT_REAL=<json> (capability `input`, `compact`, `files`, `directories` read from a real project) with
-// AF_COMPOSER_INPUT_ARTIFACT_DIR captures the "/" and "@" menus in the dark and light themes for direct review.
+// AF_COMPOSER_INPUT_REAL=<json> (capability `input` and `compact` read from a real project) with
+// AF_COMPOSER_INPUT_ARTIFACT_DIR captures the "/" menu in the dark and light themes for direct review.
 // VS Code's Default Dark Modern and Light Modern colours for the tokens the chat reads.
 const THEMES = {
   dark: { foreground: '#cccccc', 'editor-foreground': '#cccccc', 'editor-background': '#1f1f1f', 'editorWidget-background': '#202020', 'input-background': '#313131',
@@ -30,7 +30,7 @@ async function captureRealMenus(page, dir, real) {
   const post = message => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), message);
   const prompt = page.locator('#prompt');
   const capability = { model: true, reasoning: true, fast: true, goal: true, taskModes: ['direct', 'work', 'work-verification'] };
-  await post({ type: 'host.initialize', panelId: 'composer-input', role: 'main', conductorChat: false, agentId: 'single-1', title: 'agent-factory',
+  await post({ type: 'host.initialize', panelId: 'composer-input', role: 'main', agentId: 'single-1', title: 'agent-factory',
     runtimeAvailable: true, botsEnabled: false, botsAvailable: false, companionAvailable: false, executionMode: 'workspace-write',
     capabilities: { submit: capability, send: capability, input: real.input, compact: real.compact } });
   for (const theme of ['dark', 'light']) {
@@ -48,15 +48,6 @@ async function captureRealMenus(page, dir, real) {
     await page.locator('#prompt-shortcut-menu [data-command="rewind"] .af-help-tip-button').hover();
     await page.waitForTimeout(400);
     await page.screenshot({ path: path.join(dir, `composer-input-commands-${theme}-v1.png`) });
-    await page.keyboard.press('Escape');
-    await prompt.fill('');
-    await page.keyboard.type('docs/ski');
-    await prompt.fill('@docs/ski');
-    await prompt.press('End');
-    await page.keyboard.type('l');
-    await post({ type: 'fileReferences.result', files: real.files, directories: real.directories });
-    await page.waitForTimeout(200);
-    await page.screenshot({ path: path.join(dir, `composer-input-files-${theme}-v1.png`) });
     await page.keyboard.press('Escape');
   }
 }
@@ -78,14 +69,12 @@ async function checkComposerInput(page) {
   const input = {
     commands: [{ name: 'review', description: 'Review a change', kind: 'skill', argumentHint: '[file]' },
       { name: 'deploy:prod', description: 'Deploy to production', kind: 'command' }],
-    fileReferences: true,
     images: { supported: true, delivery: 'file', mediaTypes: ['image/png', 'image/jpeg', 'image/webp'], maxBytes: 1024, maxCount: 2 }
   };
   const capabilities = (extra = {}) => ({ submit: capability, send: capability, input, compact: false, ...extra });
-  await post({ type: 'host.initialize', panelId: 'composer-input', role: 'main', conductorChat: false, agentId: 'single-1', title: '입력 검사',
+  await post({ type: 'host.initialize', panelId: 'composer-input', role: 'main', agentId: 'single-1', title: '입력 검사',
     runtimeAvailable: true, botsEnabled: false, botsAvailable: false, companionAvailable: false, executionMode: 'workspace-write', capabilities: capabilities() });
   const menu = page.locator('#prompt-shortcut-menu');
-  const files = page.locator('#file-reference-menu');
   const prompt = page.locator('#prompt');
   const timeline = page.locator('#timeline');
   const shots = process.env.AF_COMPOSER_INPUT_ARTIFACT_DIR;
@@ -146,32 +135,6 @@ async function checkComposerInput(page) {
   assert.equal((await sent('conversation.clear')).length, 1);
   assert.equal((await sent('chat.send')).length, sends);
 
-  // "@": the working folder's files and folders, fuzzy matched; a path with spaces is quoted.
-  await prompt.fill('');
-  await page.keyboard.type('@');
-  await page.waitForFunction(() => window.sentMessages.some(m => m.type === 'fileReferences.list'));
-  await post({ type: 'fileReferences.result', files: ['README.md', 'src/app.ts', 'src/auth/AuthService.ts', 'my docs/a b.md'], directories: ['my docs/', 'src/', 'src/auth/'] });
-  assert.deepEqual(await files.locator('[data-path]').evaluateAll(rows => rows.map(row => row.dataset.path)), ['my docs/', 'src/', 'README.md']);
-  if (shots) await page.screenshot({ path: path.join(shots, 'composer-input-files.png') });
-  await page.keyboard.type('authserv');
-  assert.equal(await files.locator('[data-path]').first().getAttribute('data-path'), 'src/auth/AuthService.ts');
-  await page.keyboard.press('Enter');
-  assert.equal(await prompt.inputValue(), '@src/auth/AuthService.ts ');
-  assert.equal(await files.isHidden(), true);
-  // Tab on a folder drills into it and keeps the list open.
-  await page.keyboard.type('@sr');
-  await page.keyboard.press('Tab');
-  assert.equal(await prompt.inputValue(), '@src/auth/AuthService.ts @src/');
-  assert.equal(await files.isVisible(), true);
-  await page.keyboard.press('Escape');
-  await prompt.fill('');
-  await page.keyboard.type('@a b');
-  await prompt.fill('');
-  await page.keyboard.type('@"a b');
-  await page.keyboard.press('Enter');
-  assert.equal(await prompt.inputValue(), '@"my docs/a b.md" ');
-  await prompt.fill('');
-
   // Images: a GIF and an image over the provider's size are refused at input with the reason; a PNG is staged.
   async function paste(name, base64, mimeType) {
     await page.evaluate(({ name, base64, mimeType }) => {
@@ -195,16 +158,6 @@ async function checkComposerInput(page) {
   assert.equal(await creates(), before + 1, 'an image within the rules is staged');
   assert.equal(await page.locator('.attachment-chip, .composer-attachment, [data-attachment-id]').count() > 0, true);
 
-  // A conductor chat lists no single commands and keeps "@" for session mentions.
-  await post({ type: 'host.initialize', panelId: 'composer-input', role: 'main', conductorChat: true, runtimeAvailable: true, capabilities: capabilities({ compact: true }) });
-  await prompt.fill('');
-  await prompt.click();
-  await page.keyboard.type('/');
-  await post({ type: 'promptShortcuts.result', shortcuts: [] });
-  assert.equal(await menu.locator('[data-command]').count(), 0);
-  await prompt.fill('');
-  await page.keyboard.type('@');
-  assert.equal(await files.isHidden(), true);
 }
 
 module.exports = { checkComposerInput, THEMES };

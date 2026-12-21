@@ -9,7 +9,7 @@ import { readProviderAccountUsage } from "../../agent-factory/providers/accounts
 import type { ModelAliases } from "../../agent-factory/providers/models/model-aliases";
 import { parseClientMessage } from "../../../protocol/validator";
 import type { ClientMessage, HostMessage, ProjectTaskEntry, RunLogQuery, TeamRoster } from "../../../protocol/messages";
-import type { ConductorOwnerMarks, RequestView } from "../../../protocol/messages";
+import type { RequestView } from "../../../protocol/messages";
 import { localize, localizeIn } from "../../../common/localization";
 import { describeError, diagnostics } from "../../../common/diagnostics";
 
@@ -20,7 +20,6 @@ import { DisplayPrefs, DocumentsHost, FlowRecordsHost, NotesHost, ProjectTaskTra
   VIEW_TITLES, centerKey, debugTargetId, normalizedRoot, workView, type ControlCenterView, type NotesSelection, type TeamRecords, type WorkerControl } from "../../../modules/control-center";
 import type { ConversationFlow } from "../../../modules/chat";
 import { taskEntryHelpers } from "../../../modules/helpers";
-import { OLD_OWNER_COUNT_KEY } from "../../../modules/owners";
 import { parseRequestTrackingMessage, type RequestTrackingMessage } from "../../../protocol/features/control-center";
 import type { DocumentSource, DocumentLibrary } from "./document-library";
 import type { DocumentContext, ExperienceAction, ExperienceInput } from "../../../common/types/document-context";
@@ -108,14 +107,12 @@ export class ControlCenterWindows implements vscode.Disposable {
     audits: () => this.team?.docsAudits ? root => this.team!.docsAudits!(root) : undefined,
     runResult: (root, agentId, runId) => this.team?.runResult?.(root, agentId, runId) ?? Promise.resolve("")
   });
-  /** The work tab's flow records, owner set and tracked requests (modules/control-center flow-records.ts). */
+  /** The work tab's flow records and tracked requests (modules/control-center flow-records.ts). */
   public readonly flowHost = new FlowRecordsHost({
     screen: root => this.centers.get(centerKey(root, "flow")),
     storage: () => this.orderStore,
     runs: () => this.team,
-    readTasks: root => this.readTasks(root),
-    ownerMarks: root => this.ownerMarks?.(root),
-    sessionsChanged: (root, chatId) => this.sessionsChanged?.(root, chatId)
+    readTasks: root => this.readTasks(root)
   });
   /** Team, log, tool and worker requests of the work and dashboard screens (modules/control-center team-screen.ts). */
   private readonly teamScreen = new TeamScreenHost({
@@ -148,16 +145,9 @@ export class ControlCenterWindows implements vscode.Disposable {
   });
   private workChat?: (root: string, panel: vscode.WebviewPanel, request: WorkChatTypes.WorkChatRequest) => Promise<void>;
   public setWorkChatBridge(bridge: NonNullable<ControlCenterWindows["workChat"]>): void { this.workChat = bridge; }
-  /**
-   * The owner window's add, close and room requests for a conductor chat (Human 2026-11-15: the chat's session tabs moved
-   * to the owner window); the chats carry them out as their own requests.
-   */
-  private ownerSessions?: (root: string, request: Extract<ClientMessage, { type: "work.session.add" | "work.session.close" | "work.session.reset" | "work.session.compact" | "work.session.detach" | "work.session.stop" | "work.session.model" | "work.query.cancel" | "work.room.open" }>) => Promise<void>;
+  /** The owner window's stop, waiting-query withdrawal and compaction of an owner chat; the chat carries each out. */
+  private ownerSessions?: (root: string, request: Extract<ClientMessage, { type: "work.session.compact" | "work.session.stop" | "work.query.cancel" }>) => Promise<void>;
   public setOwnerSessionBridge(bridge: NonNullable<ControlCenterWindows["ownerSessions"]>): void { this.ownerSessions = bridge; }
-  /** Each conductor chat's primary session, called owners and reservations, read from the chats. */
-  public ownerMarks?: (root: string) => readonly ConductorOwnerMarks[];
-  /** Posts the owner marks to the project's work tab when they changed (or always, when forced). */
-  public ownersChanged(root: string, force = false): void { this.flowHost.ownersChanged(root, force); }
   /** Reads the owners' context again after one was compacted, so its header shows the new value at once. */
   public ownerContextChanged(root: string): void {
     const center = this.centers.get(centerKey(root, "flow"));
@@ -172,40 +162,6 @@ export class ControlCenterWindows implements vscode.Disposable {
   /** The recorded routing state of one message, kept across host restarts. */
   public recordedRoute(...args: Parameters<FlowRecordsHost["recordedRoute"]>): ReturnType<FlowRecordsHost["recordedRoute"]> { return this.flowHost.recordedRoute(...args); }
 
-  /** A session's label: its number (the plugin's, for a conductor chat), then the name the Human gave it in this window. */
-  public sessionLabel(root: string, chatId: string, agentId: string): string | undefined {
-    const identity = this.sessionIdentity(root, chatId, agentId);
-    return [identity?.number, identity?.role].filter(Boolean).join(" · ") || undefined;
-  }
-  public setOwnerSetPort(...args: Parameters<FlowRecordsHost["setOwnerSetPort"]>): void { this.flowHost.setOwnerSetPort(...args); }
-  /** Reads the project's owner set again (after another window or an owner command changed it). */
-  public refreshOwners(root: string): Promise<void> { return this.flowHost.owners.refresh(root); }
-  /** Numbers one owner session of a conductor chat before its first message is delivered (the plugin's next number). */
-  public numberOwner(root: string, chatId: string, agentId: string): Promise<string | undefined> { return this.flowHost.owners.numberOne(root, chatId, agentId); }
-  /** A session's fixed number and the role the Human assigned to it, as the session itself is told. */
-  public sessionIdentity(root: string, chatId: string, agentId: string): ReturnType<FlowRecordsHost["sessionIdentity"]> { return this.flowHost.sessionIdentity(root, chatId, agentId); }
-  /** The model and reasoning effort this owner session last started a run with, the one its header shows. */
-  public sessionModel(root: string, chatId: string, agentId: string): { readonly model?: string; readonly reasoningEffort?: string } | undefined {
-    return this.flowHost.flowStore(root).sessionModel(chatId, agentId);
-  }
-  public sessionClosed(root: string, chatId: string, agentId: string): boolean { return this.flowHost.sessionClosed(root, chatId, agentId); }
-  /** Closes or reopens an owner session through the plugin (Human 2026-11-10, message 79079e3b); false when it refuses. */
-  public setSessionClosed(root: string, chatId: string, agentId: string, closed: boolean): Promise<boolean> { return this.flowHost.setSessionClosed(root, chatId, agentId, closed); }
-  /** Numbers an owner the Human adds (Human 2026-11-13, b2566df0); the plugin refuses at the limit (`owner_limit_reached`). */
-  public addSession(root: string, chatId: string, agentId: string): Promise<string | undefined> { return this.flowHost.owners.add(root, chatId, agentId); }
-  /** Whether a message or run of this session was ever recorded; a session added with "+" has none until its first message. */
-  public sessionStarted(root: string, chatId: string, agentId: string): boolean { return this.flowHost.flowStore(root).sessionStarted(chatId, agentId); }
-  /** A conductor chat's numbered Main sessions with their roles, in number order, for that chat's session tabs. */
-  public sessionIdentities(root: string, chatId: string): ReturnType<FlowRecordsHost["sessionIdentities"]> { return this.flowHost.sessionIdentities(root, chatId); }
-  /** The owners the window shows (the plugin's `shown`, `hidden`, limit and "+" verdict). */
-  public sessionDisplay(root: string): ReturnType<FlowRecordsHost["sessionDisplay"]> { return this.flowHost.sessionDisplay(root); }
-  public sessionTarget(root: string, chatId: string): ReturnType<FlowRecordsHost["sessionTarget"]> { return this.flowHost.sessionTarget(root, chatId); }
-  /** Whether this open owner session is past the project's owner count ("숨긴 담당자"): the plugin's `hidden`, as last read. */
-  public sessionHidden(root: string, agentId: string): boolean { return this.flowHost.owners.hidden(root, agentId); }
-  /** Whether the plugin refuses another owner now (`canAddOwner`, the project's owner limit). */
-  public sessionsFull(root: string): boolean { return !this.flowHost.owners.display(root).canAdd; }
-  /** Told after a session's role is saved, so that chat's session tabs show it. */
-  public sessionsChanged?: (root: string, chatId: string) => void;
   public dismissPendingQuery(root: string, chatId: string, messageId: string): Promise<boolean> { return this.flowHost.dismissPendingQuery(root, chatId, messageId); }
   /** Keeps the flow screen's chat name in step with a renamed or fixed-name chat. */
   public renameFlowChat(...args: Parameters<FlowRecordsHost["renameFlowChat"]>): void { this.flowHost.renameFlowChat(...args); }
@@ -214,9 +170,6 @@ export class ControlCenterWindows implements vscode.Disposable {
    * chat list and the conductor designation when VS Code opens the folder under a new workspace identity.
    */
   public flowRecords(root: string): readonly ConversationFlow[] { return this.flowHost.flowStore(root).snapshot(); }
-  /** Shows the conductor chats the plugin demoted as soloist chats; returns the IDs whose flow record changed. */
-  public showDemotedConductors(...args: Parameters<FlowRecordsHost["showDemotedConductors"]>): ReturnType<FlowRecordsHost["showDemotedConductors"]> { return this.flowHost.showDemotedConductors(...args); }
-
   /** Forget this project's UI history after its runtime conversations have been explicitly deleted. */
   public async resetObservations(root: string, reopenWork = false): Promise<number> {
     const count = await this.flowHost.forget(root);
@@ -484,7 +437,7 @@ export class ControlCenterWindows implements vscode.Disposable {
   private async attach(root: string, panel: vscode.WebviewPanel, view: ControlCenterView, selection?: Selection): Promise<void> {
     // Each screen has its own tab icon, drawn in the editor's light and dark tab colours.
     const images = this.templates.localResourceRoots[0];
-    // The owners screen (view "flow") has the owner's icon; the conductor chat tab keeps the conductor figure of control-flow-*.svg.
+    // The owners screen (view "flow") has the owner's icon.
     const icon = view === "flow" ? "owners" : view;
     if (images) panel.iconPath = { light: vscode.Uri.joinPath(images, "images", `control-${icon}-light.svg`), dark: vscode.Uri.joinPath(images, "images", `control-${icon}-dark.svg`) };
     panel.webview.options = { enableScripts: true, localResourceRoots: [...this.templates.localResourceRoots] };
@@ -508,7 +461,7 @@ export class ControlCenterWindows implements vscode.Disposable {
       if (!center.closed && panel.visible) {
         center.forcePost = true;
         void this.refresh(root, center, true);
-        if (view === "flow") { void this.flowHost.settleFlows(root, center, true); void this.refreshOwners(root); }
+        if (view === "flow") void this.flowHost.settleFlows(root, center, true);
       }
       if (!center.closed && panel.active) void this.closeRestoredDuplicates(root, view).catch(error => log.warn("tabs.duplicate.close.failed", { error }));
     }));
@@ -517,12 +470,7 @@ export class ControlCenterWindows implements vscode.Disposable {
       if (tracking && !center.closed) { void this.requestTracking(root, center, tracking).catch(error => this.notice(center, error)); return; }
       const message = parseClientMessage(raw);
       if (!message || center.closed) return;
-      if (message.type === "work.session.reopen" && view === "flow") {
-        void this.setSessionClosed(root, message.chatId, message.agentId, false).catch(error => this.notice(center, error));
-        return;
-      }
-      if ((message.type === "work.session.add" || message.type === "work.session.close" || message.type === "work.session.reset" || message.type === "work.session.compact"
-        || message.type === "work.session.detach" || message.type === "work.session.stop" || message.type === "work.session.model" || message.type === "work.query.cancel" || message.type === "work.room.open") && view === "flow") {
+      if ((message.type === "work.session.compact" || message.type === "work.session.stop" || message.type === "work.query.cancel") && view === "flow") {
         void (this.ownerSessions?.(root, message) ?? Promise.reject(new Error(localize("requests.chatClosed")))).catch(error => this.notice(center, error));
         return;
       }
@@ -554,10 +502,8 @@ export class ControlCenterWindows implements vscode.Disposable {
         void (async () => {
           // The tab keeps its project in webview state so a restored tab reopens the same project.
           await this.prefs.orderWrite;
-          // The owner count is the project's one value the plugin records (unit E9); the window shows it.
-          const ownerCount = this.flowHost.owners.set(root)?.current()?.limit.count ?? undefined;
           await panel.webview.postMessage({ type: "control.center.project", projectRoot: root, view, tabOrder: this.prefs.displayOrder(root, TAB_ORDER_KEY),
-            ...(this.orderStore ? { flowSessionCount: ownerCount ?? this.orderStore.get<Record<string, number>>(OLD_OWNER_COUNT_KEY)?.[root], flowCollapsed: this.prefs.displayOrder(root, FLOW_COLLAPSED_KEY) } : {}) });
+            ...(this.orderStore ? { flowCollapsed: this.prefs.displayOrder(root, FLOW_COLLAPSED_KEY) } : {}) });
           if (center.workSelection) await panel.webview.postMessage({ type: "work.selection", ...center.workSelection });
           // Before the settings initialize, so a restored developer tab is already available.
           if (view === "home" && await isDeveloperWorkspace(root)) await panel.webview.postMessage({ type: "developer.tools", running: developerApplyRunning() });
@@ -570,7 +516,7 @@ export class ControlCenterWindows implements vscode.Disposable {
             const restored = tree && typeof tree === "object" ? parseClientMessage({ ...tree, type: "docs.tree.state" }) : undefined;
             if (restored?.type === "docs.tree.state") await panel.webview.postMessage(restored);
           }
-          if (view === "flow") { await this.refreshOwners(root); await this.flowHost.deliverFlows(root, center, true); void this.flowHost.settleFlows(root, center, true); }
+          if (view === "flow") { await this.flowHost.deliverFlows(root, center, true); void this.flowHost.settleFlows(root, center, true); }
           if (center.selection) await panel.webview.postMessage({ type: "control.center.selection", ...center.selection });
           await this.deliverLogSelection(center);
           await this.notesHost.deliverNotesSelection(center);
@@ -585,7 +531,7 @@ export class ControlCenterWindows implements vscode.Disposable {
         // A manual refresh, or a screen that could not apply a delta: the whole list again.
         center.tasks.reset();
         center.forcePost = true; void this.refresh(root, center, true);
-        if (view === "flow") { void this.refreshOwners(root).then(() => this.flowHost.deliverFlows(root, center, true)).then(() => this.flowHost.settleFlows(root, center, true)); }
+        if (view === "flow") { void this.flowHost.deliverFlows(root, center, true).then(() => this.flowHost.settleFlows(root, center, true)); }
       }
       else if (message.type.startsWith("control.home.")) void this.homeMessage(root, center, message as ControlHomeMessage).catch(error => this.notice(center, error));
       else if (message.type === "control.view.open") {
@@ -603,6 +549,13 @@ export class ControlCenterWindows implements vscode.Disposable {
         })().catch(error => this.notice(center, error));
       }
       else if (this.teamScreen.handles(message)) void this.teamScreen.handle(root, center, message);
+      else if (message.type === "artifact.call" && (message.op === "list" || message.op === "reveal")) void (async () => {
+        // The documents tab's artifact list (design-main-chat 33.9); the chat panels answer every other operation.
+        const { requestId, op } = message, asked = op === "list" ? "list" : "reveal";
+        const answer = await Promise.resolve(this.workers?.artifacts?.(root, asked, message.args)).then(data => ({ ok: true, ...(data ? { data } : {}) }),
+          error => ({ ok: false, error: error instanceof Error ? error.message : String(error) }));
+        if (!center.closed) await center.panel.webview.postMessage({ type: "artifact.reply", requestId, op, ...answer });
+      })();
       else if (this.documentRequests.handles(message)) void this.documentRequests.handle(root, message, reply => center.closed ? Promise.resolve() : center.panel.webview.postMessage(reply));
       else if (message.type === "image.tool.save" && view === "home") void (async () => {
         const reply = await saveConvertedImage(root, message.name, message.mediaType, message.data, message.size)
@@ -634,7 +587,6 @@ export class ControlCenterWindows implements vscode.Disposable {
       else if (message.type === "worker.visibility") void this.prefs.saveWorkerVisibility(root, center, message.agentId, message.hidden);
       else if (message.type === "worker.order") void this.prefs.saveDisplayOrder(root, center, message.order, "worker");
       else if (message.type === "control.tabs.order") void this.prefs.saveDisplayOrder(root, center, message.order, "tab");
-      else if (message.type === "control.flow.sessionLimit" && view === "flow") void this.flowHost.owners.saveLimit(root, message.count).catch(error => this.notice(center, error));
       else if (message.type === "control.flow.collapsed" && view === "flow") void this.prefs.saveFlowCollapsed(root, message.ids).catch(error => this.notice(center, error));
       else if (message.type === "docs.tree.state" && view === "docs") void this.prefs.saveDocumentTree(root, message).catch(error => this.notice(center, error));
     }));

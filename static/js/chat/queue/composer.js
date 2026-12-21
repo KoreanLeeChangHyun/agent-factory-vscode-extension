@@ -1,15 +1,15 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 /**
- * The composer's sending (migration unit E1, chat-queue): submit, the message editor's resend and a resend to the
- * session the Human picks. Each sent message enters `state.pendingRequests`, which `chat/pending-queue.js` shows until
- * the host confirms, rejects or starts it.
+ * The composer's sending (migration unit E1, chat-queue): submit, the message editor's resend and an `@이름` mention of
+ * another owner. Each sent message enters `state.pendingRequests`, which `chat/pending-queue.js` shows until the host
+ * confirms, rejects or starts it.
  */
 globalThis.AgentFactoryChat.composer = function (host) {
   "use strict";
 
   const {
     state, t, vscode, prompt, inputFeedback, chatBlockComments,
-    chatSessionTabs, chatSessionMentions, chatOwnerTarget, chatUserShell, chatInterview, chatWorkUnits, chatConductorUi, chatEvidence,
+    chatOwnerMentions, chatUserShell, chatInterview, chatWorkUnits, chatEvidence,
     chatAgentSettings, chatSecureInput, chatComposerInput,
     taskModeNames, enterAction, currentCapabilities, singleSettings, workIsolationActive, appendNotice, secureMessage,
     createId, saveComposerSettings, renderAll, resizePrompt, persist
@@ -64,96 +64,37 @@ globalThis.AgentFactoryChat.composer = function (host) {
     return false;
   }
 
-  function resendToSession(messageId, agentId) {
-    const original = state.timeline.find(item => item.type === "user" && item.id === messageId);
-    const text = original?.text || state.messageRoutes[messageId]?.request;
-    if (!text || original?.secureInput) { inputFeedback.textContent = t("sessionTabs.resendUnavailable"); inputFeedback.hidden = false; return false; }
-    if (prompt.value.trim() || state.attachments.length) { inputFeedback.textContent = t("sessionTabs.resendBusy"); inputFeedback.hidden = false; prompt.focus(); return false; }
-    // No tab chooses a session any more: the resend names its session for this one message.
-    prompt.value = text;
-    submit.resendTo = agentId;
-    try { submit(); } finally { submit.resendTo = undefined; }
-    return true;
-  }
-
   /**
-   * "#N" at the start of a conductor chat's message (사용자님 2026-12-05, messages 4d4c56fe and a37eb250): the plugin reads
-   * it and holds owner AN (or, for "#0", automatic assignment) as the chat's target; only then is the rest sent like any
-   * message, so it goes to that target. "#N" alone sends nothing. A refused number (no such owner, closed or hidden)
-   * leaves the target and the draft as they are and says why under the composer.
+   * A message naming exactly one other owner with "@이름" (사용자님 2026-12-20, answer "3") goes to that owner: the plugin
+   * records it in both owners' one-to-one conversation and queues it for that owner, whose chat answers it. This chat
+   * shows the sent mention when the host confirms it. Files go with attach and drag-and-drop only, and a mention carries
+   * none, so a draft with attachments is not sent as a mention.
    */
-  function holdTarget(action, workflow) {
-    if (chatOwnerTarget.pending() || !state.runtimeAvailable) return undefined;
-    const draft = prompt.value;
+  function sendMention(owner, text) {
+    if (state.attachments.length) { inputFeedback.textContent = t("ownerMentions.attachments"); inputFeedback.hidden = false; prompt.focus(); return false; }
+    const id = createId();
+    state.pendingMentions ??= {};
+    state.pendingMentions[id] = { to: owner.agentId, name: owner.name, text };
     inputFeedback.hidden = true;
-    chatOwnerTarget.request({ text: draft.trim() }).then(answer => {
-      if (answer.error) { inputFeedback.textContent = answer.error; inputFeedback.hidden = false; prompt.focus(); return; }
-      // The Human changed the draft while the plugin answered: the target is held, the new draft stays as written.
-      if (prompt.value !== draft) return;
-      const rest = answer.directive ? answer.body || "" : draft;
-      if (rest.trim() || state.attachments.length || chatBlockComments?.count()) {
-        prompt.value = rest;
-        submit.targetHeld = true;
-        try { submit(action, workflow); } finally { submit.targetHeld = false; }
-        return;
-      }
-      prompt.value = ""; state.draft = "";
-      resizePrompt(); persist(); renderAll();
-    });
-    return undefined;
+    vscode.postMessage({ type: "owner.mention", to: owner.agentId, text, messageId: id });
+    state.draft = "";
+    prompt.value = "";
+    resizePrompt(); persist(); renderAll();
+    return true;
   }
 
   function submit(action = "direct", workflow = "normal", asGoal = false, choiceAnswer = null, docsAudit = false, intentAnswer = undefined, interviewAnswer = undefined) {
     // "/clear", "/compact" … run in the chat instead of reaching the provider, as Claude Code runs them (design-main-chat 27.1).
-    if (choiceAnswer === null && !docsAudit && intentAnswer === undefined && !asGoal && !submit.fanout && !submit.resendTo
-      && chatComposerInput?.intercept?.(prompt.value)) return;
-    if (choiceAnswer === null && !docsAudit && intentAnswer === undefined && !asGoal && !submit.fanout && !submit.resendTo && !submit.targetHeld
-      && !chatSessionTabs.room?.() && chatOwnerTarget?.directive?.(prompt.value)) return holdTarget(action, workflow);
-    // The owners' room composer speaks to every owner (Human 2026-11-16: "공지는 필요 없고 전체 멘션이 필요한거라"): a
-    // message sent while the room is open is sent exactly as one typed with "@전체".
-    const mentionable = choiceAnswer === null && !docsAudit && intentAnswer === undefined && state.role === "main" && !submit.fanout && !asGoal;
-    if (mentionable && chatSessionTabs.room?.()) {
-      const text = prompt.value.trim();
-      if (!text) { prompt.focus(); return; }
-      if (!chatSessionMentions.everyoneTargets?.().length) { inputFeedback.textContent = t("sessionMentions.everyoneNone"); inputFeedback.hidden = false; prompt.focus(); return; }
-      if (!chatSessionMentions.everyone?.(text)) prompt.value = "@전체 " + text;
-    }
-    // Mentions as in a chat app (Human 2026-11-10, message 18de6733): several mentioned sessions each receive the
-    // message, posted in the owners' room so they answer together there. "@전체" mentions every open session that way,
-    // once each (Human 2026-11-16); a closed session receives nothing. submit.fanout names the session of the copy being sent.
+    if (choiceAnswer === null && !docsAudit && intentAnswer === undefined && !asGoal && chatComposerInput?.intercept?.(prompt.value)) return;
+    const mentionable = choiceAnswer === null && !docsAudit && intentAnswer === undefined && state.role === "main" && !asGoal;
     if (mentionable) {
-      const draft = prompt.value.trim();
-      const everyone = chatSessionMentions.everyone?.(draft) === true;
-      if (everyone && !chatSessionMentions.withoutEveryone?.(draft) && !state.attachments.length) {
-        inputFeedback.textContent = t("sessionMentions.everyoneEmpty"); inputFeedback.hidden = false; prompt.focus(); return;
-      }
-      const group = everyone ? chatSessionMentions.everyoneTargets?.() || [] : chatSessionMentions.targets?.(draft) || [];
-      if (everyone && !group.length) { inputFeedback.textContent = t("sessionMentions.everyoneNone"); inputFeedback.hidden = false; prompt.focus(); return; }
-      if ((everyone || group.length > 1) && state.capabilities && state.runtimeAvailable && !state.attachments.some(attachment => attachment.pending)) {
-        vscode.postMessage({ type: "owners.room.post", text: draft });
-        const attachments = state.attachments.slice();
-        // Every mentioned session receives the same shell results with its copy.
-        const shellResults = chatUserShell.takeShellResults();
-        let sent = false;
-        for (const session of group) {
-          submit.fanout = { agentId: session.agentId, numbers: group.map(item => item.number), shellResults, everyone };
-          state.attachments = attachments.slice(); prompt.value = draft;
-          try { sent = submit(action, workflow, asGoal) === true || sent; } finally { submit.fanout = undefined; }
-        }
-        if (sent) chatBlockComments?.clear();
-        return sent;
-      }
+      const draft = prompt.value.trim(), mentioned = chatOwnerMentions?.targets?.(draft) || [];
+      if (mentioned.length > 1) { inputFeedback.textContent = t("ownerMentions.one"); inputFeedback.hidden = false; prompt.focus(); return; }
+      if (mentioned.length === 1) return sendMention(mentioned[0], draft);
     }
-    if (!intentAnswer && action === "direct" && workflow === "normal" && !asGoal && !docsAudit) {
-      // An open interview takes the reply from any tab; only a mention of another session sends it elsewhere.
-      const mentioned = chatSessionMentions.target?.(prompt.value.trim());
-      const pendingIntent = chatInterview.pendingIntentAnswer();
-      // A copy of a group or "@전체" mention is that session's own message, never an interview answer. A target held with
-      // "#N" comes before an open interview of another owner (사용자님 2026-12-05): the message goes to the target.
-      const held = chatOwnerTarget?.current?.()?.agentId;
-      if (!submit.fanout && (!mentioned || mentioned === pendingIntent?.agentId) && (mentioned || !held || held === pendingIntent?.agentId)) intentAnswer = pendingIntent;
-    }
-    // Performer chats are for viewing: instructions go through the conductor. Answers to a performer's own question still pass.
+    // An open interview takes the reply.
+    if (!intentAnswer && action === "direct" && workflow === "normal" && !asGoal && !docsAudit) intentAnswer = chatInterview.pendingIntentAnswer();
+    // A helper's chat is for viewing: instructions go through its owner. Answers to a helper's own question still pass.
     if (state.role !== "main" && choiceAnswer === null) return;
     if (host.conversationClearing || (chatWorkUnits.conversationWorktree?.worktree?.workUnit && chatWorkUnits.conversationWorktree.worktree.phase === "merged")) return;
     if (!Object.hasOwn(taskModeNames(), action)) action = "direct";
@@ -184,18 +125,12 @@ globalThis.AgentFactoryChat.composer = function (host) {
       return;
     }
     const recovered = choiceAnswer === null && action === enterAction() && workflow === "normal" && !asGoal ? state.recoveredRequest : undefined;
-    // Only a plain conductor-mode message is routed by the conductor queue; other actions keep their Main route.
-    const conductorTarget = !docsAudit && action === "orchestrate" && !asGoal ? recovered?.conductorTarget || chatConductorUi.submissionTarget?.() : undefined;
-    const targetError = docsAudit ? "" : chatConductorUi.submissionError?.(conductorTarget);
-    if (targetError) { inputFeedback.textContent = targetError; inputFeedback.hidden = false; return; }
     if (!docsAudit && !recovered && workflow === "normal" && state.role === "main" && state.maestroMode) workflow = "maestro";
     // Shell-mode results go once with the next ordinary message (Human decision 2026-11-15); choice answers, document checks
     // and a recovered request carry none of their own. A result alone never reaches here: it is not composer content.
-    const shellResults = submit.fanout ? submit.fanout.shellResults || []
-      : choiceAnswer === null && !docsAudit && !recovered ? chatUserShell.takeShellResults() : [];
+    const shellResults = choiceAnswer === null && !docsAudit && !recovered ? chatUserShell.takeShellResults() : [];
     const message = {
       id: recovered?.id || createId(),
-      ...(conductorTarget ? { conductorTarget } : {}),
       text,
       attachments: (choiceAnswer === null ? state.attachments : []).map(function (attachment) {
         const { previewUri, pending, ...reference } = attachment;
@@ -216,28 +151,16 @@ globalThis.AgentFactoryChat.composer = function (host) {
         ...(docsAudit ? {} : chatComposerInput?.executionField?.() || {}),
         // Preserve an explicit selection so the host can reject an unavailable
         // provider instead of silently falling back to another model. A direct message in performer mode works with
-        // the performer (direct) settings; delegating actions keep the Conductor's. The values are fixed here, so a
-        // later settings change never reaches a queued or running request.
+        // the owner's (direct) settings. The values are fixed here, so a later settings change never reaches a queued or
+        // running request.
         model: chatAgentSettings.sessionAgentValue("model", singleSettings(action)) || undefined,
         reasoningEffort: chatAgentSettings.sessionSupports("reasoning", singleSettings(action)) ? chatAgentSettings.sessionAgentValue("reasoningEffort", singleSettings(action)) || undefined : undefined,
         fast: chatAgentSettings.sessionSupports("fast", singleSettings(action)) && chatAgentSettings.sessionAgentValue("fast", singleSettings(action)) === true,
         goal,
         ...(goal ? { goalObjective: text } : {}),
         // While a request runs, the message is independent (another session answers now) unless the Human chose to
-        // continue the running request. The choice applies to this one message. A conductor chat always goes through
-        // its distributor queue: marking it "current" sent "5번에 …" sent during A04's turn to A04 (Human report 2026-11-09).
-        ...(state.role === "main" && state.running && choiceAnswer === null && !intentAnswer && state.conductorChat !== true ? { conversationTarget: action === "direct" ? "current" : "new" } : {}),
-        // Where a message goes (Human 2026-11-15, "특정 담당자에게 보내는건 멘션기능 있으니"): a message mentioning exactly
-        // one session ("@A03") goes to it; else, while an interview is open, to the session conducting it, including a
-        // clicked option (Human 2026-11-11; 2026-11-15, message 99af754c); else the router chooses. A resend of an
-        // assigned message names its session.
-        ...(submit.fanout ? { sessionTarget: submit.fanout.agentId, ...(submit.fanout.numbers.length > 1 ? { mentionGroup: submit.fanout.numbers } : {}),
-          ...(submit.fanout.everyone ? { everyone: true } : {}) }
-          : state.role === "main" && submit.resendTo ? { sessionTarget: submit.resendTo }
-          : state.role === "main" && choiceAnswer === null && !intentAnswer && chatSessionMentions.target?.(userText)
-            ? { sessionTarget: chatSessionMentions.target?.(userText) }
-          : state.role === "main" && !intentAnswer && chatInterview.activeInterviewOwner?.()
-            ? { sessionTarget: chatInterview.activeInterviewOwner?.(), interviewTarget: true } : {})
+        // continue the running request. The choice applies to this one message.
+        ...(state.role === "main" && state.running && choiceAnswer === null && !intentAnswer ? { conversationTarget: action === "direct" ? "current" : "new" } : {})
       }
     };
     const submittedAttachments = (choiceAnswer === null ? state.attachments : []).map(function (attachment) {
@@ -254,7 +177,7 @@ globalThis.AgentFactoryChat.composer = function (host) {
       state.secureKeyReferences = [];
       state.attachments = [];
       if (!docsAudit) chatEvidence.clear();
-      if (comments && !submit.fanout) chatBlockComments.clear();
+      if (comments) chatBlockComments.clear();
       prompt.value = "";
     }
     host.followLatest = true;
@@ -268,5 +191,5 @@ globalThis.AgentFactoryChat.composer = function (host) {
     return true;
   }
 
-  return { submit, sendEditedMessage, openMessageEditor, regenerate, resendToSession };
+  return { submit, sendEditedMessage, openMessageEditor, regenerate };
 };

@@ -118,6 +118,7 @@
     container.append(toolbar, pane, sash, view);
     const experience = globalThis.AgentFactoryControlExperience?.({ list, view, vscode, t, nextId: () => ++sequence,
       sync: { back: () => switchMode?.("documents"), reconcile: () => reconcileSync(), run: () => startSync("sync") } });
+    const artifactMode = globalThis.AgentFactoryControlArtifacts?.({ view, vscode, t, language });
     let syncData, syncReadId, syncWriteId, syncWriteKind, syncOutcome, syncRefreshAgain = false, syncError = "";
     const syncTools = node("div", undefined, "docs-sync-tools"); syncTools.hidden = !experience;
     // The status chip opens the sync details: a state icon, the state and a chevron that turns while they are open.
@@ -147,14 +148,17 @@
     let switchMode;
     if (experience) {
       const modes = node("select"); modes.setAttribute("aria-label", t("experience.browse")); modes.dataset.experienceMode = "true";
-      for (const id of ["documents", "runs", "lessons"]) { const option = node("option", t("experience." + id)); option.value = id; modes.append(option); }
+      for (const id of ["documents", "runs", "lessons", ...(artifactMode ? ["artifacts"] : [])]) { const option = node("option", t("experience." + id)); option.value = id; modes.append(option); }
       toolbar.prepend(modes);
       const find = node("button", t("experience.search"), "maestro-button"); find.type = "button"; find.hidden = true;
       find.addEventListener("click", () => experience.search(search.value)); toolbar.append(find);
       switchMode = next => {
+        if (mode === "artifacts" && next !== "artifacts") artifactMode.deactivate();
         mode = next; modes.value = mode === "sync-status" ? "documents" : mode;
-        tabs.hidden = mode !== "documents"; find.hidden = mode === "documents" || mode === "sync-status";
-        search.hidden = mode === "sync-status";
+        // The artifact list brings its own search and filters and takes the whole tab.
+        tabs.hidden = mode !== "documents"; find.hidden = mode === "documents" || mode === "sync-status" || mode === "artifacts";
+        search.hidden = mode === "sync-status" || mode === "artifacts";
+        container.classList.toggle("docs-artifacts", mode === "artifacts");
         search.placeholder = t(mode === "documents" ? "docs.search" : "experience.search");
         search.setAttribute("aria-label", search.placeholder);
         syncStatus.setAttribute("aria-expanded", String(mode === "sync-status"));
@@ -162,7 +166,8 @@
         if (mode === "sync-status") {
           showSync();
           if (!syncData) refreshSync();
-        } else if (mode !== "documents") experience.activate(mode, search.value);
+        } else if (mode === "artifacts") { experience.deactivate(); artifactMode.activate(); }
+        else if (mode !== "documents") experience.activate(mode, search.value);
         else { experience.deactivate(); listPending = readPending = false; rendered = undefined; reload(); renderList(); if (!current) renderHome(); }
       };
       modes.addEventListener("change", () => switchMode(modes.value));
@@ -658,6 +663,7 @@
       receive(message) {
         if (receiveSync(message)) return;
         if (message.type === "experience.result") { experience?.receive(message); return; }
+        if (artifactMode?.receive(message)) return;
         if (message.type === "docs.changed" && visible) refreshSync();
         if (mode !== "documents" && message.type !== "control.docs.open") return;
         if (message.type === "control.docs.open") { if (mode !== "documents") switchMode("documents"); open(message);

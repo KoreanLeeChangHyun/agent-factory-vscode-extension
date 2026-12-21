@@ -24,14 +24,14 @@ async function until(read, what, tries = 200) {
 function fixture(options = {}) {
   const state = { running: false, posted: [], delivered: [], opened: [], bridge: undefined, sent: 0 };
   const host = {
-    async chats() { return [{ panelId: "debug-panel", title: "지휘자", open: false, tabs: state.debugTabs ?? 1 }, { panelId: "other", title: "Main Agent", agentId: "main-other", open: true, tabs: 1 }]; },
+    async chats() { return [{ panelId: "debug-panel", title: "디버그센터", open: false, tabs: state.debugTabs ?? 1 }, { panelId: "other", title: "Main Agent", agentId: "main-other", open: true, tabs: 1 }]; },
     async open(panelId) { state.opened.push(panelId); return panelId === "debug-panel"; },
     async post(panelId, message) {
       state.posted.push(message);
       const bridge = state.bridge;
       bridge.outbound(panelId, message); // the panel manager reports every post it makes
       const report = payload => bridge.report(panelId, { type: "debug.report", requestId: message.requestId, kind: message.type === "debug.input" ? "input" : message.type === "debug.capture.request" ? "capture" : "snapshot", payload });
-      if (message.type === "debug.capture.request") setTimeout(() => report({ html: "<!DOCTYPE html>\n<html><body>지휘자</body></html>",
+      if (message.type === "debug.capture.request") setTimeout(() => report({ html: "<!DOCTYPE html>\n<html><body>디버그센터</body></html>",
         clicks: message.clicks.map(selector => ({ selector, found: true })), viewport: { width: 400, height: 700, deviceScaleFactor: 2 }, scroll: { x: 0, y: 0 } }), 10);
       if (message.type === "debug.snapshot.request") setTimeout(() => report({ timeline: [{ type: "user", id: "m1" }, { type: "assistant", id: "output-run-1" }] }), 10);
       if (message.type === "debug.input") {
@@ -93,8 +93,8 @@ test("a send request drives the chat composer, traces both directions and settle
   t.after(() => bridge.dispose());
   await bridge.start();
   const heartbeat = JSON.parse(await readFile(join(directory, "bridge.json"), "utf8"));
-  assert.equal(heartbeat.defaultChat, "지휘자");
-  assert.deepEqual(heartbeat.chats.map(chat => chat.title), ["지휘자", "Main Agent"]);
+  assert.equal(heartbeat.defaultChat, "디버그센터");
+  assert.deepEqual(heartbeat.chats.map(chat => chat.title), ["디버그센터", "Main Agent"]);
   await writeFile(join(directory, "requests", "t1.json"), JSON.stringify({ schemaVersion: 1, id: "t1", action: "send", messages: ["첫 번째", "두 번째"], gapMs: 20 }));
   const result = await until(async () => { const value = JSON.parse(await readFile(join(directory, "results", "t1.json"), "utf8")); return value.status !== "running" && value; }, "settled result");
   assert.equal(result.status, "settled");
@@ -163,13 +163,13 @@ test("clear, snapshot, status, unknown chats and invalid requests produce explic
   assert.deepEqual((await result("stat")).chats.map(chat => chat.panelId), ["debug-panel", "other"]);
   const missing = await result("missing");
   assert.equal(missing.status, "failed");
-  assert.match(missing.error, /No chat titled.*Chats: 지휘자, Main Agent/);
+  assert.match(missing.error, /No chat titled.*Chats: 디버그센터, Main Agent/);
   assert.match((await result("broken")).error, /Invalid request/);
 });
 
 test("requests and webview reports are validated strictly", () => {
   assert.deepEqual(parseRequest({ schemaVersion: 1, id: "a.b-1", action: "send", messages: ["x"] }),
-    { id: "a.b-1", action: "send", chat: "지휘자", messages: ["x"], gapMs: 300 });
+    { id: "a.b-1", action: "send", chat: "디버그센터", messages: ["x"], gapMs: 300 });
   for (const invalid of [null, [], { schemaVersion: 2, id: "a", action: "status" }, { schemaVersion: 1, id: "../x", action: "status" },
     { schemaVersion: 1, id: "a", action: "delete" }, { schemaVersion: 1, id: "a", action: "send", messages: [] },
     { schemaVersion: 1, id: "a", action: "send", messages: [" "] }, { schemaVersion: 1, id: "a", action: "send", messages: ["x"], gapMs: -1 },
@@ -178,7 +178,7 @@ test("requests and webview reports are validated strictly", () => {
     assert.throws(() => parseRequest(invalid));
   }
   assert.deepEqual(parseRequest({ schemaVersion: 1, id: "a", action: "capture", clicks: ["#model-button"], keep: true }),
-    { id: "a", action: "capture", chat: "지휘자", messages: [], gapMs: 300, clicks: ["#model-button"], keep: true });
+    { id: "a", action: "capture", chat: "디버그센터", messages: [], gapMs: 300, clicks: ["#model-button"], keep: true });
   const report = { type: "debug.report", requestId: "t1#input#0", kind: "input", payload: { messageId: "m1" } };
   assert.deepEqual(parseClientMessage(report), report);
   assert.deepEqual(parseClientMessage({ ...report, kind: "capture" }), { ...report, kind: "capture" });
@@ -188,7 +188,7 @@ test("requests and webview reports are validated strictly", () => {
 });
 
 test("a request that leaves its chat in two tabs fails, and a reload is not checked before the restart", async t => {
-  // Human report 2026-10-18: restarts left a restored "지휘자" tab beside a newly opened one.
+  // Human report 2026-10-18: restarts left a restored "디버그센터" tab beside a newly opened one.
   const directory = await mkdtemp(join(tmpdir(), "af-debug-bridge-"));
   t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const { state, host } = fixture();
@@ -204,9 +204,9 @@ test("a request that leaves its chat in two tabs fails, and a reload is not chec
   const result = id => until(async () => { const value = JSON.parse(await readFile(join(directory, "results", `${id}.json`), "utf8")); return value.status !== "running" && value; }, id);
   const duplicate = await result("dup");
   assert.equal(duplicate.status, "failed");
-  assert.equal(duplicate.error, 'Duplicate tabs: 2 tabs show "지휘자"');
+  assert.equal(duplicate.error, 'Duplicate tabs: 2 tabs show "디버그센터"');
   assert.equal(duplicate.snapshot.timeline.length, 2, "the capture is kept for diagnosis");
-  assert.match((await result("all")).error, /Duplicate tabs: 2 tabs show "지휘자"/);
+  assert.match((await result("all")).error, /Duplicate tabs: 2 tabs show "디버그센터"/);
   assert.equal((await result("restart")).status, "settled");
   await until(async () => reloads === 1, "reload");
 });
@@ -226,7 +226,7 @@ test("a capture writes the chat's serialized document beside the trace and repor
   assert.equal(request.restore, true, "clicks are undone unless the request keeps them");
   assert.equal(result.capture.html, join(directory, "traces", "shot.capture.html"));
   assert.deepEqual({ ...result.capture.viewport }, { width: 400, height: 700, deviceScaleFactor: 2 });
-  assert.match(await readFile(result.capture.html, "utf8"), /<body>지휘자<\/body>/);
+  assert.match(await readFile(result.capture.html, "utf8"), /<body>디버그센터<\/body>/);
   const trace = await readFile(result.trace, "utf8");
   assert.doesNotMatch(trace, /<body>/, "the trace keeps the document's size, not the document");
 });

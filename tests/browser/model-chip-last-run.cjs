@@ -33,7 +33,7 @@ exports.checkModelChipLastRun = async function (page) {
   // A chosen model is shown as chosen, with no last-run note.
   await emit({ type: 'models.list', models: ['gpt-5.6-sol', 'claude-opus-5-5'] });
   await button.click();
-  const main = page.locator('#model-menu .agent-model-row[data-agent-role="main"]');
+  const main = page.locator('#model-menu .agent-model-row[data-agent-role="direct"]');
   await main.locator('button[data-field="model"]').click();
   await main.locator('.model-picker-option[data-value="gpt-5.6-sol"]').click();
   await page.keyboard.press('Escape');

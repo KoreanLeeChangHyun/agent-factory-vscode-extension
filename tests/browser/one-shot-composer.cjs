@@ -14,8 +14,8 @@ async function checkOneShotComposer(page) {
   assert.match(await page.locator('#input-feedback').innerText(), /target and desired result/);
   assert.equal(await page.locator('#prompt').inputValue(), '   ');
   await page.locator('#model-button').click();
-  // One model picker per role: Main, expert, worker and verifier.
-  assert.deepEqual(await page.locator('#model-menu button[data-field="model"]').evaluateAll(els => els.map(el => el.dataset.role)), ['router', 'main', 'explore', 'workLight', 'work', 'scribe', 'designer', 'verification']);
+  // One model picker: the owner's own; helper models live in the settings (사용자님 2026-12-20).
+  assert.deepEqual(await page.locator('#model-menu button[data-field="model"]').evaluateAll(els => els.map(el => el.dataset.role)), ['direct']);
   await page.keyboard.press('Escape');
   // Each former menu request is a built-in shortcut: choosing it only fills the draft, and the explicit send keeps
   // the ordinary route with no workflow, Goal or route change of its own.

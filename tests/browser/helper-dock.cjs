@@ -336,16 +336,29 @@ exports.checkHelperDockActions = async function (page) {
   assert.deepEqual(await sent('workflow.answer'), [{ type: 'workflow.answer', workAgentId: 'helper-6', loopId: 'loop-6', decisionId: 'decision-6', questionHash: 'hash-6', answer: 'Use main.' }]);
   assert.equal(await detail.locator('.helper-answer-send').isDisabled(), true, 'A sent answer is not sent twice');
 
-  // L17: a failure the plugin lets restart has a restart button; its actions are the common buttons.
+  // L17: a failure the plugin lets restart has a restart button; its actions are the common icon buttons, in one row at the
+  // end of the state line beside the state and time (helper screen D), each named in its tip.
   await open('helper:loop-5');
-  const restart = detail.locator('.helper-detail-actions .helper-restart');
+  const restart = detail.locator('.helper-detail-state .helper-detail-tools .helper-restart');
   assert.equal(await restart.count(), 1);
-  assert.match(await restart.getAttribute('class'), /af-button/);
+  assert.match(await restart.getAttribute('class'), /af-icon-button/);
+  assert.match(await restart.getAttribute('title'), /Restart$/);
   await restart.click();
   assert.deepEqual(await sent('workflow.restart'), [{ type: 'workflow.restart', workAgentId: 'helper-5', loopId: 'loop-5' }]);
   assert.equal(await restart.isDisabled(), true, 'A restart in flight is not sent twice');
   await open('helper:loop-3');
-  assert.match(await detail.locator('.helper-detail-actions .task-flow-stop').getAttribute('class'), /af-button/);
+  assert.match(await detail.locator('.helper-detail-tools .task-flow-stop').getAttribute('class'), /af-icon-button/);
+  assert.deepEqual(await detail.locator('.helper-detail-tools .af-icon-button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label').replace(/^.* · /, ''))),
+    ['Request', 'View logs', 'Open chat', 'Stop'], 'Its documents and sessions, then stop, as one row of icons');
+  assert.equal(await detail.locator('.helper-links, .helper-detail-link').count(), 0, 'No second row of text buttons');
+  const toolRow = await detail.evaluate(panel => {
+    const box = node => node.getBoundingClientRect(), state = panel.querySelector('.helper-detail-state'), tools = panel.querySelector('.helper-detail-tools');
+    return { state: box(panel.querySelector('.helper-detail-label')).top, time: box(state.querySelector('.helper-detail-time')).top, tools: box(tools).top,
+      toolsHeight: box(tools).height, buttons: [...tools.querySelectorAll('.af-icon-button')].map(node => box(node).top) };
+  });
+  assert.ok(Math.abs(toolRow.state - toolRow.time) < 4 && toolRow.toolsHeight < 40 && new Set(toolRow.buttons.map(Math.round)).size === 1, 'state, time and tools share one line ' + JSON.stringify(toolRow));
+  await detail.locator('.helper-detail-tool[data-link="logs"]').click();
+  assert.deepEqual((await sent('control.logs.open')).at(-1), { type: 'control.logs.open', agentId: 'helper-3', runId: 'run-3' });
   assert.equal(await detail.locator('.helper-restart').count(), 0, 'Only a failure restarts');
   // Recent steps (helper UI 2026-12-06): oldest first above what it says now, one line each with a state mark and the
   // time the host saw it; the newest one at work turns; nothing folds.
@@ -379,7 +392,7 @@ exports.checkHelperDockActions = async function (page) {
   await list();
   assert.equal(await changed.nth(0).locator('.helper-change-lines').textContent(), '+12−3', 'A refresh keeps the counts');
   assert.equal((await sent('helper.changes.request')).length, 1, 'and asks no more');
-  assert.match(await detail.locator('.helper-detail-actions .task-flow-dismiss').getAttribute('class'), /af-button/);
+  assert.match(await detail.locator('.helper-detail-tools .task-flow-dismiss').getAttribute('class'), /af-icon-button/);
 
   // L15: in high contrast the selected row has an outline and the spinner keeps its contrast colours.
   await page.locator('#helper-dock-back').click();
@@ -409,11 +422,11 @@ exports.checkHelperDockActions = async function (page) {
   assert.equal(await rows.count(), 6);
 
   // Quick actions (helper UI 2026-12-06): a row pointed at or focused shows one icon button for what its state asks next —
-  // answer a question, restart a failure the plugin allows, stop one at work, show an ended one's result. Tab reaches the
-  // focused row's button; each is named for the helper and the action.
+  // answer a question, restart a failure the plugin allows, stop one at work, review an ended one's changed files (helper
+  // screen B) or else show its result. Tab reaches the focused row's button; each is named for the helper and the action.
   const items = page.locator('#helper-dock-list .helper-dock-item');
   assert.deepEqual(await items.evaluateAll(nodes => nodes.map(node => node.querySelector('.helper-quick')?.dataset.quick || '')),
-    ['stop', 'stop', 'answer', 'restart', 'result', 'result']);
+    ['stop', 'stop', 'answer', 'restart', 'changes', 'result']);
   const quick = index => items.nth(index).locator('.helper-quick');
   const opacity = index => quick(index).evaluate(node => getComputedStyle(node).opacity);
   await page.mouse.move(0, 0);

@@ -6,7 +6,7 @@ globalThis.AgentFactoryChat.runMessages = function (host) {
 
   const {
     chatAgents, chatAgentSettings, chatBot, chatComposer, chatDesktopBot, chatOutputPresenter, chatPendingQueue,
-    chatPromptShortcuts, chatRequestTracker, chatScrollFollow, chatSessionTabs, chatStatusBar, chatTaskFlow,
+    chatPromptShortcuts, chatRequestTracker, chatScrollFollow, chatStatusBar, chatTaskFlow,
     chatTimeline, chatWorkUnits, createId, currentCapabilities, factoryBot, modelMenu, persist, prompt,
     renderRunStatus, resizePrompt, safeCount, safeCountOrUndefined, safePercentOrUndefined, safeResetsAtOrUndefined,
     settingOptions, startDocsAudit, state, t, uiLocale, updateConversationClearControl, updateRunControls,
@@ -59,7 +59,17 @@ globalThis.AgentFactoryChat.runMessages = function (host) {
     persist(false);
   }
 
+  // Tokens and cost by answer, helper and conversation (design-main-chat 32.4); kept until the next record, not saved.
+  function receiveUsage(message) {
+    if (message.agentId !== state.agentId) return;
+    state.conversationUsage = { agentId: message.agentId, conversationId: message.conversationId, answers: message.answers || {},
+      helpers: message.helpers || {}, total: message.total };
+    chatTimeline.scheduleTimelineRender();
+    chatStatusBar.renderStatusBar();
+  }
+
   function receive(message) {
+    if (message.type === "usage.conversation") { receiveUsage(message); return; }
     switch (message.type) {
       case "chat.output":
       case "chat.output.append":
@@ -242,9 +252,7 @@ globalThis.AgentFactoryChat.runMessages = function (host) {
         const draft = prompt.value;
         let reason;
         if ((state.attachments || []).length) reason = "The composer has attachments; remove them before a bridge test";
-        // A bridge test never mentions every owner by accident: the open owners' room sends the composer's message as
-        // "@전체" (once turning test messages into room posts, 2026-11-10). The tester closes the room first.
-        else if (chatSessionTabs.room?.()) reason = "The owners' room is open; go back to the conversation before a bridge test";
+        else if (state.readOnly === true) reason = "This chat is read-only history";
         else {
           prompt.value = message.text;
           if (chatComposer.submit() !== true) { reason = "The composer did not submit the message"; prompt.value = draft; }
@@ -263,7 +271,7 @@ globalThis.AgentFactoryChat.runMessages = function (host) {
       case "debug.snapshot.request":
         vscode.postMessage({ type: "debug.report", requestId: message.requestId, kind: "snapshot", payload: {
           hidden: document.hidden, running: state.running, queueCount: state.queueCount, agentId: state.agentId,
-          composer: { model: state.model, reasoning: state.reasoning, orchestrateMode: state.orchestrateMode, draft: prompt.value,
+          composer: { model: state.model, reasoning: state.reasoning, draft: prompt.value,
             // The chat's real role settings and model list, so a settings screen can be re-rendered from them.
             fastMode: state.fastMode, agentModels: state.agentModels, agentFastModes: state.agentFastModes, models: settingOptions.model.filter(Boolean),
             capabilities: state.capabilities, sessionProvider: currentCapabilities().sessionProvider, locale: uiLocale() },

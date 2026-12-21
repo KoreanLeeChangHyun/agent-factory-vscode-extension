@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { artifactDirectory } = require('../support/artifact-output.cjs');
+const { ownerChats } = require('../support/owner-chats.cjs');
 
 // Work tab: each conductor session lists only the Human's own queries (Human request 2026-11-08, message 065af401)
 // in the work tree design with its guides and state colours (message c235c0e3).
@@ -22,7 +23,7 @@ async function checkWorkQueries(page) {
   // Fixed session numbers name and order the sessions (Human request 2026-11-08, message 1082973c).
   ui.sessionNumbers = { 'main-ui': 'A02' }; docs.sessionNumbers = { 'main-docs': 'A01' };
   const solo = { chatId: 'chat-solo', title: '단독 세션', sessionRole: 'soloist', routes: [{ messageId: 'solo-m', producer: 'host', revision: 1, request: '단독자 질의', agentId: 'main-solo', status: 'completed' }], outputs: [] };
-  await emit({ type: 'control.flow.snapshot', chats: [ui, docs, solo] });
+  await emit({ type: 'control.flow.snapshot', chats: ownerChats([ui, docs, solo]) });
   // A02's helper, named after its owner from the host's numbering (Human 2026-11-10, proposal "보조자 호출 표시").
   await emit({ type: 'project.tasks', modelAliases: { 'gpt-6-astra': '6-astra', 'claude-opus-5-5': 'opus-5.5', 'claude-sonnet-5-5': 'sonnet-5.5' }, helperNumbers: { 'main-ui': { 'worker-a': 1 } },
     entries: [{ id: 'wf', mainAgentId: 'main-ui', status: 'active', tasks: [{ id: 't1', title: '수행자 작업', workStatus: 'running',
@@ -40,14 +41,16 @@ async function checkWorkQueries(page) {
     }).map(row => row.querySelector('.work-query-title').textContent) })));
   assert.deepEqual(await sessions(), [
     { name: 'A01', count: '질의 2', queries: ['문서 질의 1', '문서 질의 2'] },
-    { name: 'A02', count: '질의 7', queries: ['화면 질의 3', '화면 질의 4', '화면 질의 5', '화면 질의 6', '화면 질의 7'] }
-  ], 'Numbered conductor sessions in number order with only their latest Human queries; no report rows');
-  // The owner tab lists owners only: a single chat's session (S001, …) is not shown (사용자님 2026-12-05, message 7e505fb8).
-  assert.equal(await tree.locator('.work-session-name').evaluateAll(items => items.filter(item => /^S\d+$|단독 세션/.test(item.textContent)).length), 0,
-    'No single session or S number in the owner tab');
-  assert.equal(await page.locator('.work-tree').getByText('단독자 질의').count(), 0, 'A single chat\'s query is not listed in the owner tab');
+    { name: 'A02', count: '질의 7', queries: ['화면 질의 3', '화면 질의 4', '화면 질의 5', '화면 질의 6', '화면 질의 7'] },
+    { name: '단독 세션', count: '질의 1', queries: ['단독자 질의'] }
+  ], 'Owner chats, numbered ones first in number order, with only their latest Human queries; no report rows');
+  // Every chat is an owner now (사용자님 2026-12-20, message 435c57af), so a chat recorded as a single is listed too; a
+  // former conductor chat's sessions are history read in that chat and are not listed.
+  await emit({ type: 'control.flow.snapshot', chats: [...ownerChats([ui, docs, solo]), { chatId: 'chat-old-conductor', title: '지휘자', sessionRole: 'conductor',
+    sessionNumbers: { 'main-old': 'A09' }, routes: [{ messageId: 'old-m', producer: 'host', revision: 1, request: '옛 지휘자 질의', agentId: 'main-old', status: 'completed' }], outputs: [] }] });
+  assert.equal(await page.locator('.work-tree').getByText('옛 지휘자 질의').count(), 0, 'A former conductor chat\'s query is not listed in the owner tab');
   // The owners' own layout below is read without the soloist chat (snapshots merge, so the chat is left out explicitly).
-  await emit({ type: 'control.flow.snapshot', chats: [ui, docs] });
+  await emit({ type: 'control.flow.snapshot', chats: ownerChats([ui, docs]) });
   await page.waitForFunction(() => document.querySelectorAll('.work-tree [data-kind="conductor"]').length === 2);
   assert.equal(await page.locator('.work-pending, .work-status-footer, .work-label-editor, .work-reviewed, .work-menu, [data-kind="performer"], [data-kind="performer-group"], .work-row-more, .work-query-performers, .work-query-doc').count(), 0, 'Removed work tab features stay removed');
   const toolbar = page.locator('.flow-toolbar');
@@ -65,12 +68,12 @@ async function checkWorkQueries(page) {
   await toolbar.locator('[data-flow-focus="session-question-limit"]').fill('5');
   const emptyDocs = { ...docs, routes: [], outputs: [] };
   // Snapshots merge message history; remove this fixture chat before recreating it empty.
-  await emit({ type: 'control.flow.snapshot', chats: [ui] });
-  await emit({ type: 'control.flow.snapshot', chats: [ui, emptyDocs] });
+  await emit({ type: 'control.flow.snapshot', chats: ownerChats([ui]) });
+  await emit({ type: 'control.flow.snapshot', chats: ownerChats([ui, emptyDocs]) });
   assert.deepEqual((await sessions())[0].queries, []);
   assert.equal(await sessionSpacing(), ownerBox(0), 'An empty owner without helpers shows only its header and activity line');
   assert.equal(await tree.locator('[data-kind="conductor"]').first().locator('xpath=..').locator('.work-activity-text').textContent(), '', 'An owner with nothing open shows nothing (Human 2026-11-25, message 5f3279ce)');
-  await emit({ type: 'control.flow.snapshot', chats: [ui, docs] });
+  await emit({ type: 'control.flow.snapshot', chats: ownerChats([ui, docs]) });
   assert.equal(await sessionSpacing(), ownerBox(2), 'Receiving queries adds their lines');
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity));
   const design = await page.evaluate(() => {
@@ -188,7 +191,7 @@ async function checkWorkQueries(page) {
   assert.equal(await roleInput.getAttribute('aria-invalid'), 'true', 'A failed save keeps the typed role for another try');
   assert.equal(await roleInput.inputValue(), '문서 관리');
   docs.sessionLabels = { 'main-docs': '문서 관리' };
-  await emit({ type: 'control.flow.snapshot', chats: [ui, docs] });
+  await emit({ type: 'control.flow.snapshot', chats: ownerChats([ui, docs]) });
   await roleInput.press('Enter');
   await emit({ type: 'work.session.label.result', chatId: 'chat-docs', agentId: 'main-docs', label: '문서 관리' });
   assert.equal(await firstSession.locator('.work-session-role').textContent(), '문서 관리');
@@ -235,11 +238,11 @@ async function checkWorkQueries(page) {
   await page.waitForFunction(() => document.querySelectorAll('.work-owner-scroll')[1]?.scrollTop === 0);
   assert.deepEqual((await sessions())[1].queries, ['화면 질의 1', '화면 질의 2'], 'The wheel reaches the oldest queries inside the owner');
   assert.deepEqual((await sessions())[0].queries, ['문서 질의 1', '문서 질의 2'], 'Another owner keeps its own place');
-  await emit({ type: 'control.flow.snapshot', chats: [ui, docs] });
+  await emit({ type: 'control.flow.snapshot', chats: ownerChats([ui, docs]) });
   assert.equal((await areaState()).top, 0, 'A repaint leaves the reader at the older queries');
   const more = conductor('chat-ui', '화면 작업', 'main-ui', Array.from({ length: 8 }, (_, index) => '화면 질의 ' + (index + 1)));
   more.sessionNumbers = ui.sessionNumbers;
-  await emit({ type: 'control.flow.snapshot', chats: [more, docs] });
+  await emit({ type: 'control.flow.snapshot', chats: ownerChats([more, docs]) });
   assert.equal((await sessions())[1].count, '질의 8');
   assert.deepEqual((await sessions())[1].queries, ['화면 질의 1', '화면 질의 2'], 'A new query does not take the place of a reader at older queries');
   await page.mouse.wheel(0, 1000);
@@ -247,7 +250,7 @@ async function checkWorkQueries(page) {
   assert.deepEqual((await sessions())[1].queries, ['화면 질의 7', '화면 질의 8'], 'The wheel comes back to the newest queries');
   const next = conductor('chat-ui', '화면 작업', 'main-ui', Array.from({ length: 9 }, (_, index) => '화면 질의 ' + (index + 1)));
   next.sessionNumbers = ui.sessionNumbers;
-  await emit({ type: 'control.flow.snapshot', chats: [next, docs] });
+  await emit({ type: 'control.flow.snapshot', chats: ownerChats([next, docs]) });
   assert.deepEqual((await sessions())[1].queries, ['화면 질의 8', '화면 질의 9'], 'At the newest queries the owner follows a new one');
   // The keyboard walks every query line; focus brings an older one into view.
   const uiRows = uiArea.locator('[data-kind="request"]');
@@ -260,8 +263,8 @@ async function checkWorkQueries(page) {
   assert.equal((await sessions())[1].queries.at(-1), '화면 질의 9', 'The focused newest query is in view');
   await page.screenshot({ path: path.join(out, 'work-queries-scroll.png') });
   // Back to the seven-query fixture the rest of this check uses.
-  await emit({ type: 'control.flow.snapshot', chats: [docs] });
-  await emit({ type: 'control.flow.snapshot', chats: [ui, docs] });
+  await emit({ type: 'control.flow.snapshot', chats: ownerChats([docs]) });
+  await emit({ type: 'control.flow.snapshot', chats: ownerChats([ui, docs]) });
   assert.deepEqual((await sessions())[1].queries, ['화면 질의 6', '화면 질의 7'], 'A reopened owner shows its newest queries');
   const session = tree.locator('[data-kind="conductor"]').first();
   await session.focus(); await session.press('ArrowLeft');
@@ -285,32 +288,11 @@ async function checkWorkQueries(page) {
   assert.equal(await tree.locator('[data-kind="room"], [data-kind="room-entry"]').count(), 0, 'The work tab lists sessions and queries only');
   assert.equal(await page.evaluate(() => window.sentMessages.some(message => message.type === 'team.room.request' && message.room === 'owners-main-ui')), false, 'The work tab reads no room');
 
-  // A closed session leaves the sessions; the owner bar's "닫은 담당자 N" opens the closed list right under the bar, where it
-  // can be reopened (messages 79079e3b; Human 2026-11-15: the chat's session tab features moved to the owner window).
-  await emit({ type: 'control.flow.snapshot', chats: [ui, { ...docs, closedSessions: { 'main-docs': at(50) } }] });
-  const bar = page.locator('.work-owner-bar');
-  const closedToggle = bar.locator('[data-owner-action="group:closed"]');
-  await closedToggle.waitFor();
+  // A closed session leaves the sessions (closing and reopening owners went with the conductor, 사용자님 2026-12-20).
+  await emit({ type: 'control.flow.snapshot', chats: ownerChats([ui, { ...docs, closedSessions: { 'main-docs': at(50) } }]) });
+  await page.waitForFunction(() => document.querySelectorAll('.work-tree [data-kind="conductor"]').length === 1);
   assert.deepEqual((await sessions()).map(item => item.name), ['A02'], 'A closed session leaves the sessions');
-  assert.equal(await closedToggle.locator('.work-owner-label').textContent(), '닫은 담당자');
-  assert.equal(await closedToggle.locator('.work-owner-count').textContent(), '1');
-  assert.equal(await closedToggle.getAttribute('aria-expanded'), 'false', 'The closed list starts folded');
-  assert.equal(await tree.locator('[data-kind="closed-session"]').count(), 0);
-  assert.equal(await tree.locator('[data-kind="closed"]').count(), 0, 'No group header row: the bar names the list');
-  await closedToggle.click();
-  const closedRow = tree.locator('[data-kind="closed-session"]');
-  await closedRow.waitFor();
-  assert.equal(await closedToggle.getAttribute('aria-expanded'), 'true');
-  assert.equal(await closedToggle.getAttribute('aria-controls'), 'work-owner-group-closed');
-  assert.match(await closedRow.locator('.work-closed-name').textContent(), /^A01/);
-  assert.ok(await page.evaluate(() => { const list = document.getElementById('work-owner-group-closed'), owner = document.querySelector('.work-tree [data-kind="conductor"]');
-    return Boolean(list && owner && (list.compareDocumentPosition(owner) & Node.DOCUMENT_POSITION_FOLLOWING)); }), 'The opened list sits above the owners, under the bar');
-  await page.screenshot({ path: path.join(out, 'work-queries-closed.png') });
-  await closedRow.getByRole('button', { name: 'A01 다시 열기', exact: true }).click();
-  const reopened = await page.evaluate(() => window.sentMessages.filter(message => message.type === 'work.session.reopen'));
-  assert.deepEqual(reopened.map(message => [message.chatId, message.agentId]), [['chat-docs', 'main-docs']]);
-  await closedToggle.click();
-  assert.equal(await tree.locator('[data-kind="closed-session"]').count(), 0, 'The toggle folds the list again');
+  assert.equal(await page.locator('.work-owner-bar [data-owner-action="group:closed"]').count(), 0, 'No closed-owner list');
 
   // The current activity line (Human 2026-11-13, proposal "현재 활동 한 줄"): one line under the query lines, "state ·
   // recorded activity", a question for the Human and a failure first, an ellipsis for a long sentence, the whole sentence
@@ -322,14 +304,14 @@ async function checkWorkQueries(page) {
   await toolbar.locator('[data-flow-focus="session-question-limit"]').fill('5');
   const others = [ui, { ...docs, closedSessions: { 'main-docs': at(50) } }];
   // Snapshots merge message history, so a changed fixture chat is removed before it comes back.
-  const replace = async chat => { await emit({ type: 'control.flow.snapshot', chats: others }); await emit({ type: 'control.flow.snapshot', chats: [...others, chat] }); };
+  const replace = async chat => { await emit({ type: 'control.flow.snapshot', chats: ownerChats(others) }); await emit({ type: 'control.flow.snapshot', chats: ownerChats([...others, chat]) }); };
   const activityLine = number => tree.locator('.work-owner', { has: page.locator('.work-session-name', { hasText: number }) }).locator('[data-kind="activity"]');
   // What the owner is doing; the time and counts after it are checked on their own.
   const activityText = number => activityLine(number).locator('.work-activity-text').evaluate(text => [...text.childNodes].filter(node => !node.classList?.contains('work-activity-extras')).map(node => node.textContent).join(''));
   const activityExtras = number => activityLine(number).locator('.work-activity-extras').evaluateAll(nodes => nodes.map(node => node.textContent).join(''));
-  await emit({ type: 'control.flow.snapshot', chats: [...others, owner('chat-act', 'main-act', 'A03', [
+  await emit({ type: 'control.flow.snapshot', chats: ownerChats([...others, owner('chat-act', 'main-act', 'A03', [
     { request: '설계 질의', status: 'needs-human-decision', commentary: '설계안 두 가지 중 하나를 골라 주세요' },
-    { request: '구현 질의', status: 'running', activity: { text: '담당자 영역 높이를 조정하고 있습니다' } }])] });
+    { request: '구현 질의', status: 'running', activity: { text: '담당자 영역 높이를 조정하고 있습니다' } }])]) });
   await activityLine('A03').waitFor();
   // A question on an older query counts as answered once a newer query arrived (Human 2026-11-14).
   // A concrete activity stands alone, without "진행 중 · " (Human 2026-11-15); the spinning query line already says it runs.
@@ -612,7 +594,7 @@ async function checkWorkQueries(page) {
   interview.routes[4].interviewAnswer = { ...selection, questionId: 'confirm', questionNumber: 1, questionTotal: 1, value: 'yes', optionLabel: 'Yes' };
   const restoredInterview = JSON.parse(JSON.stringify(interview));
   for (const route of restoredInterview.routes) route.restored = true;
-  await emit({ type: 'control.flow.snapshot', chats: [restoredInterview], entries: [] });
+  await emit({ type: 'control.flow.snapshot', chats: ownerChats([restoredInterview]), entries: [] });
   const labels = await ownerArea('A08').locator('[data-kind="request"] .work-query-title').allTextContents();
   assert.deepEqual(labels, ['인터뷰 답변 · 1번 선택 — 현재 범위 · 질문 2/3', '1', '자유 입력', 'current-scope', '인터뷰 답변 · 1번 선택 — Yes']);
   await ownerArea('A08').screenshot({ path: path.join(out, 'work-queries-interview-answer.png') });

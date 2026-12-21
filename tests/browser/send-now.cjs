@@ -9,7 +9,7 @@ const capability = { model: true, reasoning: true, fast: true, goal: true, taskM
 
 async function runningWithQueue(page, texts, init = {}, runningText = 'running turn') {
   const post = message => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), message);
-  await post({ type: 'host.initialize', panelId: 'send-now', role: 'main', conductorChat: false, runtimeAvailable: true, botsEnabled: false, botsAvailable: false,
+  await post({ type: 'host.initialize', panelId: 'send-now', role: 'main', runtimeAvailable: true, botsEnabled: false, botsAvailable: false,
     companionAvailable: false, executionMode: 'workspace-write', capabilities: { submit: capability, send: capability }, ...init });
   await page.locator('#prompt').fill(runningText);
   await page.locator('#send-button').click();
@@ -79,12 +79,6 @@ async function checkSendNow(page) {
   assert.equal(await page.locator('[data-shortcut-action="sendNow"]').evaluate(row => row.closest('[data-shortcut-group]').dataset.shortcutGroup), 'composer');
 }
 
-/** A conductor chat's waiting messages go to its owners: no send-now there. */
-async function checkConductorHasNoSendNow(page) {
-  await runningWithQueue(page, ['owner waiting'], { conductorChat: true });
-  assert.equal(await page.locator('[data-queue-send-now]').count(), 0);
-}
-
 // Captures the send-now row on the user's real conversation (the history page as `screen.py history` gives it, as
 // real-helpers.cjs reads it), with two waiting messages while the last turn runs.
 //   AF_REAL_HELPERS (the chat's history and agents.list JSON), AF_REAL_THEME (dark | light), AF_REAL_OUT (the PNG),
@@ -120,4 +114,4 @@ async function renderRealSendNow(page) {
     waiting: await page.locator('#timeline > article.message-pending').count(), sendNow: await page.locator('[data-queue-send-now]').count() }));
 }
 
-module.exports = { checkSendNow, checkConductorHasNoSendNow, renderRealSendNow };
+module.exports = { checkSendNow, renderRealSendNow };

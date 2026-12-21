@@ -42,7 +42,12 @@ exports.checkControlDashboard = async function (page) {
   const a = run('a', 'codex', 'gpt-test', 0, 1000, 100, 400), b = run('b', 'claude', 'claude-test', 1, 500, 50, null), c = run('c', 'antigravity', 'gemini-test', 2, 300, 30, 100);
   const legacy = { agentId: 'legacy', runId: 'legacy', status: 'failed' };
   const rows = [a, b, c, legacy, a];
-  const report = async (extra = {}) => emit({ type: 'usage.report', requestId: (await latest('usage.request')).requestId, runs: rows, issues: [], ...extra });
+  // The last usage request this check answered: the dashboard's own five-second poll may send a newer one at any time.
+  let answeredRequest = 0;
+  const report = async (extra = {}) => {
+    answeredRequest = (await latest('usage.request')).requestId;
+    return emit({ type: 'usage.report', requestId: answeredRequest, runs: rows, issues: [], ...extra });
+  };
   await report();
   const accountRows=[
     {provider:'codex',source:'codex-app-server',status:'ok',plan:'pro',checkedAt:at(0),windows:[{id:'codex/10080',label:'codex',durationMinutes:10080,usedPercent:2,resetsAt:1792896621}],history:{daily:[{date:at(2).slice(0,10),tokens:3000},{date:at(1).slice(0,10),tokens:2000},{date:today,tokens:1000}]}},
@@ -269,7 +274,9 @@ exports.checkControlDashboard = async function (page) {
   assert.equal(await page.locator('[data-metric="cachedInputTokens"] h2 .af-help-tip-bubble').textContent(), '입력 토큰에 포함');
   assert.doesNotMatch(await page.locator('[data-metric="cachedInputTokens"]').innerText(), /입력 토큰에 포함/);
   assert.equal(await page.locator('.dashboard-breakdown .dashboard-table tbody tr').count(), 3);
-  const beforePoll=await latest('usage.request'),beforePollingBody=await page.locator('.dashboard-body').boundingBox();
+  // A busy run can let the poll fire before this point; the poll is any request after the last answered one, never the
+  // latest request read here, which may already be that unanswered poll (it holds later ticks until answered).
+  const beforePoll={requestId:answeredRequest},beforePollingBody=await page.locator('.dashboard-body').boundingBox();
   await page.evaluate(()=>{
     window.dashboardPollChart=document.querySelector('.dashboard-chart svg');window.dashboardLoadingFlashes=[];
     const status=document.querySelector('.dashboard-status');

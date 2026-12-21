@@ -15,7 +15,7 @@ exports.checkTabRowHeight = async function (page) {
     await page.setViewportSize({ width, height: 600 });
     await page.goto(new URL('/?lang=ko', page.url()).href);
     await emit({ type: 'host.initialize', panelId: 'row', agentId: 'main-chat', conversationId: 'row', role: 'main', title: '단독자', model: 'main-model', reasoning: 'medium',
-      runtimeAvailable: true, capabilities: { submit: capability, send: capability }, conductorChat: false });
+      runtimeAvailable: true, capabilities: { submit: capability, send: capability } });
     rows['single-' + width] = await box('#conductor-panel-bar');
     await page.screenshot({ path: path.join(artifact, 'single-' + width + '.png'), clip: { x: 0, y: 0, width, height: 80 } });
     for (const view of ['flow', 'dashboard', 'memory']) {

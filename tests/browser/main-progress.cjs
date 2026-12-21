@@ -8,7 +8,7 @@ async function checkMainProgress(page) {
   }), data);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await post({ type: 'host.initialize', panelId: 'main-progress', agentId: 'main-progress', role: 'main',
-    runtimeAvailable: true, running: false, orchestrateMode: false, conductorChat: false });
+    runtimeAvailable: true, running: false });
   const progress = page.locator('#agent-progress');
   const observe = () => progress.evaluate(el => ({
     active: el.classList.contains('is-progressing'),

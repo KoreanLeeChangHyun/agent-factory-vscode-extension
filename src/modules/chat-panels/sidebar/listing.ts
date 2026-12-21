@@ -13,14 +13,16 @@ import type { SavedChats } from "./saved-chats";
 
 type Summaries = ReadonlyMap<string, PanelSessionSummary>;
 
-/** A chat's summary with the activity of its internal sessions (a conductor chat's owners) folded in. */
+/** A chat's summary with the activity of its internal concurrent sessions (`<agentId>-cN`) folded in. */
 function chatSummary(agentId: string, summaries: Summaries, internal: (agentId: string) => boolean): PanelSessionSummary | undefined {
   const own = summaries.get(agentId);
   const members = [...summaries.values()].filter(summary => summary.agentId !== agentId && internal(summary.agentId) &&
-    (summary.agentId.startsWith(agentId + "-c") || summary.joinedChat === agentId));
+    summary.agentId.startsWith(agentId + "-c"));
   if (!own || !members.length) return own;
   const latest = [own.lastActivity, ...members.map(member => member.lastActivity)].filter((value): value is string => Boolean(value)).sort().at(-1);
-  return { ...own, active: own.active || members.some(member => member.active), waiting: own.waiting || members.some(member => member.waiting),
+  // A former conductor chat's own session ran nothing; its internal sessions' runs keep it listed (conductor removed 2026-12-20).
+  return { ...own, runCount: own.runCount + members.reduce((total, member) => total + member.runCount, 0),
+    active: own.active || members.some(member => member.active), waiting: own.waiting || members.some(member => member.waiting),
     workingHelpers: own.workingHelpers + members.reduce((total, member) => total + member.workingHelpers, 0), ...(latest ? { lastActivity: latest } : {}) };
 }
 
@@ -68,7 +70,7 @@ export async function sidebarAgents<TPanel extends PanelRecord>(chats: SavedChat
     else states.push(managed.state);
   }
   const savedIds = new Set(saved.map(state => state.panelId));
-  return states.filter(state => ports.listed(state)).map(state => {
+  return states.map(state => {
     const running = live().some(panel => (panel.state.panelId === state.panelId ||
       (chats.sameProject(panel.state, state) && state.agentId && panel.state.agentId === state.agentId)) && ports.running(panel));
     const projectRoot = state.projectRoot ?? fallback;
@@ -78,12 +80,11 @@ export async function sidebarAgents<TPanel extends PanelRecord>(chats: SavedChat
     const opened = open.has(state.panelId);
     const kept = savedIds.has(state.panelId) || saved.some(entry => chats.sameProject(entry, state) && state.agentId && entry.agentId === state.agentId);
     // Without the plugin's summary, a chat's runs are unknown: saved and open chats stay listed, runtime-only ones do not.
-    const empty = Boolean(state.agentId && known && (summary?.runCount ?? 0) === 0 && !ports.pinned?.(state));
+    const empty = Boolean(state.agentId && known && (summary?.runCount ?? 0) === 0);
     const hidden = !opened && (empty || (!kept && !busy));
     return { state, running: busy, ...(hidden ? { hidden } : {}), ...(waiting ? { waiting } : {}),
       ...(summary ? { runCount: summary.runCount, workingHelpers: summary.workingHelpers } : {}),
       ...(summary?.lastActivity ? { lastActivity: summary.lastActivity } : {}),
-      ...(summary?.firstQuestion ? { firstQuestion: summary.firstQuestion } : {}),
-      ...(summary?.joinedChat ? { joinedChat: summary.joinedChat } : {}) };
+      ...(summary?.firstQuestion ? { firstQuestion: summary.firstQuestion } : {}) };
   });
 }

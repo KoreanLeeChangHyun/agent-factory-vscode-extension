@@ -1,11 +1,6 @@
 /* The role surface and orbital light share the existing primary theme token.
    Neutral SVG textures add detail without introducing an independent colour palette. */
 
-/* Only the current role's art, tagline and flow or mode line show. */
-.empty-state:not([data-role="performer"]) [data-role-only="performer"],
-.empty-state[data-role="performer"] [data-role-only="conductor"] {
-  display: none; }
-
 .empty-state .hero-mark {
   --af-hero-accent: var(--af-primary-background);
   --af-hero-paper: var(--vscode-editor-background, var(--af-card-background));
@@ -23,13 +18,6 @@
 .empty-state > :not(.hero-mark) {
   position: relative;
   z-index: 1; }
-
-/* The mode name under the tagline, in the small muted style the role flow used. */
-.empty-state .hero-mode {
-  margin: 12px 0 0;
-  color: var(--af-muted);
-  font-size: 12px;
-  opacity: .8; }
 
 .empty-state .hero-mark::before,
 .empty-state .hero-mark::after {
@@ -80,11 +68,6 @@
     color-mix(in srgb, var(--af-hero-accent) 72%, var(--af-hero-ink)) 0%,
     var(--af-hero-accent) 45%,
     color-mix(in srgb, var(--af-hero-accent) 72%, var(--af-hero-paper)) 100%);
-  -webkit-mask-image: url("../../images/role-conductor.svg");
-  mask-image: url("../../images/role-conductor.svg");
-}
-
-.empty-state[data-role="performer"] .hero-mark::after {
   -webkit-mask-image: url("../../images/role-soloist.svg");
   mask-image: url("../../images/role-soloist.svg");
 }
@@ -122,8 +105,7 @@
   z-index: 1;
   mix-blend-mode: soft-light; }
 
-/* Decorative round trip: distributor -> session -> performers -> session -> distributor.
-   These welcome signals are illustrative, not live task activity. */
+/* The welcome signals are illustrative, not live task activity. */
 .empty-state .role-signals {
   --af-command-duration: calc(4.4s * var(--af-motion-scale, 1));
   position: absolute;
@@ -135,156 +117,6 @@
   fill: none;
   stroke: color-mix(in srgb, var(--af-hero-accent) 35%, var(--af-hero-ink));
   stroke-linecap: round;
-}
-
-.role-signals [data-signal-group="1"] { --af-signal-delay: .35s; }
-.role-signals [data-signal-group="2"] { --af-signal-delay: .7s; }
-.role-signals [data-signal-group="3"] { --af-signal-delay: 1.05s; }
-.role-signals [data-signal-group] {
-  animation-delay: calc(var(--af-signal-delay, 0s) * var(--af-motion-scale, 1));
-}
-
-.role-signal-source,
-.role-signal-session,
-.role-signal-arrival,
-.role-signal-ripple,
-.role-signal-hub-response {
-  transform-box: fill-box;
-  transform-origin: center;
-}
-
-.role-signal-source {
-  stroke-width: 2.8;
-  animation: af-command-source var(--af-command-duration) ease-out infinite;
-}
-
-.role-signal-dispatch,
-.role-signal-collect {
-  opacity: 0;
-  stroke-width: 3.4;
-  stroke-dasharray: 12 120;
-  animation: af-command-dispatch var(--af-command-duration) linear infinite both;
-}
-
-.role-signal-session {
-  opacity: 0;
-  stroke-width: 3;
-  fill: color-mix(in srgb, var(--af-hero-accent) 25%, transparent);
-  animation: af-command-session var(--af-command-duration) ease-out infinite both;
-}
-
-.role-signal-flow {
-  opacity: 0;
-  stroke-width: 5.5;
-  stroke-dasharray: 8 120;
-  animation: af-command-flow var(--af-command-duration) linear infinite both;
-}
-
-.role-signal-trail {
-  opacity: 0;
-  stroke-opacity: .35;
-  stroke-width: 3.5;
-  stroke-dasharray: 28 120;
-  animation: af-command-trail var(--af-command-duration) linear infinite both;
-}
-
-.role-signal-arrival {
-  opacity: 0;
-  stroke-width: 3.4;
-  fill: color-mix(in srgb, var(--af-hero-accent) 22%, transparent);
-  animation: af-command-arrival var(--af-command-duration) ease-out infinite both;
-}
-
-.role-signal-ripple {
-  opacity: 0;
-  stroke-width: 2;
-  animation: af-command-ripple var(--af-command-duration) ease-out infinite both;
-}
-
-.role-signal-return {
-  opacity: 0;
-  stroke-width: 3.5;
-  stroke-dasharray: 6 120;
-  stroke: color-mix(in srgb, var(--af-hero-accent) 60%, var(--af-hero-ink));
-  animation: af-command-return var(--af-command-duration) linear infinite both;
-}
-
-.role-signal-collect {
-  animation-name: af-command-collect;
-}
-
-.role-signal-hub-response {
-  opacity: 0;
-  stroke-width: 2.5;
-  animation: af-command-hub-response var(--af-command-duration) ease-out infinite both;
-}
-
-@keyframes af-command-source {
-  0% { opacity: 0; transform: scale(.7); }
-  3% { opacity: .95; transform: scale(1); }
-  14%, 100% { opacity: 0; transform: scale(3.2); }
-}
-
-@keyframes af-command-dispatch {
-  0%, 1% { opacity: 0; stroke-dashoffset: 12; }
-  2% { opacity: 1; stroke-dashoffset: 12; }
-  6% { opacity: 1; stroke-dashoffset: -100; }
-  7%, 100% { opacity: 0; stroke-dashoffset: -100; }
-}
-
-@keyframes af-command-session {
-  0%, 5% { opacity: 0; transform: scale(.9); }
-  8% { opacity: 1; transform: scale(1.25); }
-  14%, 55% { opacity: 0; transform: scale(1); }
-  59% { opacity: .85; transform: scale(1.16); }
-  65%, 100% { opacity: 0; transform: scale(1); }
-}
-
-@keyframes af-command-flow {
-  0%, 8% { opacity: 0; stroke-dashoffset: 8; }
-  10% { opacity: 1; stroke-dashoffset: 8; }
-  30% { opacity: 1; stroke-dashoffset: -100; }
-  34%, 100% { opacity: 0; stroke-dashoffset: -100; }
-}
-
-@keyframes af-command-trail {
-  0%, 8% { opacity: 0; stroke-dashoffset: 28; }
-  10% { opacity: 1; stroke-dashoffset: 28; }
-  30% { opacity: 1; stroke-dashoffset: -80; }
-  34%, 100% { opacity: 0; stroke-dashoffset: -80; }
-}
-
-@keyframes af-command-arrival {
-  0%, 28% { opacity: 0; transform: scale(.85); }
-  34% { opacity: 1; transform: scale(1.22); }
-  39% { opacity: .65; transform: scale(1); }
-  46%, 100% { opacity: 0; transform: scale(1); }
-}
-
-@keyframes af-command-ripple {
-  0%, 28% { opacity: 0; transform: scale(1); }
-  34% { opacity: .75; transform: scale(1.15); }
-  49%, 100% { opacity: 0; transform: scale(1.85); }
-}
-
-@keyframes af-command-return {
-  0%, 40% { opacity: 0; stroke-dashoffset: -100; }
-  42% { opacity: .85; stroke-dashoffset: -100; }
-  54% { opacity: .85; stroke-dashoffset: 8; }
-  57%, 100% { opacity: 0; stroke-dashoffset: 8; }
-}
-
-@keyframes af-command-collect {
-  0%, 60% { opacity: 0; stroke-dashoffset: -100; }
-  61% { opacity: 1; stroke-dashoffset: -100; }
-  66% { opacity: 1; stroke-dashoffset: 12; }
-  68%, 100% { opacity: 0; stroke-dashoffset: 12; }
-}
-
-@keyframes af-command-hub-response {
-  0%, 66% { opacity: 0; transform: scale(.9); }
-  68% { opacity: .85; transform: scale(1.25); }
-  72%, 100% { opacity: 0; transform: scale(2.1); }
 }
 
 /* Decorative solo cycle: a signal travels the front orbit, the core takes it in and answers
@@ -370,7 +202,7 @@
   .empty-state .role-signals { display: none; }
 }
 
-/* Under the single chat's role flow: still loading this conversation, or nothing yet with the first step
+/* Under the owner chat's role flow: still loading this conversation, or nothing yet with the first step
    (Orca pattern 9, single-uiux G1). */
 .empty-state .empty-guide { margin-top: 14px; font-size: 12px; }
 .empty-state .empty-guide :is(.af-empty, .af-loading) { justify-content: center; padding: 0; }

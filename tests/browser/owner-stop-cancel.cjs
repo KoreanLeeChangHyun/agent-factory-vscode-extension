@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { artifactDirectory } = require('../support/artifact-output.cjs');
+const { ownerChats } = require('../support/owner-chats.cjs');
 
 // Stopping one owner and cancelling one waiting query from the owner window (Human 2026-11-17, "담당자 잘못 지정하는 경우가
 // 있어서 내가 보낸 대화 중지 시키는게 있어야 할것 같은데 담당자별로"): ■ only on an owner handling the Human's message, ✕ only
@@ -56,9 +57,8 @@ async function checkOwnerStopCancel(page) {
       run('main-chat', 'r1', 'q1', '화면 고쳐 줘', 'completed'),
       run('main-chat-c1', 'r2', 'q2', '문서 정리', a02Running ? 'running' : 'cancelled'),
       run('main-chat-c2', 'r4', 'q4', '빌드 점검', 'completed')] }] });
-  const snapshot = a02Running => emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 5, agentIds: Object.keys(owners), open: 3, canAdd: true }, chats: [chat(a02Running)] });
+  const snapshot = a02Running => emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 5, agentIds: Object.keys(owners), open: 3, canAdd: true }, chats: ownerChats([chat(a02Running)]) });
   await snapshot(true);
-  await emit({ type: 'control.flow.owners', chats: [{ chatId: 'chat-main', primaryAgentId: 'main-chat', mentioned: [], reservations: [] }] });
   const tree = page.locator('.work-tree.work-queries');
   await tree.locator('[data-kind="conductor"]').first().waitFor();
   const header = number => tree.locator('[data-kind="conductor"]', { has: page.locator('.work-session-name', { hasText: number }) });
@@ -104,12 +104,12 @@ async function checkOwnerStopCancel(page) {
   // One press sends the request at once, without a confirmation; a second press while it is pending sends nothing.
   await stop('A02').click();
   await stop('A02').click({ force: true });
-  assert.deepEqual(await sent('work.session.stop'), [{ type: 'work.session.stop', chatId: 'chat-main', agentId: 'main-chat-c1' }]);
+  assert.deepEqual(await sent('work.session.stop'), [{ type: 'work.session.stop', chatId: 'chat-main-main-chat-c1', agentId: 'main-chat-c1' }]);
   assert.equal(await stop('A02').getAttribute('aria-disabled'), 'true', 'The pressed button waits for the owner to stop');
   await cancelWrong.click();
   await waitingBox.locator('.work-queue-cancel').click();
   assert.deepEqual(await sent('work.query.cancel'), [
-    { type: 'work.query.cancel', chatId: 'chat-main', messageId: 'q3' }, { type: 'work.query.cancel', chatId: 'chat-main', messageId: 'q5' }]);
+    { type: 'work.query.cancel', chatId: 'chat-main-main-chat-c1', messageId: 'q3' }, { type: 'work.query.cancel', chatId: 'chat-main', messageId: 'q5' }]);
   assert.equal(await page.evaluate(() => window.sentMessages.some(message => ['work.session.close', 'work.session.reset', 'queue.remove'].includes(message.type))), false,
     'Stopping and cancelling close, reset or remove nothing else');
   // The owner stopped: its ■ leaves.

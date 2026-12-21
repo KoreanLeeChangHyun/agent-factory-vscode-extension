@@ -24,7 +24,7 @@ globalThis.AgentFactoryChat.permissions = function (host) {
     return value && Array.isArray(value.modes) ? value : undefined;
   }
   function available() {
-    return state.role === "main" && state.conductorChat !== true && Boolean(capability());
+    return state.role === "main" && state.readOnly !== true && Boolean(capability());
   }
   function supported(mode) {
     return Boolean(capability()?.modes.includes(mode));
@@ -112,9 +112,12 @@ globalThis.AgentFactoryChat.permissions = function (host) {
     cycle();
   });
 
-  // Approval and plan cards stay in the conversation as `permission` entries; a decided card shows its decision.
+  // Approval and plan cards stay in the conversation as `permission` entries; a decided card shows its decision. A
+  // helper's open approvals and plans are drawn in its detail in the helper dock instead (design-main-chat 26.6), kept here
+  // by request id with the dock helper they belong to (`owner`, the helper itself or the one that started it).
+  const helperEntries = new Map();
   function entryOf(id) {
-    return state.timeline.find(entry => entry.type === "permission" && entry.request?.id === id);
+    return helperEntries.get(id) || state.timeline.find(entry => entry.type === "permission" && entry.request?.id === id);
   }
   function upsert(request) {
     const existing = entryOf(request.id);
@@ -134,13 +137,19 @@ globalThis.AgentFactoryChat.permissions = function (host) {
     host.scheduleTimelineRender();
     host.persist(false);
   }
-  /** A helper's open requests come with its run in the agent list (design 26.6); one that is gone was decided. */
+  /**
+   * A helper's open requests come with its run in the agent list, its nested helpers' included, and with its loop's work
+   * run (design 26.6); one that is gone was decided. Each is kept with the helper whose dock row shows it.
+   */
   function helperRequests() {
     const open = new Map();
-    for (const agent of state.childAgents || []) {
-      const requests = Array.isArray(agent.pendingPermissions) ? agent.pendingPermissions : [];
-      for (const request of requests) if (request && typeof request.id === "string") open.set(request.id, request);
-    }
+    const add = (owner, requests) => {
+      for (const request of Array.isArray(requests) ? requests : []) {
+        if (request && typeof request.id === "string" && typeof request.agentId === "string" && !open.has(request.id)) open.set(request.id, { ...request, owner });
+      }
+    };
+    for (const agent of state.childAgents || []) add(agent.agentId, agent.pendingPermissions);
+    for (const flow of state.workflows || []) for (const task of flow.workflow?.tasks || []) add(flow.workAgentId, task?.workRun?.pendingPermissions);
     return open;
   }
   function stillWaiting(request) {
@@ -155,15 +164,30 @@ globalThis.AgentFactoryChat.permissions = function (host) {
         if (!questions.has(request.id)) questions.upsert({ ...request, helper: true });
         continue;
       }
-      if (entryOf(request.id)) continue;
-      upsert({ ...request, helper: true });
+      if (helperEntries.has(request.id)) continue;
+      // The dock names the helper; the card names a nested helper that asked on its behalf.
+      helperEntries.set(request.id, { type: "permission", id: "permission-" + request.id, runId: request.runId,
+        request: { ...request, helper: request.agentId !== request.owner }, owner: request.owner });
       update = true;
     }
     for (const id of questions.open(request => request.helper && !open.has(request.id) && !stillWaiting(request))) questions.close(id, "helper");
-    const closed = state.timeline.filter(entry => entry.type === "permission" && entry.request?.helper && !entry.decision
-      && !open.has(entry.request.id) && !stillWaiting(entry.request));
-    for (const entry of closed) update = resolve(entry.request.id, answered.get(entry.request.id) || "closed", "helper") || update;
-    if (update) changed();
+    for (const [id, entry] of helperEntries) {
+      if (open.has(id) || stillWaiting(entry.request)) continue;
+      helperEntries.delete(id);
+      answered.delete(id);
+      update = true;
+    }
+    if (update) { changed(); host.helpersChanged?.(); }
+  }
+  /** The open requests of one dock helper, oldest first: its approval and plan cards and its questions (design 26.6). */
+  function helperCards(owner) {
+    const cards = [...helperEntries.values()].filter(entry => entry.owner === owner);
+    const asked = questions.open(request => request.helper && request.owner === owner).map(id => ({ question: questions.request(id) }));
+    return [...cards, ...asked];
+  }
+  /** What a dock helper's requests show now, so its detail is drawn again only when it changed. */
+  function helperKey(owner) {
+    return JSON.stringify(helperCards(owner).map(card => card.question ? [card.question.id] : [card.request.id, card.decision, card.pending, card.feedback]));
   }
 
   function closeOwnRequests() {
@@ -180,6 +204,7 @@ globalThis.AgentFactoryChat.permissions = function (host) {
     vscode.postMessage({ type: "permission.respond", agentId: entry.request.agentId, runId: entry.request.runId, requestId: entry.request.id,
       decision, ...(message ? { message } : {}) });
     changed();
+    if (entry.owner) host.helpersChanged?.();
   }
 
   function element(tag, className, text) {
@@ -190,6 +215,8 @@ globalThis.AgentFactoryChat.permissions = function (host) {
   }
   function helperName(request) {
     if (!request.helper) return undefined;
+    const named = host.helperName?.(request.agentId);
+    if (named) return named;
     const agent = (state.childAgents || []).find(candidate => candidate.agentId === request.agentId);
     return agent?.title || agent?.card?.title || request.agentId;
   }
@@ -280,7 +307,9 @@ globalThis.AgentFactoryChat.permissions = function (host) {
     if (!questions.failed(message.requestId)) {
       const entry = entryOf(message.requestId);
       answered.delete(message.requestId);
-      if (entry) { delete entry.pending; resolve(message.requestId, "closed", "error"); changed(); }
+      // A helper's card opens again for another answer; the conversation's own card closes with the error.
+      if (entry?.owner) { delete entry.pending; changed(); host.helpersChanged?.(); }
+      else if (entry) { delete entry.pending; resolve(message.requestId, "closed", "error"); changed(); }
     }
     host.appendNotice?.(t("permission.respond.failed", message.text), "error");
     return true;
@@ -308,5 +337,6 @@ globalThis.AgentFactoryChat.permissions = function (host) {
     return true;
   }
 
-  return { current, cycle, executionField, key, receive, render, renderEntry, select, supports: mode => available() && supported(mode), reason, questions };
+  return { current, cycle, executionField, key, receive, render, renderEntry, select, supports: mode => available() && supported(mode), reason, questions,
+    helperCards, helperKey };
 };

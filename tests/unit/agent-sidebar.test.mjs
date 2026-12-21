@@ -40,7 +40,7 @@ function harness(storage = new Map(), options = {}) {
       agents.splice(agents.findIndex(agent => agent.state.panelId === state.panelId), 1);
     },
     async openSidebarAgent(state) { opened.push(state); },
-    isConductorChat(state) { return state.panelId === options.conductor; },
+    isFormerConductorChat(state) { return state.panelId === options.conductor; },
     async renameSidebarAgent(state, title) { renamed.push(title); agents.find(agent => agent.state.panelId === state.panelId).state.title = title; }
   };
   const sidebar = new module.exports.AgentSidebar({ workspaceState: {
@@ -81,15 +81,12 @@ test("sidebar opens agents, renames them and displays running status", async () 
   h.sidebar.dispose();
 });
 
-test("the conductor chat is marked for its menus and is never asked for a new name", async () => {
+test("a former conductor chat is listed as history with the ordinary menus", async () => {
   const h = harness(new Map(), { conductor: "draft-one" });
   await h.sidebar.refresh();
-  const conductor = row(h, "draft-one");
-  assert.equal(h.sidebar.getTreeItem(conductor).contextValue, "agentFactoryConductor");
-  h.inputs.push("Should not be read");
-  await h.run("rename", conductor);
-  assert.deepEqual(h.inputs, ["Should not be read"], "no name prompt opens");
-  assert.deepEqual(h.renamed, ["First"], "the manager receives the unchanged name and explains the fixed name");
+  const former = row(h, "draft-one");
+  assert.equal(h.sidebar.getTreeItem(former).contextValue, "agentFactoryAgent");
+  assert.equal(h.sidebar.getTreeItem(former).iconPath.id, "history");
   h.sidebar.dispose();
 });
 
@@ -301,7 +298,7 @@ test("only shown chats are listed: titled by name or first question, with their 
     { state: { panelId: "plain", agentId: "main-plain", title: "단독자" }, running: false, firstQuestion: "사이드바 고쳐 줘\n둘째 줄", lastActivity: minutesAgo(90) },
     { state: { panelId: "conductor", agentId: "main-conductor", title: "지휘자" }, running: true, workingHelpers: 2 },
     { state: { panelId: "asks", agentId: "main-asks", title: "main-asks" }, running: false, waiting: true, firstQuestion: "결정해 주세요" },
-    { state: { panelId: "owner", agentId: "main-owner", title: "단독자" }, running: false, joinedChat: "main-conductor", firstQuestion: "담당 일" },
+    { state: { panelId: "owner", agentId: "main-owner", title: "담당자" }, running: false, firstQuestion: "담당 일" },
     { state: { panelId: "hidden", agentId: "main-hidden", title: "main-hidden" }, running: false, hidden: true, runCount: 2 }] });
   await h.sidebar.refresh();
   // Waiting first, then working, then the rest in their order; a hidden chat is not listed nor kept in the order.
@@ -313,10 +310,10 @@ test("only shown chats are listed: titled by name or first question, with their 
   assert.deepEqual([item("asks").label, item("asks").description, item("asks").iconPath.id, item("asks").iconPath.color.id],
     ["결정해 주세요", "Needs reply", "question", "notificationsWarningIcon.foreground"]);
   assert.deepEqual([item("conductor").description, item("conductor").iconPath.id], ["Working · 2 helpers", "loading~spin"]);
-  assert.equal(item("owner").iconPath.id, "person");
+  assert.deepEqual([item("owner").label, item("owner").iconPath.id], ["담당 일", "comment-discussion"]);
   h.agents.find(agent => agent.state.panelId === "conductor").running = false;
   await h.sidebar.refresh();
-  assert.equal(item("conductor").iconPath.id, "organization");
+  assert.equal(item("conductor").iconPath.id, "history");
   h.sidebar.dispose();
 });
 
@@ -332,7 +329,7 @@ test("the restore list finds hidden sessions by first question and keeps the ope
   assert.deepEqual(agentIds(h.sidebar.getChildren()), ["kept"]);
   h.picks.push(2);
   await h.run("restore");
-  assert.deepEqual(h.opened.map(state => [state.panelId, state.title]), [["old", "단독자"]],
+  assert.deepEqual(h.opened.map(state => [state.panelId, state.title]), [["old", "담당자"]],
     "a session titled by its ID opens with the default title");
   const shown = h.quickPicks.at(-1);
   assert.deepEqual(Array.from(shown, item => [item.label, item.description]), [["Archived", undefined], ["최근 질문", "just now"],

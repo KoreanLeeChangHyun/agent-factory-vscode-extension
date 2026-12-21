@@ -4,11 +4,11 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
 
   const {
     chatBot, statusBar, statusCatalog, state, uiLocale, agentsMenu, t, renderContextStatus, renderRemainingMeter, accountLimits,
-    normalizeStatusItems, persist, vscode, statusSettings, statusCatalogList, defaultStatusItems, defaultPerformerStatusItems,
+    normalizeStatusItems, persist, vscode, statusSettings, statusCatalogList, defaultPerformerStatusItems,
     modelButton, safeCountOrUndefined, currentCapabilities, safePercentOrUndefined,
     safeResetsAtOrUndefined, chatWorkUnits, contextStatusLabel, contextUsedStatusLabel,
     contextRemainingTokensLabel, contextUsedPercentLabel, formatPercent, formatResetsAt,
-    formatElapsed, reasoningDisplayLabel, taskModeNames, enterAction, singleSettings, conducting
+    formatElapsed, reasoningDisplayLabel, taskModeNames, enterAction, singleSettings
   } = host;
 
   // One 16px outline icon per item, drawn in the item's own colour (Human request 2026-10-17, message 068cbc4a).
@@ -86,22 +86,15 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
         item.dataset.itemId = itemId;
         bindStatusDrag(item, itemId, false);
         item.addEventListener("click", function () {
-          if (host.conductorUI?.enabled) {
-            if (["agents", "context", "status"].includes(itemId)) host.conductorUI.openSessions();
-            return;
-          }
           if (itemId === "agents" && state.role === "main") host.chatAgents.openAgentsMenu();
         });
         item.addEventListener("keydown", function (event) {
-          if (host.conductorUI?.enabled && ["agents", "context", "status"].includes(itemId) && ["Enter", " "].includes(event.key)) {
-            event.preventDefault(); host.conductorUI.openSessions(); return;
-          }
           if (itemId === "agents" && state.role === "main" && ["Enter", " "].includes(event.key)) {
             event.preventDefault();
             host.chatAgents.openAgentsMenu();
           } else if (event.altKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
             event.preventDefault();
-            moveStatus(itemId, event.key === "ArrowLeft" ? -1 : 1, undefined, statusScope());
+            moveStatus(itemId, event.key === "ArrowLeft" ? -1 : 1);
           }
         });
         host.statusElements.set(itemId, item);
@@ -135,7 +128,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
         item.setAttribute("role", "button");
         item.setAttribute("aria-haspopup", "dialog");
         item.setAttribute("aria-expanded", String(!agentsMenu.hidden));
-      } else if (itemId === "status" && !host.conductorUI?.enabled) {
+      } else if (itemId === "status") {
         const run = runState();
         item.dataset.state = run.state;
         // Running or stopping with nothing else to say repeats the progress line above the composer; status.css hides it
@@ -144,7 +137,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
         item.title = runStateTitle(run);
         item.setAttribute("aria-description", item.title);
       } else if (itemId === "context" && state.contextUsedTokens !== undefined && state.contextWindowTokens > 0) {
-        if (!host.conductorUI?.enabled) renderContextStatus(item);
+        renderContextStatus(item);
       } else if (itemId === "fiveHourRemaining" || itemId === "weeklyRemaining") {
         const window = itemId === "fiveHourRemaining" ? "fiveHour" : "weekly";
         const limits = accountLimits();
@@ -154,9 +147,9 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
           item.setAttribute("aria-description", item.title);
         }
       }
-      if (host.conductorUI?.enabled && ["agents", "context", "status"].includes(itemId)) {
-        item.setAttribute("role", "button"); item.setAttribute("aria-haspopup", "dialog");
-        item.title = label; item.setAttribute("aria-description", label); item.removeAttribute("aria-expanded");
+      if (itemId === "conversationUsage" && globalThis.AgentFactoryRunUsage) {
+        item.title = globalThis.AgentFactoryRunUsage.totalTitle(globalThis.AgentFactoryRunUsage.total(state), t);
+        item.setAttribute("aria-description", item.title);
       }
       if (STATUS_ICONS[itemId]) {
         const icon = statusIcon(itemId, itemId === "status" && item.dataset.state ? RUN_STATE_ICONS[item.dataset.state] : undefined);
@@ -173,32 +166,28 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
   }
 
 
-  // Settings edit either status bar; the shown one follows the chat's role and mode. Each list is saved apart.
-  function setStatusItems(items, scope = statusScope()) {
-    const performer = scope === "performer";
-    const normalized = normalizeStatusItems(items);
-    if (performer) state.performerStatusItems = normalized.filter(id => offered(id, scope));
-    else state.statusItems = normalized;
+  // Settings edit the owner and helper status bar; the list is saved to performerStatusItems.
+  function setStatusItems(items) {
+    state.performerStatusItems = normalizeStatusItems(items).filter(id => offered(id));
     renderStatusBar();
     renderStatusCatalog();
     persist();
-    if (performer) vscode.postMessage({ type: "status.reorder", items: state.performerStatusItems, scope: "performer" });
-    else vscode.postMessage({ type: "status.reorder", items: state.statusItems });
+    vscode.postMessage({ type: "status.reorder", items: state.performerStatusItems });
   }
 
-  function reorderStatus(sourceId, targetId, after = false, scope = statusScope()) {
-    const items = activeStatusItems(scope).slice();
+  function reorderStatus(sourceId, targetId, after = false) {
+    const items = activeStatusItems().slice();
     if (sourceId === targetId || !items.includes(sourceId) || !items.includes(targetId)) return;
     items.splice(items.indexOf(sourceId), 1);
     items.splice(items.indexOf(targetId) + (after ? 1 : 0), 0, sourceId);
-    setStatusItems(items, scope);
+    setStatusItems(items);
   }
 
-  function moveStatus(itemId, offset, order, scope = statusScope()) {
-    const visible = order || activeStatusItems(scope).filter(statusItemAvailable);
+  function moveStatus(itemId, offset, order) {
+    const visible = order || activeStatusItems().filter(statusItemAvailable);
     const index = visible.indexOf(itemId);
     const target = visible[index + offset];
-    if (index >= 0 && target) reorderStatus(itemId, target, offset > 0, scope);
+    if (index >= 0 && target) reorderStatus(itemId, target, offset > 0);
   }
 
   function clearStatusDropTargets() {
@@ -207,15 +196,12 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     }
   }
 
-  let dragScope;
-  // Settings rows pass the column's own list; status bar items reorder the shown one.
-  function bindStatusDrag(element, itemId, vertical, listScope) {
-    const scope = () => listScope ?? statusScope();
+  // Settings rows and status bar items reorder the same list.
+  function bindStatusDrag(element, itemId, vertical) {
     element.draggable = true;
     element.addEventListener("dragstart", function (event) {
-      if (!activeStatusItems(scope()).includes(itemId)) { event.preventDefault(); return; }
+      if (!activeStatusItems().includes(itemId)) { event.preventDefault(); return; }
       host.statusDragId = itemId;
-      dragScope = scope();
       event.stopPropagation();
       event.dataTransfer?.setData("text/status-item", itemId);
       if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
@@ -223,7 +209,6 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     });
     element.addEventListener("dragend", function () {
       host.statusDragId = undefined;
-      dragScope = undefined;
       element.classList.remove("dragging");
       clearStatusDropTargets();
       if (host.statusRenderPending) { host.statusRenderPending = false; renderStatusBar(); renderStatusCatalog(); }
@@ -233,7 +218,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
       return vertical ? event.clientY > rect.top + rect.height / 2 : event.clientX > rect.left + rect.width / 2;
     }
     element.addEventListener("dragover", function (event) {
-      if (!host.statusDragId || host.statusDragId === itemId || dragScope !== scope() || !activeStatusItems(scope()).includes(itemId)) return;
+      if (!host.statusDragId || host.statusDragId === itemId || !activeStatusItems().includes(itemId)) return;
       event.preventDefault();
       event.stopPropagation();
       if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
@@ -245,20 +230,18 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     });
     element.addEventListener("drop", function (event) {
       const sourceId = host.statusDragId;
-      if (!sourceId || dragScope !== scope() || event.dataTransfer?.getData("text/status-item") !== sourceId) return;
+      if (!sourceId || event.dataTransfer?.getData("text/status-item") !== sourceId) return;
       event.preventDefault();
       event.stopPropagation();
       host.statusDragId = undefined;
-      dragScope = undefined;
       host.statusRenderPending = false;
       clearStatusDropTargets();
-      reorderStatus(sourceId, itemId, isAfter(event), scope());
+      reorderStatus(sourceId, itemId, isAfter(event));
     });
   }
 
-  // Both status bars are edited side by side (Human request 2026-10-28, message 6b9c1eda): each side lists its shown
-  // items numbered in status bar order, left to right, and below them only the items it can still add (message
-  // bde65cac), so a selected item is never listed twice.
+  // The shown items are numbered in status bar order, left to right, and below them only the items that can still be
+  // added (Human request 2026-10-28, message bde65cac), so a selected item is never listed twice.
   function renderStatusCatalog() {
     if (host.statusDragId) { host.statusRenderPending = true; return; }
     if (statusSettings.hidden || statusCatalogList.closest("[hidden]")) return;
@@ -269,77 +252,64 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     statusCatalogList.dataset.available = availabilityKey();
     const columns = document.createElement("div");
     columns.className = "status-scope-columns";
-    // Shown lists form the first grid row and available lists the second, so both "Available" headings line up.
+    const visible = activeStatusItems().slice();
     for (const shown of [true, false]) {
-      for (const scope of statusScopes) {
-        const visible = activeStatusItems(scope).slice();
-        const column = document.createElement("section");
-        column.className = shown ? "status-scope-column" : "status-available-column";
-        column.dataset.scope = scope;
-        column.setAttribute("aria-label", t("ui.status.scope." + scope) + (shown ? "" : " · " + t("ui.available")));
-        const heading = document.createElement("h3");
-        heading.className = "status-catalog-heading";
-        heading.textContent = shown ? t("ui.status.scope." + scope) + " · " + visible.length : t("ui.available");
-        column.append(heading);
-        if (shown) visible.forEach((id, index) => column.append(createShownRow(id, index, visible, scope)));
-        else {
-          const list = document.createElement("div");
-          list.className = "status-available-list";
-          for (const id of Object.keys(statusCatalog())) {
-            if (offered(id, scope) && !visible.includes(id)) list.append(createAvailableRow(id, scope));
-          }
-          column.append(list);
+      const column = document.createElement("section");
+      column.className = shown ? "status-scope-column" : "status-available-column";
+      column.setAttribute("aria-label", shown ? t("ui.status.shown") : t("ui.available"));
+      const heading = document.createElement("h3");
+      heading.className = "status-catalog-heading";
+      heading.textContent = shown ? t("ui.status.shown") + " · " + visible.length : t("ui.available");
+      column.append(heading);
+      if (shown) visible.forEach((id, index) => column.append(createShownRow(id, index, visible)));
+      else {
+        const list = document.createElement("div");
+        list.className = "status-available-list";
+        for (const id of Object.keys(statusCatalog())) {
+          if (offered(id) && !visible.includes(id)) list.append(createAvailableRow(id));
         }
-        columns.append(column);
+        column.append(list);
       }
+      columns.append(column);
     }
-    // Each side's own actions (Human request 2026-10-28, message dd014674): its defaults, clearing it, and copying it to
-    // the other bar, which drops items that bar never offers.
-    for (const scope of statusScopes) {
-      const other = scope === "conductor" ? "performer" : "conductor";
-      const actions = document.createElement("div");
-      actions.className = "status-side-actions";
-      actions.dataset.scope = scope;
-      const visible = activeStatusItems(scope);
-      const defaults = scope === "conductor" ? defaultStatusItems : defaultPerformerStatusItems;
-      for (const [action, label, items, disabled] of [
-        ["defaults", t("ui.status.side.defaults"), defaults, JSON.stringify(visible) === JSON.stringify(defaults)],
-        ["clear", t("ui.status.side.clear"), [], visible.length === 0],
-        ["copy", t("ui.status.side.copy." + other), visible, JSON.stringify(visible.filter(id => offered(id, other))) === JSON.stringify(activeStatusItems(other))]
-      ]) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "status-side-action maestro-button af-button--small";
-        button.dataset.action = action;
-        button.dataset.focusKey = scope + "-" + action;
-        button.textContent = label;
-        button.setAttribute("aria-label", t("ui.status.scope." + scope) + ": " + label);
-        button.disabled = disabled;
-        button.addEventListener("click", function () { setStatusItems(items.slice(), action === "copy" ? other : scope); });
-        actions.append(button);
-      }
-      columns.append(actions);
+    // The list's own actions (Human request 2026-10-28, message dd014674): its defaults and clearing it.
+    const actions = document.createElement("div");
+    actions.className = "status-side-actions";
+    for (const [action, label, items, disabled] of [
+      ["defaults", t("ui.status.side.defaults"), defaultPerformerStatusItems, JSON.stringify(visible) === JSON.stringify(defaultPerformerStatusItems)],
+      ["clear", t("ui.status.side.clear"), [], visible.length === 0]
+    ]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "status-side-action maestro-button af-button--small";
+      button.dataset.action = action;
+      button.dataset.focusKey = action;
+      button.textContent = label;
+      button.setAttribute("aria-label", label);
+      button.disabled = disabled;
+      button.addEventListener("click", function () { setStatusItems(items.slice()); });
+      actions.append(button);
     }
+    columns.append(actions);
     statusCatalogList.append(columns);
     if (focusKey) {
       const target = statusCatalogList.querySelector('[data-focus-key="' + focusKey + '"]');
-      // A disabled order button hands focus to its row's checkbox; a disabled side action to its first enabled sibling.
+      // A disabled order button hands focus to its row's checkbox; a disabled action to its first enabled sibling.
       (target?.disabled ? target.closest(".status-catalog-row")?.querySelector("input") ?? target.parentElement.querySelector("button:not(:disabled)") : target)?.focus();
     }
   }
 
-  function createStatusCheckbox(id, scope, checked, label) {
+  function createStatusCheckbox(id, checked, label) {
     const control = document.createElement("span");
     control.className = "status-checkbox";
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
     checkbox.checked = checked;
-    checkbox.dataset.scope = scope;
-    checkbox.dataset.focusKey = scope + "-" + id + "-select";
+    checkbox.dataset.focusKey = id + "-select";
     checkbox.setAttribute("aria-label", label);
     checkbox.setAttribute("aria-description", statusCatalog()[id][1]);
     checkbox.addEventListener("change", function () {
-      setStatusItems(checkbox.checked ? [...activeStatusItems(scope), id] : activeStatusItems(scope).filter(item => item !== id), scope);
+      setStatusItems(checkbox.checked ? [...activeStatusItems(), id] : activeStatusItems().filter(item => item !== id));
     });
     const check = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     check.setAttribute("viewBox", "0 0 16 16");
@@ -366,11 +336,10 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     return preview;
   }
 
-  function createShownRow(id, index, visible, scope) {
+  function createShownRow(id, index, visible) {
     const row = document.createElement("div");
     row.className = "status-catalog-row";
     row.dataset.itemId = id;
-    row.dataset.scope = scope;
     row.dataset.selected = "true";
     row.dataset.available = String(statusItemAvailable(id));
     // The number is the item's place in the status bar, counted from the left.
@@ -380,7 +349,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     const label = document.createElement("label");
     const name = document.createElement("span");
     name.textContent = statusCatalog()[id][0];
-    label.append(createStatusCheckbox(id, scope, true, t("ui.status.scope." + scope) + " " + (index + 1) + ": " + statusCatalog()[id][0]), name);
+    label.append(createStatusCheckbox(id, true, t("ui.status.shown") + " " + (index + 1) + ": " + statusCatalog()[id][0]), name);
     label.title = statusCatalog()[id][1];
     const actions = document.createElement("div");
     actions.className = "status-order-actions";
@@ -396,28 +365,27 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
       icon.append(path);
       button.append(icon);
       button.title = title + t("ui.move");
-      button.dataset.focusKey = scope + "-" + id + "-" + offset;
+      button.dataset.focusKey = id + "-" + offset;
       button.setAttribute("aria-label", statusCatalog()[id][0] + " " + title + t("ui.move"));
       button.disabled = index + offset < 0 || index + offset >= visible.length;
-      button.addEventListener("click", function () { moveStatus(id, offset, visible, scope); });
+      button.addEventListener("click", function () { moveStatus(id, offset, visible); });
       actions.append(button);
     }
     row.append(order, label, createStatusPreview(id), actions);
-    bindStatusDrag(row, id, true, scope);
+    bindStatusDrag(row, id, true);
     return row;
   }
 
-  function createAvailableRow(id, scope) {
+  function createAvailableRow(id) {
     const row = document.createElement("div");
     row.className = "status-catalog-row";
     row.dataset.itemId = id;
-    row.dataset.scope = scope;
     row.dataset.selected = "false";
     row.dataset.available = String(statusItemAvailable(id));
     const label = document.createElement("label");
     const name = document.createElement("span");
     name.textContent = statusCatalog()[id][0];
-    label.append(createStatusCheckbox(id, scope, false, t("ui.status.scope." + scope) + ": " + statusCatalog()[id][0]), name);
+    label.append(createStatusCheckbox(id, false, t("ui.available") + ": " + statusCatalog()[id][0]), name);
     label.title = statusCatalog()[id][1];
     // No preview here: the value shows in the list above once the item is chosen (message 4e1464e1).
     row.append(label);
@@ -441,34 +409,17 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     statusSettings.hidden = true;
     modelButton.focus();
   }
-  // The conductor and performer status bars are kept apart (Human request 2026-10-18, message 97810a9c). A performer
-  // chat, or a Main chat in performer mode, shows the performer list; that list never offers conductor-only items.
-  // Either chat edits both lists (Human request 2026-10-19, message 5a31f38b).
-  const statusScopes = ["conductor", "performer"];
-  const conductorOnly = ["agents", "agentsTotal"];
-  const ACCOUNT_LIMIT_ITEMS = ["fiveHour", "fiveHourRemaining", "weekly", "weeklyRemaining", "fiveHourReset", "weeklyReset"];
-  const mainChatOnly = ["task", "goal", "goalTokens", "goalTime", "goalBudget", "queue"];
-  // The status bar this chat shows.
-  function statusScope() {
-    if (host.conductorUI?.enabled) return "conductor";
-    // A conductor chat keeps the conductor bar although its owner sessions work directly (Human decision 2026-11-10).
-    const conductor = typeof conducting === "function" ? conducting() : enterAction() === "orchestrate";
-    return state.role !== "main" || !conductor ? "performer" : "conductor";
+  // A helper chat never offers the owner chat's items. The Work-unit counts open the owner's menu of attachments,
+  // worktree and deploy controls, so they stay offered in owner chats (opt-in, as before).
+  const mainChatOnly = ["task", "goal", "goalTokens", "goalTime", "goalBudget", "queue", "agents", "agentsTotal"];
+  function offered(id) {
+    return state.role === "main" || !mainChatOnly.includes(id);
   }
-  function offered(id, scope = statusScope()) {
-    return scope === "conductor" || (!conductorOnly.includes(id) && (state.role === "main" || !mainChatOnly.includes(id)));
-  }
-  function activeStatusItems(scope = statusScope()) {
-    return scope === "conductor" ? state.statusItems : (state.performerStatusItems ?? defaultPerformerStatusItems).filter(id => offered(id, scope));
+  function activeStatusItems() {
+    return (state.performerStatusItems ?? defaultPerformerStatusItems).filter(id => offered(id));
   }
 
   function statusItemAvailable(id) {
-    if (host.conductorUI?.enabled) {
-      if (["status", "agents", "queue", "context"].includes(id)) return true;
-      if (["agent", "role", "agentsTotal", "contextUsed", "contextRemainingTokens", "contextUsedPercent", "contextWindow", "elapsed", "goal", "goalTokens", "goalBudget", "goalTime"].includes(id)) return false;
-    }
-    // The conductor chat's [전체] tab names no session, so no one provider's account limits (Human 2026-11-12).
-    if (host.conductorAllTab?.() && ACCOUNT_LIMIT_ITEMS.includes(id)) return false;
     const main = state.role === "main";
     const hasUsage = safeCountOrUndefined(state.contextUsedTokens) !== undefined;
     const hasWindow = state.contextWindowTokens > 0;
@@ -494,14 +445,12 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
       case "project": return Boolean(state.projectName || chatWorkUnits.conversationWorktree?.workingDirectory);
       case "branch": return Boolean(state.branch);
       case "execution": return Boolean(state.permissionMode || state.executionMode);
+      // A single chat's reported tokens and cost (design-main-chat 32.4); hidden until a run reported some.
+      case "conversationUsage": return main && Boolean(globalThis.AgentFactoryRunUsage?.total(state));
       default: return true;
     }
   }
   function statusLabel(itemId) {
-    const projected = host.conductorUI?.statusLabel(itemId);
-    if (projected !== undefined) return projected;
-    const pipeline = host.pipelineStatus?.statusLabel(itemId);
-    if (pipeline !== undefined) return pipeline;
     const main = state.role === "main";
     const count = value => safeCountOrUndefined(value) === undefined ? "—" : value.toLocaleString(uiLocale());
     const goalLabels = { active: t("ui.active.a733b8"), paused: t("ui.paused"), blocked: t("ui.awaiting.input"), usageLimited: t("ui.usage.limit"), budgetLimited: t("ui.budget.limit"), complete: t("ui.done") };
@@ -540,7 +489,8 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
       goal: !main ? t("ui.goal.main.only") : host.goalError ? t("ui.goal.0c4444") : host.nativeGoal ? t("ui.goal.8c9d70") + (goalLabels[host.nativeGoal.status] || "—") : t("ui.goal.8c9d70") + t("ui.off"),
       goalTokens: t("ui.goal.used") + (main && !host.goalError ? count(host.nativeGoal?.tokensUsed) : "—") + t("ui.tokens"),
       goalBudget: t("ui.goal.budget") + (main && !host.goalError ? count(host.nativeGoal?.tokenBudget) : "—") + t("ui.tokens"),
-      goalTime: t("ui.goal.time") + (main && !host.goalError && safeCountOrUndefined(host.nativeGoal?.timeUsedSeconds) !== undefined ? formatElapsed(host.nativeGoal.timeUsedSeconds * 1000) : "—")
+      goalTime: t("ui.goal.time") + (main && !host.goalError && safeCountOrUndefined(host.nativeGoal?.timeUsedSeconds) !== undefined ? formatElapsed(host.nativeGoal.timeUsedSeconds * 1000) : "—"),
+      conversationUsage: globalThis.AgentFactoryRunUsage?.totalLabel(globalThis.AgentFactoryRunUsage.total(state), t) ?? "—"
     };
     return labels[itemId] || itemId;
   }

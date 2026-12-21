@@ -7,7 +7,10 @@ import type { TaskMode } from "../../../common/types/agent-runtime";
 import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 
-export const PERFORMER_CHAT_TITLE = "단독자";
+/** A new owner chat's title (사용자님 2026-12-20: only 담당자 and 보조자 are shown). */
+export const PERFORMER_CHAT_TITLE = "담당자";
+/** Default titles earlier versions gave an owner chat; a restored chat still titled so takes the current one. */
+export const LEGACY_CHAT_TITLES: readonly string[] = ["Main Agent", "수행자", "단독자"];
 
 export interface CapturedAgentRun {
   readonly parentAgentId: string;
@@ -152,7 +155,7 @@ export function restoreChatState(
   return withDirectSettings({
     ...(value.agentSettingsVersion === 1 ? {agentSettingsVersion: 1 as const} : {}),
     panelId: readNonEmptyString(value.panelId) ?? randomUUID(),
-    title: (storedTitle === "Main Agent" || storedTitle === "수행자") && (value.role ?? "main") === "main"
+    title: storedTitle !== undefined && LEGACY_CHAT_TITLES.includes(storedTitle) && (value.role ?? "main") === "main"
       ? PERFORMER_CHAT_TITLE : storedTitle ?? PERFORMER_CHAT_TITLE,
     ...(typeof value.projectRoot === "string" && isAbsolute(value.projectRoot) && !value.projectRoot.includes("\0")
       ? { projectRoot: value.projectRoot } : {}),

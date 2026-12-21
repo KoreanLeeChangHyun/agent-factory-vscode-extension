@@ -211,14 +211,10 @@ body:has(#agent-progress:not([hidden])) .status-item[data-progress-echo] { displ
 .status-preview-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; opacity: 0.6; font-style: italic; }
 .status-preview { grid-column: 2; grid-row: 1; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--af-muted); font-size: 11px; line-height: 1.4; }
 .status-order-actions { display: flex; align-self: center; grid-column: 4; grid-row: 1; gap: 2px; }
-/* Conductor and performer status bars side by side (Human request 2026-10-28, message 6b9c1eda). Each side lists its
-   shown items numbered in status bar order and, below, only the items it can still add. */
+/* The status bar's shown items numbered in status bar order and, below, only the items that can still be added
+   (Human request 2026-10-28, message bde65cac); the two lists are split by a horizontal rule. */
 #status-catalog { container-type: inline-size; }
-/* The two sides are split by a vertical rule; shown and available lists by a horizontal one. */
-.status-scope-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 0; align-items: start; }
-.status-scope-columns > [data-scope] { box-sizing: border-box; min-width: 0; padding-inline: 4px 14px; }
-.status-scope-columns > [data-scope="performer"] { padding-inline: 14px 4px; border-left: 1px solid var(--af-border); }
-.status-scope-columns > [data-scope] { align-self: stretch; }
+.status-scope-columns { display: flex; flex-direction: column; padding-inline: 4px; }
 .status-scope-column, .status-available-column { display: flex; flex-direction: column; gap: 3px; }
 .status-scope-column { padding-bottom: 12px; }
 .status-available-column { padding-top: 4px; border-top: 1px solid var(--af-border); }
@@ -232,13 +228,6 @@ body:has(#agent-progress:not([hidden])) .status-item[data-progress-echo] { displ
 #settings-panel-status #status-catalog .status-available-list .status-catalog-row { min-height: 26px; }
 #status-catalog .status-catalog-heading { margin-block: 8px 4px; }
 .status-side-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-block: 10px 4px; border-top: 1px solid var(--af-border); }
-/* A narrow screen keeps each bar together: conductor lists and actions, then the performer's. */
-@container (max-width: 640px) {
-  .status-scope-columns { grid-template-columns: minmax(0, 1fr); }
-  .status-scope-columns > [data-scope] { padding-inline: 4px; }
-  .status-scope-columns > [data-scope="performer"] { order: 1; border-left: 0; }
-  .status-scope-column[data-scope="performer"] { margin-top: 12px; padding-top: 4px; border-top: 1px solid var(--af-border); }
-}
 @container (max-width: 420px) {
   .status-available-list { grid-template-columns: minmax(0, 1fr); }
 }

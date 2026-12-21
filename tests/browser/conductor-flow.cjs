@@ -401,34 +401,9 @@ async function checkConductorFlow(page) {
     assert.deepEqual(captureErrors, []);
   } finally { await captureContext.close(); }
 
-  // Snapshot/feed races and stale replays use the runtime versions, including a role update before the snapshot.
-  const row = (kind, id, payload, version = 1, eventId = 0) => ({ kind: 'state', key: kind + ':' + id, payload: { id, ...payload }, version, id: eventId });
-  const conductor = row('conductor', 'c1', { ordinal: 1, status: 'idle' });
-  const request = row('request', 'q1', { conductorId: 'c1', title: '동시 질문', status: 'delegated' });
-  const worker = row('worker', 'w1', { requestId: 'q1', title: '대기 작업', status: 'running' });
-  await emit({ type: 'conductor.state', enabled: true, role: 'leader' });
-  await emit({ type: 'conductor.feed', cursor: 11, entries: [row('worker', 'w1', { ...worker.payload, status: 'completed', result: { summary: '완료' } }, 2, 11)] });
-  await emit({ type: 'conductor.state', enabled: true, role: 'follower' });
-  await emit({ type: 'conductor.snapshot', snapshot: { cursor: 10, state: [conductor, request, worker] } });
-  assert.equal(await page.locator('#conductor-queue-workers').isVisible(), false, 'Queue updates stay inside the conductor diagram');
-  assert.ok(await board.locator('.flow-viewport').evaluate(element => element.clientHeight) > 300,
-    JSON.stringify(await page.locator('#maestro-center').evaluate(element => ({ view: document.body.dataset.controlView,
-      children: [...element.children].map(node => ({ id: node.id || node.tagName, hidden: node.hidden, display: getComputedStyle(node).display, height: node.getBoundingClientRect().height })) }))));
-  await graph.locator('[data-kind="request"]').filter({ hasText: '동시 질문' }).click();
-  const queued = graph.locator('[data-kind="performer"]').filter({ hasText: '대기 작업' });
-  assert.equal(await queued.getAttribute('data-status'), 'completed');
-  await emit({ type: 'conductor.feed', cursor: 12, entries: [row('worker', 'w1', worker.payload, 1, 12)] });
-  assert.equal(await queued.getAttribute('data-status'), 'completed', 'Lower versions cannot regress the topology');
-  await emit({ type: 'conductor.feed', cursor: 13, entries: [row('worker', 'w1', { ...worker.payload, status: 'running' }, 3, 13)] });
-  await emit({ type: 'conductor.state', enabled: true, role: 'disconnected' });
-  assert.equal(await queued.getAttribute('data-status'), 'unknown');
-  await emit({ type: 'conductor.state', enabled: false });
-  assert.equal(await queued.count(), 0, 'Disabling the queue removes its projection without affecting managed loops');
-  await graph.locator('[data-kind="request"]').first().click();
-  assert.equal(await graph.locator('[data-kind="performer"][data-status="running"]').count(), 1);
   // Equal display names and shared ID prefixes still expose the full recorded session identity.
   const sessionIds = ['main-aaaaaaaa-1111-2222-3333-444444444444', 'main-aaaaaaaa-5555-6666-7777-888888888888'];
-  const sessionChats = sessionIds.map((agentId, i) => ({ chatId: 'identity-' + i, title: '지휘자',
+  const sessionChats = sessionIds.map((agentId, i) => ({ chatId: 'identity-' + i, title: '담당자', sessionRole: 'soloist',
     routes: [{ ...route('identity-' + i), agentId }], outputs: [] }));
   await emit({ type: 'control.flow.snapshot', chats: sessionChats });
   await emit({ type: 'project.tasks', entries: [], team: { status: 'ok', workers: [] } });
@@ -468,7 +443,6 @@ module.exports = { checkConductorFlow };
 async function checkConductorRowMotion(page, emit) {
   await page.keyboard.press('Escape');
   await page.getByRole('spinbutton', { name: '세션당 질의 수', exact: true }).fill('10');
-  await emit({ type: 'conductor.state', enabled: false });
   await emit({ type: 'requests.state', requests: [] });
   const statuses = ['running', 'waiting', 'completed', 'needs-human-decision', 'failed', 'cancelled', 'not-started', 'result-check', 'waiting-internal'];
   const chats = [{ chatId: 'row-motion', title: '목록 동작 확인', routes: statuses.map((status, i) => ({

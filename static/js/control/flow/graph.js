@@ -249,7 +249,6 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     }
     return result;
   }
-  let visibleSessionIds, sessionLimitState, owners = [];
   let showHidden = false;
   // The work tab lists every query of each session, reviewed or not; only the count limits it.
   function filters() { return host.openDetail ? { perSession, sessionCount, showHidden, grouping } : { status: status.values, period: period.values, from: from.value, to: to.value, search: search.value, perSession, sessionCount, showHidden, grouping }; }
@@ -287,14 +286,14 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     isFolded(id, empty) { return collapsed.has(id) || grouping === "domain" && empty && !expandedDomains.has(id); },
     toggleGroup(id, folded) { if (folded) { collapsed.delete(id); expandedDomains.add(id); } else { collapsed.add(id); expandedDomains.delete(id); } host.persist?.([...collapsed]); paint(); }
   });
-  // The work tab shows each conductor chat's owners' room; it repaints when a watched room changes.
+  // The work tab repaints when a watched one-to-one room changes.
   if (workList) host.teamRooms?.subscribe?.(() => paint());
   function paint() {
     if (workList) {
       overviewWidth = viewport.clientWidth;
       const view = globalThis.AgentFactoryConductorFlowView(model, filters());
       if (workList.element.parentElement !== viewport) viewport.replaceChildren(workList.element);
-      workList.render(view, { grouping, perSession, sessionCount, visibleSessionIds, selected, owners, sessionLimit: sessionLimitState, modelAliases: model.modelAliases });
+      workList.render(view, { grouping, perSession, sessionCount, selected, modelAliases: model.modelAliases });
       observed.textContent = sourceError || (from.value && to.value && from.value > to.value ? t("conductorFlow.invalidPeriod") : "");
       return;
     }
@@ -625,15 +624,6 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
   sessionLimit.addEventListener("blur", () => { sessionLimit.value = String(sessionCount); });
   questionLimit.addEventListener("blur", () => { questionLimit.value = String(perSession); });
   return {
-    setSessionDisplay(value) {
-      if (!Number.isSafeInteger(value.count) || value.count < 1 || !Array.isArray(value.agentIds)) return;
-      sessionCount = value.count; sessionLimit.value = String(sessionCount); visibleSessionIds = value.agentIds;
-      // "+ 새 담당자" adds no owner once the plugin refuses another (`canAddOwner`, the project's owner limit; Human
-      // 2026-11-14, message 32f4b0f5). The window shows the verdict; it does not count owners itself (unit E9).
-      sessionLimitState = typeof value.canAdd === "boolean" ? { count: value.count, full: !value.canAdd } : undefined;
-    },
-    /** Each open conductor chat's primary session, called owners and reservations, for the owner window. */
-    setOwners(value) { owners = Array.isArray(value) ? value : []; paint(); },
     setShowHidden(value) { showHidden = Boolean(value); paint(); },
     /** The filters; the control center shows them in its header tool area. */
     toolbar,

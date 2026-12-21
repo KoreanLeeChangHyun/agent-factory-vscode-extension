@@ -6,9 +6,9 @@ globalThis.AgentFactoryChat.composerEvents = function (host) {
 
   const {
     attachButton, cancelRun, chatAgents, chatAgentSettings, chatAttachments, chatBot, chatComposer, chatInputHistory,
-    chatNavigation, chatPromptShortcuts, chatScrollFollow, chatSecureKeyPicker, chatSessionMentions, chatSessionTabs,
+    chatNavigation, chatPromptShortcuts, chatScrollFollow, chatSecureKeyPicker, chatOwnerMentions,
     chatShortcuts, chatUserShell, factoryBot, fastModeButton, hasComposerContent, inputFeedback, isolationSession,
-    modelButton, openSetting, orchestrateModeButton, persist, prompt, questionButton, questionMenu, renderRunStatus,
+    modelButton, openSetting, persist, prompt, questionButton, questionMenu,
     resizePrompt, saveComposerSettings, sendButton, singleSettings, state, t, updateComposerControls,
     updateModeControls, vscode, workIsolationButton, workIsolationValue
   } = host;
@@ -112,7 +112,7 @@ globalThis.AgentFactoryChat.composerEvents = function (host) {
   // secure keys) answers its own keys; an IME composition ends before anything is sent; then the new-line key, the
   // input recall and the configured send key. The bot key and shell mode run before this in capture (global-keys.js).
   let compositionSendPending = false;
-  const pickerOpen = () => chatPromptShortcuts.open || chatSessionMentions.open || chatSecureKeyPicker.open;
+  const pickerOpen = () => chatPromptShortcuts.open || chatOwnerMentions.open || chatSecureKeyPicker.open;
   prompt.addEventListener("keydown", function (event) {
     const binding = chatShortcuts.shortcutFromEvent(event), keys = chatShortcuts.shortcuts;
     // The send key that ends a composition (the last Hangul syllable) commits it and then sends once. This holds for a
@@ -188,31 +188,22 @@ globalThis.AgentFactoryChat.composerEvents = function (host) {
     persist();
     saveComposerSettings();
   });
-  orchestrateModeButton.addEventListener("click", function () {
-    if (typeof state.conductorChat === "boolean") return;
-    state.orchestrateMode = !state.orchestrateMode;
-    updateModeControls();
-    renderRunStatus();
-    persist();
-  });
   workIsolationButton.addEventListener("click", function () {
-    // A numbered tab of a conductor chat switches only that owner session; elsewhere the project's value.
+    // An owner chat switches only its session; elsewhere the project's value.
     const session = isolationSession(), value = !workIsolationValue();
+    // A new owner chat keeps its choice until its first message binds the session (composer-controls.js).
+    if (!session && state.role === "main" && !state.agentId) {
+      state.newChatWorkIsolation = value;
+      updateModeControls();
+      return;
+    }
     if (session) state.sessionWorkIsolation = { ...state.sessionWorkIsolation, [session]: value };
     else state.workIsolation = value;
     updateModeControls();
     vscode.postMessage({ type: "workIsolation.set", value, ...(session ? { agentId: session } : {}) });
   });
   prompt.addEventListener("input", function () { inputFeedback.hidden = true; });
-  // In a conductor chat the two-bubble button opens the owners' room (Human 2026-11-15, message 99d1efd1: "이거 대화방으로
-  // 바꿉시다"); a single chat keeps its question list there.
-  const roomButton = () => state.role === "main" && state.conductorChat === true;
   questionButton.addEventListener("click", function () {
-    if (roomButton()) {
-      chatNavigation.closeQuestionMenu(false);
-      chatSessionTabs.showRoom?.(!chatSessionTabs.room?.());
-      return;
-    }
     if (questionMenu.hidden) {
       chatNavigation.openQuestionMenu();
     } else {

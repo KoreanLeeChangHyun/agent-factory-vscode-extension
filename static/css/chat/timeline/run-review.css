@@ -23,3 +23,20 @@
 .answer-changes button.answer-changes-file:disabled { color: var(--vscode-descriptionForeground); cursor: default; }
 .answer-changes-file-stats { font-size: 11px; }
 .answer-changes button.answer-changes-file:disabled .answer-changes-file-stats { opacity: 0.8; }
+
+/* Accept and revert of one file's change (design-main-chat 29.6): two small icon buttons after the file, or the decision. */
+.answer-changes-review, .helper-change-list .answer-changes-review { display: inline-flex; gap: 1px; align-items: center; margin-left: 0.2ch;
+  vertical-align: middle; }
+.answer-changes-review > button { --af-icon-button-size: 18px; font-size: 12px; line-height: 1; }
+.answer-changes-review[data-decision] { color: var(--vscode-descriptionForeground); font-size: 11px; }
+
+/* An owner's helper worktree under the helper detail's files (design-main-chat 29.7): one line, Merge and Discard, and a
+   conflict's files. No border or fold of its own. */
+.helper-workspace { display: grid; gap: 4px; margin-top: 6px; font-size: 12px; }
+.helper-workspace-line { display: flex; flex-wrap: wrap; gap: 0.4ch; align-items: center; color: var(--vscode-descriptionForeground); }
+.helper-workspace-branch { color: var(--vscode-foreground); font-family: var(--vscode-editor-font-family); overflow-wrap: anywhere; }
+.helper-workspace[data-status="conflict"] .helper-workspace-status, .helper-workspace[data-status="failed"] .helper-workspace-status {
+  color: var(--vscode-errorForeground); }
+.helper-workspace-actions { display: flex; gap: 6px; }
+.helper-workspace-files { margin: 0; padding-left: 1ch; list-style: none; font-family: var(--vscode-editor-font-family); overflow-wrap: anywhere; }
+.helper-workspace-reason { color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }

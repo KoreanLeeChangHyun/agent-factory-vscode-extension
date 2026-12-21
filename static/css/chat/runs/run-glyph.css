@@ -2,22 +2,12 @@
    linked right after it). The waiting-messages wave's dots stay in composer.css; its pause, reduced-motion and forced-colours lines are here. */
 html[data-af-hidden="true"] .agent-progress .run-status-label::after { animation-play-state: paused; }
 
-/* Chat status line: the run glyph shows work leaving a hub for several targets. Packets reach their targets only while
-   the run is observed running ("dispatch"); before that ("hold") they gather at the hub over dashed lanes and hollow
-   targets, so waiting never reads as assigned. The 20×12 box keeps the hub on the composer border like the old dot. */
+/* Chat status line: the run glyph is the spinner component drawn in SVG in a 12px box; the label sits one gap after it. */
 .agent-progress .run-status-pulse.run-flow {
-  width: 20px; height: 12px; border-radius: 0; background: transparent; overflow: visible;
-  color: var(--run-status-text-color); }
+  width: var(--af-status-icon-size); height: 12px; border-radius: 0; background: transparent; overflow: visible;
+  color: var(--run-status-text-color); animation: none; }
 .agent-progress .run-status-pulse.run-flow::before, .agent-progress .run-status-pulse.run-flow::after { content: none; }
-.agent-progress .run-status-pulse.run-flow { animation: none; }
-.run-flow-glyph { display: block; width: 20px; height: 12px; overflow: visible; }
-.run-flow-glyph * { transform-box: view-box; }
-/* Single execution has a rounded rotating arc, without the conductor's outgoing lanes or targets.
-   A chat keeps one mode, so the single glyph uses its own 12px box and the label sits one gap after the arc. */
-.run-single-glyph { display: none; width: var(--af-status-icon-size); height: var(--af-status-icon-size); overflow: visible; }
-.agent-progress[data-glyph="single"] .run-status-pulse.run-flow { width: var(--af-status-icon-size); }
-.agent-progress[data-glyph="single"] .run-flow-glyph { display: none; }
-.agent-progress[data-glyph="single"] .run-single-glyph { display: block; }
+.run-single-glyph { display: block; width: var(--af-status-icon-size); height: var(--af-status-icon-size); overflow: visible; }
 .run-single-ring { fill: none; stroke: currentColor; stroke-width: var(--af-spinner-stroke); opacity: .22; }
 .run-single-orbit { fill: none; stroke: currentColor; stroke-width: var(--af-spinner-stroke); stroke-linecap: round; stroke-dasharray: 10 24.56; }
 .run-single-core { fill: currentColor; }
@@ -30,65 +20,14 @@ html[data-af-hidden="true"] .agent-progress .run-status-label::after { animation
    shared af-spin period, and while waiting its core pulses like a status dot. */
 .agent-progress[data-flow="single"] .run-single-orbit { animation: af-spin var(--af-spin-period) linear infinite; }
 .agent-progress[data-flow="hold"] .run-single-core { animation: af-status-pulse var(--af-pulse-period) ease-in-out infinite; transform-origin: 6px 6px; transform-box: view-box; }
-.run-flow-lane { fill: none; stroke: currentColor; stroke-width: .9; stroke-linecap: round; opacity: .35; stroke-dasharray: 1.4 1.6; }
-.run-flow-target { fill: none; stroke: currentColor; stroke-width: .9; opacity: .6; }
-.run-flow-hub { fill: currentColor; transform-origin: 3px 6px; }
-.run-flow-packet { fill: currentColor; opacity: 0; }
-.agent-progress[data-flow="dispatch"] .run-flow, .agent-progress[data-flow="decision"] .run-flow-hub { color: var(--run-status-active-color); }
-.agent-progress[data-flow="dispatch"] .run-flow-lane { stroke-dasharray: none; opacity: .45; }
-.agent-progress[data-flow="dispatch"] .run-flow-target { fill: currentColor; stroke: none; opacity: .4; transform-origin: 17.6px 6px; }
-.agent-progress[data-flow="dispatch"] .run-flow-target:nth-child(2) { transform-origin: 17.6px 1.8px; }
-.agent-progress[data-flow="dispatch"] .run-flow-target:nth-child(4) { transform-origin: 17.6px 10.2px; }
+.agent-progress[data-flow="decision"] .run-flow { color: var(--run-status-active-color); }
 
-@keyframes af-flow-hub { 0%, 100% { transform: scale(.82); } 50% { transform: scale(1.06); } }
-@keyframes af-flow-dispatch-a { 0% { transform: translate(0, 0); opacity: 0; } 8% { opacity: 1; } 55% { transform: translate(12.6px, -4.2px); opacity: 1; } 62%, 100% { transform: translate(12.6px, -4.2px); opacity: 0; } }
-@keyframes af-flow-dispatch-b { 0% { transform: translate(0, 0); opacity: 0; } 8% { opacity: 1; } 55% { transform: translate(12.6px, 0); opacity: 1; } 62%, 100% { transform: translate(12.6px, 0); opacity: 0; } }
-@keyframes af-flow-dispatch-c { 0% { transform: translate(0, 0); opacity: 0; } 8% { opacity: 1; } 55% { transform: translate(12.6px, 4.2px); opacity: 1; } 62%, 100% { transform: translate(12.6px, 4.2px); opacity: 0; } }
-@keyframes af-flow-receive { 0%, 50%, 100% { opacity: .4; transform: scale(1); } 58% { opacity: 1; transform: scale(1.35); } 75% { opacity: .75; transform: scale(1); } }
-/* Waiting: a packet steps off the hub and returns; it never travels a lane. */
-@keyframes af-flow-hold { 0%, 100% { transform: translate(0, 0); opacity: 0; } 35% { transform: translate(2.6px, 0); opacity: .9; } 65% { transform: translate(2.6px, 0); opacity: .9; } }
-
-.agent-progress[data-flow="dispatch"] .run-flow-hub, .agent-progress[data-flow="hold"] .run-flow-hub { animation: af-flow-hub calc(1.8s * var(--af-motion-scale, 1)) ease-in-out infinite; }
-.agent-progress[data-flow="dispatch"] .run-flow-packet-a { animation: af-flow-dispatch-a calc(1.8s * var(--af-motion-scale, 1)) ease-in-out infinite; }
-.agent-progress[data-flow="dispatch"] .run-flow-packet-b { animation: af-flow-dispatch-b calc(1.8s * var(--af-motion-scale, 1)) ease-in-out calc(.6s * var(--af-motion-scale, 1)) infinite; }
-.agent-progress[data-flow="dispatch"] .run-flow-packet-c { animation: af-flow-dispatch-c calc(1.8s * var(--af-motion-scale, 1)) ease-in-out calc(1.2s * var(--af-motion-scale, 1)) infinite; }
-.agent-progress[data-flow="dispatch"] .run-flow-target:nth-child(2) { animation: af-flow-receive calc(1.8s * var(--af-motion-scale, 1)) ease-out infinite; }
-.agent-progress[data-flow="dispatch"] .run-flow-target:nth-child(3) { animation: af-flow-receive calc(1.8s * var(--af-motion-scale, 1)) ease-out calc(.6s * var(--af-motion-scale, 1)) infinite; }
-.agent-progress[data-flow="dispatch"] .run-flow-target:nth-child(4) { animation: af-flow-receive calc(1.8s * var(--af-motion-scale, 1)) ease-out calc(1.2s * var(--af-motion-scale, 1)) infinite; }
-.agent-progress[data-flow="hold"] .run-flow-packet { animation: af-flow-hold calc(2.4s * var(--af-motion-scale, 1)) ease-in-out infinite; }
-.agent-progress[data-flow="hold"] .run-flow-packet-b { animation-delay: calc(.8s * var(--af-motion-scale, 1)); }
-.agent-progress[data-flow="hold"] .run-flow-packet-c { animation-delay: calc(1.6s * var(--af-motion-scale, 1)); }
-
-/* Router/Output keeps the legacy status decoration still; the queue wave never changes its count. */
-.pipeline-screen #run-status .run-status-pulse,
-.pipeline-screen #run-status .run-status-pulse::before,
-.pipeline-screen #run-status .run-status-pulse::after,
-.pipeline-screen #run-status .task-flow-model { animation: none !important; }
-.agent-progress[data-flow="collect"] .run-flow { color: var(--run-status-active-color); }
-.agent-progress[data-flow="collect"] .run-flow-hub { transform-origin: 17.3px 6px; }
-.agent-progress[data-flow="collect"] .run-flow-lane { stroke-dasharray: none; }
-@keyframes af-flow-collect-a { 0% { transform: translate(0, 0); opacity: 0; } 8% { opacity: 1; } 55% { transform: translate(12.4px, 4.2px); opacity: 1; } 62%, 100% { transform: translate(12.4px, 4.2px); opacity: 0; } }
-@keyframes af-flow-collect-b { 0% { transform: translate(0, 0); opacity: 0; } 8% { opacity: 1; } 55% { transform: translate(12.4px, 0); opacity: 1; } 62%, 100% { transform: translate(12.4px, 0); opacity: 0; } }
-@keyframes af-flow-collect-c { 0% { transform: translate(0, 0); opacity: 0; } 8% { opacity: 1; } 55% { transform: translate(12.4px, -4.2px); opacity: 1; } 62%, 100% { transform: translate(12.4px, -4.2px); opacity: 0; } }
-.agent-progress[data-flow="collect"] .run-flow-hub { animation: af-flow-hub calc(1.8s * var(--af-motion-scale, 1)) ease-in-out infinite; }
-.agent-progress[data-flow="collect"] .run-flow-packet-a { animation: af-flow-collect-a calc(1.8s * var(--af-motion-scale, 1)) ease-in-out infinite; }
-.agent-progress[data-flow="collect"] .run-flow-packet-b { animation: af-flow-collect-b calc(1.8s * var(--af-motion-scale, 1)) ease-in-out calc(.6s * var(--af-motion-scale, 1)) infinite; }
-.agent-progress[data-flow="collect"] .run-flow-packet-c { animation: af-flow-collect-c calc(1.8s * var(--af-motion-scale, 1)) ease-in-out calc(1.2s * var(--af-motion-scale, 1)) infinite; }
-
-html[data-af-hidden="true"] :is(.run-flow-glyph *, .run-single-glyph *, .queue-flow i) { animation-play-state: paused; }
+html[data-af-hidden="true"] :is(.run-single-glyph *, .queue-flow i) { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
-  .run-flow-glyph *, .run-single-glyph *, .queue-flow i { animation: none !important; }
-  /* Still glyphs keep the meaning: dispatch shows a packet on each lane, hold keeps one beside the hub. */
-  .agent-progress[data-flow="dispatch"] .run-flow-packet-a { opacity: 1; transform: translate(8px, -2.7px); }
-  .agent-progress[data-flow="dispatch"] .run-flow-packet-b { opacity: 1; transform: translate(8px, 0); }
-  .agent-progress[data-flow="dispatch"] .run-flow-packet-c { opacity: 1; transform: translate(8px, 2.7px); }
-  .agent-progress[data-flow="hold"] .run-flow-packet-a { opacity: .9; transform: translate(2.6px, 0); }
-  .agent-progress[data-flow="collect"] .run-flow-packet-a { opacity: 1; transform: translate(8px, 2.7px); }
-  .agent-progress[data-flow="collect"] .run-flow-packet-b { opacity: 1; transform: translate(8px, 0); }
-  .agent-progress[data-flow="collect"] .run-flow-packet-c { opacity: 1; transform: translate(8px, -2.7px); }
+  .run-single-glyph *, .queue-flow i { animation: none !important; }
 }
 @media (forced-colors: active) {
-  .run-flow-glyph, .run-single-glyph { forced-color-adjust: none; color: CanvasText; }
-  .agent-progress:is([data-flow="dispatch"], [data-flow="collect"], [data-flow="single"]) :is(.run-flow-glyph, .run-single-glyph) { color: Highlight; }
+  .run-single-glyph { forced-color-adjust: none; color: CanvasText; }
+  .agent-progress[data-flow="single"] .run-single-glyph { color: Highlight; }
   .queue-flow i { forced-color-adjust: none; background: CanvasText; }
 }

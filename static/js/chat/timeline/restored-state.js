@@ -16,8 +16,8 @@ globalThis.AgentFactoryChat.restoredState = function (host) {
     capturedRun: normalizeCapturedRun(saved?.capturedRun, saved?.agentId),
     conversationId: typeof saved?.conversationId === "string" ? saved.conversationId : undefined,
     title: typeof saved?.title === "string" && saved.title.trim()
-      ? saved.title === "Main Agent" && (saved?.role ?? "main") === "main" ? "수행자" : saved.title
-      : "수행자",
+      ? ["Main Agent", "수행자", "단독자"].includes(saved.title) && (saved?.role ?? "main") === "main" ? "담당자" : saved.title
+      : "담당자",
     role: ["main", "work", "verification"].includes(saved?.role) ? saved.role : "main",
     verifiedWorkRunId: typeof saved?.verifiedWorkRunId === "string" ? saved.verifiedWorkRunId : undefined,
     draft: typeof saved?.draft === "string" ? saved.draft : "",
@@ -26,7 +26,6 @@ globalThis.AgentFactoryChat.restoredState = function (host) {
     secureKeyReferences: settingsHome ? [] : saved?.secureKeyReferences,
     autoScroll: saved?.autoScroll !== false,
     // Ordinary Enter sends orchestrator mode unless the Human switches this chat to worker mode (direct).
-    orchestrateMode: saved?.orchestrateMode !== false,
     // Per project; the host restores it on initialize and stores every change.
     workIsolation: false,
     // A conductor chat's owner sessions with their own Work isolation value, by agent ID; the host restores them too.
@@ -49,15 +48,7 @@ globalThis.AgentFactoryChat.restoredState = function (host) {
     startedMessageIds: Array.isArray(saved?.startedMessageIds) ? saved.startedMessageIds : [],
     pendingRequests: Array.isArray(saved?.pendingRequests) ? saved.pendingRequests.map(item => ({ ...item, hostAcknowledged: false, rejected: false, confirming: true })) : [],
     messageRoutes: saved?.messageRoutes || {},
-    // A conductor chat shows every session's conversation; a saved session tab of an earlier version is not read
-    // (Human 2026-11-15: the tab bar moved to the owner window). Where each session's own history continues stays.
-    sessionHistory: {},
     recoveredRequest: saved?.recoveredRequest,
-    conductorView: {
-      filter: ["all", "tasks", "decisions"].includes(saved?.conductorView?.filter) ? saved.conductorView.filter : "all",
-      target: typeof saved?.conductorView?.target === "string" ? saved.conductorView.target : "",
-      collapsed: { ...saved?.conductorView?.collapsed }, answers: { ...saved?.conductorView?.answers }
-    },
     timeline: chatTimeline.collapseAdjacentReads(chatTimeline.collapseCancellationNotices(Array.isArray(saved?.timeline) ? saved.timeline : [])),
     statusItems: normalizeStatusItems(saved?.statusItems),
     shellMode: saved?.shellMode === true || undefined,
@@ -159,7 +150,7 @@ globalThis.AgentFactoryChat.restoredState = function (host) {
       /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/.test(model) && typeof enabled === "boolean"));
   }
   function normalizeAgentFastModes(value, legacy) {
-    const roles = ["main", "router", "resolver", "work", "workLight", "verification", "explore", "scribe", "designer"];
+    const roles = ["main", "direct", "router", "resolver", "work", "workLight", "verification", "explore", "scribe", "designer"];
     const legacyModes = normalizeModelFastModes(legacy);
     const result = {};
     for (const role of roles) {

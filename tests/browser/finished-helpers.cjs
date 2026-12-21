@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { artifactDirectory } = require('../support/artifact-output.cjs');
+const { ownerChats } = require('../support/owner-chats.cjs');
 
 // The owner window's progress column lists only the helpers at work (Human 2026-11-17, "이렇게 히스토리 남는건 별로임"):
 // a helper seen ending reads "✓ 완료" for about five seconds and leaves; one that had already ended when the screen opened
@@ -38,7 +39,7 @@ async function checkFinishedHelpers(page) {
   async function open(folds) {
     await page.goto(center);
     await emit({ type: 'control.center.project', view: 'flow', ...(folds ? { flowCollapsed: folds } : {}) });
-    await emit({ type: 'control.flow.snapshot', chats: [chat] });
+    await emit({ type: 'control.flow.snapshot', chats: ownerChats([chat]) });
   }
   const media = process.env.AF_FINISHED_HELPERS_MEDIA, out = artifactDirectory('finished-helpers');
   const capture = async name => {

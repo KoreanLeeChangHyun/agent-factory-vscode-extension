@@ -113,76 +113,24 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
   /** The routed Main session is marked once on the user's own message; replies do not repeat it. */
   function sessionFor(event) {
     const route = state.messageRoutes[event.id];
-    // A conductor chat distributes direct messages too (Human decision 2026-11-10); a single chat's have no route.
-    if (event.submission?.taskMode === "direct" && state.conductorChat !== true) return undefined;
+    // A former conductor chat distributed direct messages too (Human decision 2026-11-10); an owner chat's have no route.
+    if (event.submission?.taskMode === "direct" && state.readOnly !== true) return undefined;
     if (route?.agentId && ["completed", "skipped"].includes(route.status)) return route.agentId;
     return flowFor(event.id, event.submission?.runId)?.run?.agentId;
   }
 
-  function renderAssignment(content, id, interactive = true) {
+  /** Where an old record's message went: the session's number as a chip at the very front of the text, read-only. */
+  function renderAssignment(content, id) {
     const route = state.messageRoutes[id];
     if (!route?.agentId || !["completed", "skipped"].includes(route.status)) return;
-    const target = host.sessionName?.(route.agentId) || sessionLabel(route.agentId);
-    const detail = host.sessionDetail?.(route.agentId) || route.agentId;
-    // Where the message went comes first, in the first character's place: the session's number as a chip, not the word
-    // "assigned" (Human 2026-11-09, message 9faf689b; at the very front of the text, Human 2026-11-15, "첫 글자에 누구
-    // 한테 배정이 됬는지"). The accessible name still says it was assigned there.
-    const fill = element => {
-      const name = document.createElement("span");
-      name.className = "message-assignment-target"; name.textContent = target;
-      element.replaceChildren(name);
-      element.setAttribute("aria-label", t("messageFlow.assignedTo", target));
-    };
-    // In a conductor chat with numbered sessions the mark opens a menu to send the message again to another session
-    // (Human 2026-11-09, message d71424af); otherwise it is plain text.
-    const choices = interactive ? host.sessionChoices?.(route.agentId) || [] : [];
+    const target = sessionLabel(route.agentId);
     const mark = document.createElement("span");
     mark.className = "message-assignment";
-    if (!choices.length) {
-      // The session's number (A03) once the host has told it; the shortened ID until then. The role is in the tooltip.
-      fill(mark); mark.title = detail; content.prepend(mark); return;
-    }
-    const toggle = document.createElement("button");
-    toggle.type = "button"; toggle.className = "message-assignment-toggle"; fill(toggle);
-    toggle.title = detail + "\n" + t("sessionTabs.resendLabel");
-    toggle.setAttribute("aria-haspopup", "menu"); toggle.setAttribute("aria-expanded", "false");
-    const menu = document.createElement("div");
-    menu.className = "message-assignment-menu"; menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", t("sessionTabs.resendLabel")); menu.hidden = true;
-    // The open menu floats over the conversation from the document body, because each message clips what it paints;
-    // it closes when the view scrolls or another place is clicked.
-    let release = () => {};
-    const close = focus => { menu.hidden = true; menu.remove(); toggle.setAttribute("aria-expanded", "false"); release(); if (focus) toggle.focus(); };
-    for (const choice of choices) {
-      const item = document.createElement("button");
-      item.type = "button"; item.setAttribute("role", "menuitem"); item.dataset.sessionTarget = choice.agentId;
-      item.textContent = t("sessionTabs.resend", choice.number); item.title = choice.detail;
-      item.addEventListener("click", event => { event.stopPropagation(); close(false); host.resendTo?.(id, choice.agentId); });
-      menu.append(item);
-    }
-    toggle.addEventListener("click", event => {
-      event.stopPropagation();
-      if (!menu.hidden) { close(false); return; }
-      document.body.append(menu); menu.hidden = false; toggle.setAttribute("aria-expanded", "true");
-      // Below the mark, or above it when the space below is short; it follows the mark while the view moves.
-      const place = () => {
-        const anchor = toggle.getBoundingClientRect(), height = menu.offsetHeight;
-        if (!toggle.isConnected || anchor.bottom < 0 || anchor.top > innerHeight) { close(false); return; }
-        menu.style.left = Math.max(4, Math.min(anchor.left, innerWidth - menu.offsetWidth - 4)) + "px";
-        menu.style.top = (anchor.bottom + 2 + height > innerHeight - 4 ? Math.max(4, anchor.top - 2 - height) : anchor.bottom + 2) + "px";
-      };
-      place();
-      menu.querySelector("button")?.focus({ preventScroll: true });
-      const outside = click => { if (!mark.contains(click.target) && !menu.contains(click.target)) close(false); };
-      const scrolled = event => { if (!menu.contains(event.target)) place(); };
-      document.addEventListener("click", outside, true); document.addEventListener("scroll", scrolled, true);
-      release = () => { document.removeEventListener("click", outside, true); document.removeEventListener("scroll", scrolled, true); release = () => {}; };
-    });
-    menu.addEventListener("keydown", event => {
-      const items = [...menu.querySelectorAll("button")], index = items.indexOf(document.activeElement);
-      if (event.key === "Escape") { event.preventDefault(); close(true); }
-      else if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); items[(index + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus(); }
-    });
-    mark.append(toggle);
+    const name = document.createElement("span");
+    name.className = "message-assignment-target"; name.textContent = target;
+    mark.replaceChildren(name);
+    mark.setAttribute("aria-label", t("messageFlow.assignedTo", target));
+    mark.title = route.agentId;
     content.prepend(mark);
   }
 

@@ -17,6 +17,7 @@ import type { ManagedPanel, RuntimeConnection } from "./managed-panel";
 import type { PanelHost } from "./panel-host";
 import { sessionMissing, type PanelSessions } from "../sessions";
 import { panelPermissionMode } from "../permissions/permission-mode";
+import { refreshConversationUsage } from "../commands/conversation-usage";
 
 /** How often an open Main chat checks whether the project's periodic documents check is due. */
 const DOCS_AUDIT_CHECK_MS = 60 * 1000;
@@ -121,7 +122,8 @@ export class ChatViews {
       panelId: managed.state.panelId,
       title: managed.state.title,
       role: managed.state.role ?? "main",
-      conductorChat: this.host.isConductorChat(managed.state),
+      // A chat recorded as the former conductor opens as read-only history: its records stay, it no longer sends.
+      readOnly: this.host.isFormerConductorChat(managed.state),
       verifiedWorkRunId: managed.state.verifiedWorkRunId,
       projectName: workspaceName(),
       runtimeAvailable: connection.available,
@@ -185,6 +187,7 @@ export class ChatViews {
       if (managed.state.agentId && connection.available) {
         // A history failure must not leave the active run unchecked.
         await guard(() => this.host.restoreConversationHistory(managed, connection.client));
+        void refreshConversationUsage(this.host, managed);
         await this.host.ensureController(managed);
         managed.controller?.replayPresentation();
         try {
@@ -200,7 +203,6 @@ export class ChatViews {
       await docsAuditOffer;
       managed.composerReady = true;
       if (managed.requestReveal) await this.host.post(managed.panel, managed.requestReveal);
-      await this.host.owners.composerReady(managed);
       for (const text of managed.composerReferences?.splice(0) ?? []) await this.host.post(managed.panel, { type: "composer.reference", text });
       if (managed.initialPrompt) { await this.host.post(managed.panel, { type: "composer.prefill", text: managed.initialPrompt }); managed.initialPrompt = undefined; }
     } finally {

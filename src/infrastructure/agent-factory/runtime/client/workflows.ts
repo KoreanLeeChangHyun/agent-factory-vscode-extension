@@ -18,7 +18,7 @@ import { REVISION_LIMIT_EXTENSION, type ChildAgentSession, type RevisionLimitDec
 import { truncate } from "../runs/events";
 import type { ClientCore } from "./client-core";
 
-type DecisionCommand = "close" | "extend-revisions" | "stop-task" | "answer" | "restart";
+type DecisionCommand = "close" | "extend-revisions" | "stop-task" | "answer" | "restart" | "workspace";
 
 export async function stopTask(client: ClientCore, mainAgentId: string, target: TaskStopTarget): Promise<Record<string, unknown> | undefined> {
   const agents = await client.listChildSessions(mainAgentId);
@@ -106,6 +106,12 @@ export async function answerWorkflow(client: ClientCore, mainAgentId: string, wo
   if (question.questionHash !== questionHash || !answer.trim()) throw new Error("Decision question changed; reload it before answering");
   const response = { decisionId, questionHash, answer, projectRoot: client.projectRoot, loopId, taskId: question.taskId ?? undefined, runId: question.runId ?? undefined };
   return workflowDecision(client, mainAgentId, workAgentId, loopId, "answer", ["--response-json", JSON.stringify(response)], answer, "Workflow answer failed");
+}
+
+/** The Human's merge or discard of an owner's helper worktree that waits for review (`loop.py workspace`, design-main-chat 29.7). */
+export function reviewHelperWorkspace(client: ClientCore, mainAgentId: string, workAgentId: string, loopId: string, action: "merge" | "discard"): Promise<Record<string, unknown>> {
+  return workflowDecision(client, mainAgentId, workAgentId, loopId, "workspace", ["--action", action],
+    `Human selected ${action} of the helper's worktree`, "Helper worktree " + action + " failed", ":workspace:" + action);
 }
 
 /** The project snapshot's workflow of this loop (unit 30): the plugin reads the loop and its parent run. */

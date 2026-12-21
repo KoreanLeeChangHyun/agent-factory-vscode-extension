@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 // A reopened conversation (helper screens L8 and L5): the runtime's history holds the messages without the commands that
 // started helpers, so each owner run whose loops name it gets one helper line after its message, as the live chat shows
 // it under the start command, and in the same order the helper dock lists them. A run whose command is in the chat keeps its
-// line there and gets no second one. Every helper is named with the one rule all screens use (helperName: "A01-2").
+// line there and gets no second one. Every helper is named with the one rule all screens use (helperName: "Helper 2").
 exports.checkRestoredHelpers = async function (page) {
   const emit = message => page.evaluate(message => new Promise(resolve => {
     window.addEventListener('message', () => requestAnimationFrame(() => requestAnimationFrame(resolve)), { once: true });
@@ -23,9 +23,8 @@ exports.checkRestoredHelpers = async function (page) {
     { type: 'assistant', id: 'history-assistant-b', runId: 'run-owner-b', text: 'Started.' }] };
 
   await page.setViewportSize({ width: 1200, height: 900 });
-  await emit({ type: 'host.initialize', panelId: 'restored-helpers', role: 'main', conductorChat: false, runtimeAvailable: true, running: false, agentId: 'main-restored', conversationId: 'conversation-restored' });
+  await emit({ type: 'host.initialize', panelId: 'restored-helpers', role: 'main', runtimeAvailable: true, running: false, agentId: 'main-restored', conversationId: 'conversation-restored' });
   await emit({ type: 'conversation.history', agentId: 'main-restored', history });
-  await emit({ type: 'chat.sessions', sessions: [{ agentId: 'main-restored', number: 'A01', role: 'main' }] });
   await emit({ type: 'agents.list', agents, workflows, workflowsComplete: true, helperNumbers: { 'main-restored': { 'helper-r1': 1, 'helper-r2': 2, 'helper-r3': 3 } } });
   await page.waitForFunction(() => document.querySelectorAll('#timeline .message-helper .helper-line').length === 3);
 
@@ -35,11 +34,11 @@ exports.checkRestoredHelpers = async function (page) {
   assert.deepEqual(order, ['history-user-a', 'helpers:helper-r1,helper-r2', 'history-assistant-a', 'history-user-b', 'helpers:helper-r3', 'history-assistant-b']);
   const lines = page.locator('#timeline .helper-line');
   // One name for a helper everywhere: the line, and the helper dock's row and detail.
-  assert.deepEqual(await lines.locator('.act-verb').allTextContents(), ['A01-1 · Explore', 'A01-2 · Build', 'A01-3 · Build']);
+  assert.deepEqual(await lines.locator('.act-verb').allTextContents(), ['Helper 1 · Explore', 'Helper 2 · Build', 'Helper 3 · Build']);
   assert.deepEqual(await lines.evaluateAll(rows => rows.map(row => row.querySelector('.af-state-mark').dataset.kind)), ['done', 'working', 'done']);
   await lines.nth(1).locator('.helper-head').click();
   assert.equal(await page.locator('#helper-dock-list .af-list-row[aria-selected="true"]').getAttribute('data-helper-key'), 'helper:loop-r2');
-  assert.match(await page.locator('#helper-dock-detail .helper-detail-name').textContent(), /A01-2/);
+  assert.match(await page.locator('#helper-dock-detail .helper-detail-name').textContent(), /Helper 2/);
 
   // A run whose start command is in the chat keeps its helper under that command, with no second line.
   await emit({ type: 'run.activity', id: 'run-owner-b:command-1', category: 'command', phase: 'completed', exitCode: 0,

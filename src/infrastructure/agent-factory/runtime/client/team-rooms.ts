@@ -1,13 +1,12 @@
-/** Team rooms, messages and owner reservations through the plugin's `messages.py` (moved from `agent-client.ts`, unit 30). */
+/** Team rooms, owners' one-to-one conversations and mentions through the plugin's `messages.py` (moved from `agent-client.ts`, unit 30). */
 import { lstat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type * as OwnerMentionsTypes from "../../../../modules/owners";
 import type { TeamMemberProfile, TeamRoomEntry, TeamRoomEntryKind, TeamRoomSummary, TeamStatusRow } from "../../../../protocol/messages";
 import { isMissingFile } from "../managed-files";
 import { MANAGED_ID, readRecordOrUndefined } from "../records/records";
 import type { ClientCore } from "./client-core";
 
-const ROOM_ENTRY_KINDS = ["room-post", "room-direct", "claim", "release", "change", "conflict"] as const;
+const ROOM_ENTRY_KINDS = ["room-post", "room-direct", "room-mention", "claim", "release", "change", "conflict"] as const;
 
 /** A session's one-to-one conversations (messages.py dms): the other session, the entry count and the newest entry. */
 export interface TeamDirects {
@@ -48,16 +47,6 @@ export async function teamRooms(client: ClientCore): Promise<readonly TeamRoomSu
   });
 }
 
-export async function teamReservations(client: ClientCore, room: string): Promise<readonly OwnerMentionsTypes.OwnerReservation[]> {
-  const value = await client.pluginCommand("messages.py", ["reservations", "--room", room]);
-  return (Array.isArray(value.reservations) ? value.reservations : []).flatMap(item => {
-    const entry = readRecordOrUndefined(item);
-    return entry && typeof entry.id === "string" && typeof entry.owner === "string" && typeof entry.dueAt === "string" && typeof entry.note === "string"
-      ? [{ id: entry.id, owner: entry.owner, dueAt: entry.dueAt, note: entry.note,
-        ...(entry.importance === "high" || entry.importance === "normal" || entry.importance === "low" ? { importance: entry.importance } : {}) }] : [];
-  });
-}
-
 export async function teamRoom(client: ClientCore, room: string): Promise<TeamRoomContent> {
   return roomContent(await client.pluginCommand("messages.py", ["room", "--room", room, "--limit", "0"]));
 }
@@ -72,6 +61,15 @@ export async function teamDirects(client: ClientCore, agentId: string): Promise<
       ? [{ room: entry.room, with: entry.with, entries: entry.entries, ...text("lastAt"), ...text("lastFrom"), ...text("lastText") }] : [];
   });
   return { conversations, profiles: profilesOf(value.profiles) };
+}
+
+/**
+ * The Human's `@이름` message from one owner's chat to another (messages.py mention, 사용자님 2026-12-20): the plugin
+ * records it in both owners' one-to-one conversation and queues it for the mentioned owner. The same message ID is
+ * recorded and queued once.
+ */
+export async function teamMention(client: ClientCore, agentId: string, to: string, text: string, messageId: string): Promise<Record<string, unknown>> {
+  return client.pluginCommand("messages.py", ["mention", "--agent", agentId, "--to", to, `--message=${text}`, "--actor", "human", "--message-id", messageId]);
 }
 
 /** One session's conversation with another, as both sides see it (messages.py dm); empty while neither has written. */
@@ -101,7 +99,7 @@ function roomContent(value: Record<string, unknown>): TeamRoomContent {
     const kind = (ROOM_ENTRY_KINDS as readonly string[]).includes(entry.kind as string) ? entry.kind as TeamRoomEntryKind : "room-post";
     return [{ id: entry.id, kind, text: entry.text,
       from: { ...text("agentId", from), ...text("role", from), ...text("provider", from), ...text("actor", from) },
-      ...text("createdAt", entry), ...text("to", entry), ...text("replyTo", entry),
+      ...text("createdAt", entry), ...text("to", entry), ...text("chat", entry), ...text("replyTo", entry),
       ...list("mentions"), ...list("paths"), ...list("claimIds"), ...list("sessions") }];
   });
   const profiles = profilesOf(value.profiles);

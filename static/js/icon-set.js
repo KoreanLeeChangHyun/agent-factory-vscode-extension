@@ -70,7 +70,13 @@
     fork: "M6 3v12 M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 9c0 6-12 3-12 9",
     regenerate: "M20 11a8 8 0 0 0-14.6-4.5L4 8 M4 3v5h5 M4 13a8 8 0 0 0 14.6 4.5L20 16 M20 21v-5h-5",
     edit: "m4 16 12-12 4 4-12 12H4v-4z M13 7l4 4",
-    rewind: "M3 12a9 9 0 1 0 2.6-6.4L3 8 M3 3v5h5 M12 7.5V12l3 2"
+    rewind: "M3 12a9 9 0 1 0 2.6-6.4L3 8 M3 3v5h5 M12 7.5V12l3 2",
+    // A helper's detail tools (helper screen D): its request, its report, its log, its own chat, and its changed files.
+    request: "M6.75 3h7.5l3 3v15h-10.5z M14.25 3v3h3 M9.75 11.25h4.5 M9.75 15h4.5",
+    report: "M6.75 3h7.5l3 3v15h-10.5z M14.25 3v3h3 M9.75 14.25l1.5 1.5 3-3.75",
+    logs: "M3.75 5.25h16.5v13.5H3.75z M7.5 9.75l2.25 2.25-2.25 2.25 M12 14.25h4.5",
+    open: "M13.5 4.5h6v6 M19.5 4.5l-7.5 7.5 M18 13.5v6H4.5V6h6",
+    changes: "M7.5 3.75v7.5 M3.75 7.5h7.5 M12.75 16.5h7.5 M18.75 3.75 5.25 20.25"
   });
   /**
    * One glyph per kind of recorded action (read, search, run, …), shared by every view that shows an activity row: the chat

@@ -390,13 +390,15 @@ globalThis.AgentFactoryChat.activities = function (host) {
     container.append(wrap);
   }
   // The helper dock's detail of one helper: its state and time, name and whole title, then its report — the result once it
-  // ends, its question, its failure, or what it does now (said once, single-uiux #9) — and the links to its documents.
-  function renderHelperDetail(container, managed, view, identity) {
+  // ends, its question, its failure, or what it does now (said once, single-uiux #9) — and the links to its documents, each
+  // named by `data-link` (request, report, logs, chat). `options.time` is the dock's time node (one rule with its rows,
+  // helper screen E); without it the time is how long it worked.
+  function renderHelperDetail(container, managed, view, identity, options = {}) {
     const facts = helperFacts(managed, view, identity), { info, current, task } = facts;
     Object.assign(container.dataset, { helperAgent: managed.agentId, rowKey: facts.rowKey, status: facts.status, kind: facts.kind });
     const state = element("div", undefined, "helper-detail-state");
     state.append(globalThis.AgentFactoryComponents.stateMark({ kind: facts.kind, label: facts.label }), element("span", facts.label, "helper-detail-label"));
-    const time = helperElapsed(current, facts.running);
+    const time = "time" in options ? options.time : helperElapsed(current, facts.running);
     if (time) state.append(element("span", "·", "helper-detail-separator"), time);
     const model = [current?.provider, current?.model].filter(Boolean).join(" · ");
     if (model) state.append(element("span", "·", "helper-detail-separator"), element("span", model, "helper-detail-model"));
@@ -413,15 +415,15 @@ globalThis.AgentFactoryChat.activities = function (host) {
     else if (result) body.textContent = t("card.result." + result.availability);
     else body.textContent = facts.label;
     const links = element("div", undefined, "helper-links");
-    const link = (text, send) => { const item = element("button", text, "helper-link"); item.type = "button"; item.addEventListener("click", send); links.append(item); };
+    const link = (kind, text, send) => { const item = element("button", text, "helper-link"); item.type = "button"; item.dataset.link = kind; item.addEventListener("click", send); links.append(item); };
     const work = task?.work;
     if (info.workflowId && task?.id && work?.agentId && work.runId) {
-      link(t("helper.request"), () => vscode.postMessage({ type: "project.task.open", workflowId: info.workflowId, taskId: task.id, target: "request", agentId: work.agentId, runId: work.runId }));
-      if (facts.phase !== "started") link(t("helper.report"), () => vscode.postMessage({ type: "project.task.open", workflowId: info.workflowId, taskId: task.id, target: "result", agentId: work.agentId, runId: work.runId }));
+      link("request", t("helper.request"), () => vscode.postMessage({ type: "project.task.open", workflowId: info.workflowId, taskId: task.id, target: "request", agentId: work.agentId, runId: work.runId }));
+      if (facts.phase !== "started") link("report", t("helper.report"), () => vscode.postMessage({ type: "project.task.open", workflowId: info.workflowId, taskId: task.id, target: "result", agentId: work.agentId, runId: work.runId }));
     }
     if (current?.agentId && current?.runId) {
-      link(t("logs.open"), () => vscode.postMessage({ type: "control.logs.open", agentId: current.agentId, runId: current.runId }));
-      link(t("helper.open.chat"), () => vscode.postMessage({ type: "agent.open", agentId: current.agentId, runId: current.runId }));
+      link("logs", t("logs.open"), () => vscode.postMessage({ type: "control.logs.open", agentId: current.agentId, runId: current.runId }));
+      link("chat", t("helper.open.chat"), () => vscode.postMessage({ type: "agent.open", agentId: current.agentId, runId: current.runId }));
     }
     // Its last steps sit above the one thing it says now (helper UI 2026-12-06).
     const steps = helperSteps(current?.recentActivities, facts.running);

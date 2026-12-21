@@ -55,7 +55,7 @@ test("saved, open and working chats are listed; waiting runtime-only, other and 
   assert.equal(agents["main-busy"].running, true);
   assert.equal(agents["main-asks"].waiting, true, "a hidden waiting session still says so in the restore list");
   assert.deepEqual([agents["main-kept-asks"].waiting, agents["main-kept-asks"].hidden], [true, undefined], "a saved waiting chat stays listed");
-  // The conductor chat shows its owners' work, and is listed before it has a run of its own.
+  // A former conductor chat shows its internal sessions' work, though it has no run of its own.
   assert.deepEqual([agents["main-conductor"].running, agents["main-conductor"].workingHelpers, agents["main-conductor"].lastActivity],
     [true, 2, "2026-12-06T11:59:00Z"]);
   assert.equal(agents["main-conductor"].hidden, undefined);
@@ -114,7 +114,7 @@ test("the plugin's session list is read in one call and titled by the person's f
   assert.deepEqual(runs, [["sessions"]]);
   assert.deepEqual(listed, [
     { agentId: "main-one", runCount: 3, active: false, waiting: true, workingHelpers: 1, model: "gpt-x", lastActivity: "2026-12-06T11:00:00Z",
-      firstQuestion: "첫 질문입니다", joinedChat: "main-chat" },
+      firstQuestion: "첫 질문입니다" },
     { agentId: "main-empty", runCount: 0, active: false, waiting: false, workingHelpers: 0 }]);
   // A plugin without the command gives no list; an invalid answer is an error.
   const older = new ScreenClient({ root: async () => "/unused", run: async () => ({ exitCode: 2, stderr: "",

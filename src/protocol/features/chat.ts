@@ -192,3 +192,77 @@ export function sessionExecution(execution: Record<string, unknown>): { readonly
   return { ...(isPermissionMode(execution.permissionMode) ? { permissionMode: execution.permissionMode } : {}),
     ...(typeof execution.outputStyle === "string" && OUTPUT_STYLE_NAME.test(execution.outputStyle) ? { outputStyle: execution.outputStyle } : {}) };
 }
+
+// Tokens and cost by answer, helper and conversation (design-main-chat 32.4) ---------------------------------------------
+/**
+ * Tokens and cost of a conversation's answers and helpers, and their total (design-main-chat 32.4), as the plugin reports
+ * them (`exec.py conversation-usage`). Every number is what the runs recorded: unknown stays `null`, never zero. Cost is
+ * the provider's list-price estimate (Claude `total_cost_usd`); a provider without one leaves it `null`.
+ */
+
+/** One answer's, helper's or conversation's usage. `provider` names the answer's provider, for the reason cost is absent. */
+export interface UsageView {
+  readonly inputTokens: number | null;
+  readonly cachedInputTokens: number | null;
+  readonly cacheWriteInputTokens: number | null;
+  readonly outputTokens: number | null;
+  readonly costUsd: number | null;
+  /** Runs that reported usage, and those that reported none (helpers and the total only). */
+  readonly runs?: number;
+  readonly unreportedRuns?: number;
+  /** Reporting runs whose cost is unknown (helpers and the total only). */
+  readonly costUnknownRuns?: number;
+  /** The answer reported cost, though its share could not be separated (`costReports` > 0 with `costUsd` null). */
+  readonly costReported?: boolean;
+  readonly provider?: string;
+}
+
+/** The host messages of this feature; one part of `HostMessage` (protocol/messages.ts). */
+export type RunUsageHostMessage =
+  | { readonly type: "usage.conversation"; readonly agentId: string; readonly conversationId: string | null;
+    readonly answers: Readonly<Record<string, UsageView>>; readonly helpers: Readonly<Record<string, UsageView>>; readonly total: UsageView };
+
+const COUNTS = ["inputTokens", "cachedInputTokens", "cacheWriteInputTokens", "outputTokens"] as const;
+const RUN_COUNTS = ["runs", "unreportedRuns", "costUnknownRuns"] as const;
+const KEY = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/;
+const MAX_ENTRIES = 2000;
+
+function count(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/** One usage record of the plugin's document, or undefined when it reported nothing to show. */
+export function readUsageView(value: unknown): UsageView | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  const cost = typeof record.costUsd === "number" && Number.isFinite(record.costUsd) && record.costUsd >= 0 ? record.costUsd : null;
+  const view: Record<string, unknown> = Object.fromEntries(COUNTS.map(key => [key, count(record[key])]));
+  view.costUsd = cost;
+  for (const key of RUN_COUNTS) if (count(record[key]) !== null) view[key] = record[key];
+  if (cost === null && count(record.costReports) && Number(record.costReports) > 0) view.costReported = true;
+  if (typeof record.provider === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(record.provider)) view.provider = record.provider;
+  if (view.inputTokens === null && view.outputTokens === null && cost === null) return undefined;
+  return view as unknown as UsageView;
+}
+
+function readMap(value: unknown): Record<string, UsageView> {
+  const result: Record<string, UsageView> = {};
+  if (!value || typeof value !== "object") return result;
+  for (const [key, entry] of Object.entries(value).slice(-MAX_ENTRIES)) {
+    const view = KEY.test(key) ? readUsageView(entry) : undefined;
+    if (view) result[key] = view;
+  }
+  return result;
+}
+
+const EMPTY: UsageView = { inputTokens: null, cachedInputTokens: null, cacheWriteInputTokens: null, outputTokens: null, costUsd: null };
+
+/** The `usage.conversation` message from `exec.py conversation-usage`, or undefined for another document. */
+export function readConversationUsage(document: unknown, agentId: string): RunUsageHostMessage | undefined {
+  if (!document || typeof document !== "object") return undefined;
+  const record = document as Record<string, unknown>;
+  if (record.kind !== "conversation-usage" || record.agentId !== agentId) return undefined;
+  return { type: "usage.conversation", agentId,
+    conversationId: typeof record.conversationId === "string" ? record.conversationId : null,
+    answers: readMap(record.answers), helpers: readMap(record.helpers), total: readUsageView(record.total) ?? EMPTY };
+}

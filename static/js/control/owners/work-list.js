@@ -1,5 +1,5 @@
-/* Work tab: each conductor session with only the Human's own queries (Human request 2026-11-08, message 065af401),
-   with state colours, conductor and model labels and row motion (Human, 2026-11-08, message c235c0e3); each owner is
+/* Work tab: each owner chat's session with only the Human's own queries (Human request 2026-11-08, message 065af401),
+   with state colours, owner and model labels and row motion (Human, 2026-11-08, message c235c0e3); each owner is
    one bordered box with its current activity line, without tree guides (Human 2026-11-13). Performers, attempts, run
    documents, the pending queue, session labels, rooms and row menus stay removed; the per-session query count stays. */
 globalThis.AgentFactoryWorkList = function (host) {
@@ -19,14 +19,11 @@ globalThis.AgentFactoryWorkList = function (host) {
   // Activity changes are announced through one status message outside the tree, without moving focus (WCAG ARIA22).
   const live = node("div", "", "work-activity-live"); live.setAttribute("role", "status");
   const announced = new Map();
-  // The owner actions and the weekly usage sit in one bar at the end of the header row (bar.js).
+  // The weekly usage sits in a bar at the end of the header row (bar.js).
   const ownerTabShown = () => root.isConnected && root.getClientRects().length > 0 && !document.hidden;
-  const ownerBar = globalThis.AgentFactoryOwnerBar({ t, vscode, node, shown: ownerTabShown, repaint: () => repaint() });
+  const ownerBar = globalThis.AgentFactoryOwnerBar({ t, vscode, node, shown: ownerTabShown });
   const bar = ownerBar.element;
   const activityBeat = () => { const beat = globalThis.AgentFactoryComponents.statusDot({ tone: "active", pulse: true }); beat.classList.add("work-activity-beat"); return beat; };
-  const clockMark = () => { const mark = node("span", "", "work-owner-reserved"); mark.setAttribute("aria-hidden", "true"); return mark; };
-  // The called mark and the working owner's beat are the shared status dot (unit E9; static/js/shared/components/status-dot.js).
-  const callMark = () => { const mark = globalThis.AgentFactoryComponents.statusDot({ tone: "active", pulse: false }); mark.classList.add("work-owner-called"); return mark; };
   // The owner's state leads its header as a chat list shows presence (Human 2026-12-05, messages 7ca7b728 and 3eae2f79), told
   // by shape as well as tone: a filled dot while it or its helpers work (pulsing only for its own work), a dashed ring while
   // queued, a hollow ring at rest, and the shared question and failure glyphs; the state's name is its tip and accessible
@@ -41,7 +38,7 @@ globalThis.AgentFactoryWorkList = function (host) {
       : components.statusDot({ tone: OWNER_TONES[state] || "neutral", pulse: state === "working", label }));
     return mark;
   }
-  const { oneLine, lineText, helperWait, arrow, currentActivity, queryOutcome, modelDetails, providerOf, time, helperDuration, soloist, visibleSessions } = globalThis.AgentFactoryOwnerActivity({ t, stateOf });
+  const { oneLine, lineText, helperWait, arrow, currentActivity, queryOutcome, modelDetails, providerOf, time, helperDuration, visibleSessions } = globalThis.AgentFactoryOwnerActivity({ t, stateOf });
   // `grid` 24 draws a glyph of the shared icon set (an activity kind) with the same line as these 16-unit ones.
   const svg = (d, className, grid = 16) => {
     const mark = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS(mark.namespaceURI, "path");
@@ -53,7 +50,7 @@ globalThis.AgentFactoryWorkList = function (host) {
   // The owner window's line icons (16-unit grid, 1.5 strokes, as the fold, stop and reset): close, the helpers a query
   // waits for, and the query count, so no state or action is told by a character such as × or → (Human 2026-12-05, 3eae2f79).
   const ICON = { close: "M4 4l8 8m0-8l-8 8", arrow: "M2.5 8h10M9 4.5L12.5 8 9 11.5", queries: "M2.5 3h11v7.5H7.5l-3 2.5v-2.5h-2z",
-    detach: "M7 2.5H2.5v11H7M10 5l3 3-3 3M13 8H6" };
+  };
   // Providers whose runtime compacts a conversation in place (exec.py capabilities `compact`); others keep the button off.
   const COMPACTING_PROVIDERS = ["codex", "claude"];
   const PROVIDER_NAMES = { antigravity: "Antigravity", codex: "Codex", claude: "Claude" };
@@ -72,18 +69,21 @@ globalThis.AgentFactoryWorkList = function (host) {
     button.append(state === "compacting" ? globalThis.AgentFactoryComponents.spinner() : svg("M8 1v5M5 3.5L8 6l3-2.5M8 15v-5M5 12.5L8 10l3 2.5M2 8h12"));
     button.addEventListener("click", event => {
       event.stopPropagation();
-      if (button.getAttribute("aria-disabled") === "true") return;
-      vscode.postMessage({ type: "work.session.compact", chatId: item.chatId, agentId: item.agentId });
+      const key = roleKey(item);
+      if (button.getAttribute("aria-disabled") === "true" || !pressOnce(compacting, key, 60000)) return;
+      compactedFrom.set(key, item.context?.used);
+      vscode.postMessage({ type: "work.session.compact", chatId: item.chatId, agentId: item.agentId }); repaint();
     });
     return button;
   }
   // Stopping one owner and cancelling one waiting query (Human 2026-11-17, "담당자 잘못 지정하는 경우 … 담당자별로"): one
   // press acts, without a confirmation; the button stays pressed until the owner or the query changes (or 10 seconds pass,
   // when the host could not act and said why).
-  const stopping = new Map(), cancelling = new Map();
-  function pressOnce(pending, key) {
+  // A compaction turns until the owner's context reading changes (or a minute passes).
+  const stopping = new Map(), cancelling = new Map(), compacting = new Map(), compactedFrom = new Map();
+  function pressOnce(pending, key, ms = 10000) {
     if (pending.has(key)) return false;
-    pending.set(key, setTimeout(() => { pending.delete(key); repaint(); }, 10000));
+    pending.set(key, setTimeout(() => { pending.delete(key); repaint(); }, ms));
     return true;
   }
   const settlePress = (pending, key) => { if (!pending.has(key)) return; clearTimeout(pending.get(key)); pending.delete(key); };
@@ -152,16 +152,18 @@ globalThis.AgentFactoryWorkList = function (host) {
     if (el._stateLabel && el._stateLabel !== label) { delete el.dataset.enter; delete el.dataset.changed; void el.offsetWidth; el.dataset.changed = ""; }
     el._stateLabel = label;
   };
-  function conductorName(item) {
+  function ownerName(item) {
     const identity = item.sessionId || item.identity || item.agentId || item.id;
     const savedName = item.displayName || item.chatTitle || item.title;
-    const defaultName = !savedName || ["Main Agent", "Conductor", "지휘자", identity, item.agentId].includes(savedName);
-    return defaultName ? t("conductorFlow.conductorName") : savedName;
+    return !savedName || [identity, item.agentId].includes(savedName) ? t("work.owner.name") : savedName;
   }
+  const REASONING_EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"];
   function modelLabel(item, tag = "span") {
     const value = item.model ? item.modelLabel || item.model : "-";
     // The model's name alone: its place on the header tells what it is, the tooltip says "모델 …" (Human 2026-12-05, 3eae2f79).
     const label = node(tag, value, "work-run-model"); label.title = modelDetails(item);
+    // The header names the reasoning effort next to the model (Human 2026-11-25, message fddd88f2: "모델과 함께 에폭도").
+    if (item.model && item.reasoningEffort) label.append(" · " + (REASONING_EFFORTS.includes(item.reasoningEffort) ? t("ui." + item.reasoningEffort) : item.reasoningEffort));
     const provider = providerOf(item);
     if (item.model && provider) label.dataset.provider = provider;
     if (!item.model) label.dataset.unrecorded = "true";
@@ -269,7 +271,6 @@ globalThis.AgentFactoryWorkList = function (host) {
   // host as that session's label (Human 2026-11-08, proposal "지휘자 역할 부여").
   const roleEdits = new Map(), roleKey = item => JSON.stringify([item.chatId, item.agentId]);
   // Each owner's own model menu (model-menu.js).
-  const modelMenu = globalThis.AgentFactoryOwnerModelMenu({ t, vscode, node, root, roleKey, modelLabel, modelDetails });
   let latest;
   const repaint = () => latest && render(latest.view, latest.options);
   // The progress column's memory (Human 2026-11-17): each helper run's tone at the last repaint, so an ending is seen only
@@ -315,8 +316,6 @@ globalThis.AgentFactoryWorkList = function (host) {
   function render(view, options) {
     latest = { view, options }; now = Date.now(); seenRuns = new Set();
     const perSession = Number.isSafeInteger(options.perSession) && options.perSession > 0 ? options.perSession : 5;
-    // Each open conductor chat's primary session, called owners and reservations, from the host.
-    const marks = new Map((Array.isArray(options.owners) ? options.owners : []).filter(item => item && typeof item.chatId === "string").map(item => [item.chatId, item]));
     const sessionCount = Number.isSafeInteger(options.sessionCount) && options.sessionCount > 0 ? options.sessionCount : 5;
     const active = document.activeElement, focused = root.contains(active) ? active.closest("[data-tree-key]") : undefined;
     const focusedEditor = [...roleEdits].find(([, edit]) => edit.input === active)?.[0];
@@ -356,17 +355,18 @@ globalThis.AgentFactoryWorkList = function (host) {
       }
       ordered.push(el); return el;
     }
-    // Only conductor sessions that hold at least one of the Human's own messages; internal reports are never queries.
+    // Only Main sessions (the work tree's "conductor" kind) that hold at least one of the Human's own messages; internal
+    // reports are never queries.
     const branches = globalThis.AgentFactoryWorkTree(view).filter(branch => branch.item.kind === "conductor" && (branch.queries?.length || branch.item.registeredSession));
-    // Sessions in number order, owners first; the owner set and the count pick the ones shown (owner-activity.js).
-    const visible = visibleSessions(branches, options.visibleSessionIds, sessionCount);
+    // Owner sessions in number order; the count picks the ones shown (activity.js).
+    const visible = visibleSessions(branches, sessionCount);
     for (const { item, queries } of visible) {
       const key = JSON.stringify(["session", item.id]), foldId = JSON.stringify(["session-tree-v3", item.id]), folded = isFolded(foldId, false);
       const toggle = folded ? unfold(() => toggleGroup(foldId, folded)) : () => toggleGroup(foldId, folded);
       // The session's number replaces the runtime session suffix as its name.
       // The header carries no state of its own: every query row shows its state (Human 2026-11-08, message ac5165da).
       // Every query is listed; the setting is how many lines show at once, the older ones are scrolled to.
-      const shown = queries.slice(-perSession), name = item.sessionNumber || conductorName(item);
+      const shown = queries.slice(-perSession), name = item.sessionNumber || ownerName(item);
       const edit = roleEdits.get(roleKey(item));
       // A helper belongs to its owner session: the header counts each helper still at work (running or waiting) once, with
       // the query it works for now; ended helpers, failed ones included, are read in the chat.
@@ -417,60 +417,38 @@ globalThis.AgentFactoryWorkList = function (host) {
       const owner = box(key, "owner");
       owner.element.toggleAttribute("data-folded", folded);
       if (owner.scroller.style.getPropertyValue("--work-query-rows") !== String(perSession)) owner.scroller.style.setProperty("--work-query-rows", String(perSession));
-      // The marks the chat's session tab carried (Human 2026-11-15): a clock for the owner's own reservations, a dot for an
-      // owner another owner called, and × to close every owner but the chat's first session.
-      const mark = marks.get(item.chatId), primary = mark?.primaryAgentId;
-      const closable = Boolean(item.chatId && item.agentId && primary && item.agentId !== primary);
-      const reserved = (mark?.reservations || []).filter(entry => entry && entry.owner === item.agentId && typeof entry.dueAt === "string");
-      const called = Array.isArray(mark?.mentioned) && mark.mentioned.includes(item.agentId);
-      const close = closable ? () => vscode.postMessage({ type: "work.session.close", chatId: item.chatId, agentId: item.agentId }) : undefined;
-      // Every owner of a conductor chat, its first session included, resets its own conversation alone (Human 2026-11-15,
-      // message fcda0521); the host asks first.
-      const resettable = Boolean(item.chatId && item.agentId && primary);
+      const bound = Boolean(item.chatId && item.agentId);
       // Whether the owner is at work shows on its header, where the eye lands first, even with the owner folded (Human
       // 2026-11-15, message 8af15088: "담당자가 현재 작업을 하고 있는지 안하는지 … 가시성이 떨어짐"). A still tag, no motion.
       const activity = currentActivity(queries, waitingOn, activeHelpers.length);
       const ownerState = activity.tone === "running" ? "working" : activity.helpers ? "helpers" : activity.tone === "input" ? "input"
         : activity.tone === "failed" ? "failed" : activity.tone === "waiting" ? "queued" : "idle";
       setAttr(owner.element, "data-owner-state", ownerState);
-      const stoppable = ownerState === "working" && Boolean(item.chatId && item.agentId) && !soloist(item);
+      const stoppable = ownerState === "working" && bound;
       if (!stoppable) settlePress(stopping, roleKey(item));
-      // Each owner, the chat's first session included, compacts its own conversation now beside ↺ (Human 2026-11-16, message
-      // cc65f550). It needs no confirmation; a working owner and a provider that cannot compact in place keep it disabled.
-      const compactState = !resettable ? "" : (mark?.compacting || []).includes(item.agentId) ? "compacting"
-        : providerOf(item) && !COMPACTING_PROVIDERS.includes(providerOf(item)) ? "unsupported" : ownerState === "working" ? "working" : "ready";
-      const chosenModel = item.chatId && item.agentId ? mark?.sessionModels?.[item.agentId] : undefined;
-      const ownModel = item.chatId && item.agentId && !soloist(item) ? [chosenModel || null, (mark?.models || []).join(" "),
-        [chosenModel?.model, chosenModel?.helpers?.work?.model, chosenModel?.helpers?.workLight?.model, mark?.helperDefaults?.work?.model, mark?.helperDefaults?.workLight?.model].map(model => model ? [model, options.modelAliases?.[model] ?? null] : null)] : null;
-      const session = place(key, "", 1, [ownerState, name, folded, item.model, item.modelLabel, item.provider, item.reasoningEffort, ownModel, item.context?.used, item.context?.window, shown.length, queries.length, item.chatTitle, item.sessionId, item.sessionLabel, Boolean(edit), closable, resettable, reserved, called, compactState, stoppable, stopping.has(roleKey(item))], el => {
+      // Each owner compacts its own conversation now (Human 2026-11-16, message cc65f550). It needs no confirmation; a working
+      // owner and a provider that cannot compact in place keep it disabled.
+      if (compacting.has(roleKey(item)) && item.context?.used !== compactedFrom.get(roleKey(item))) settlePress(compacting, roleKey(item));
+      let compactState = "";
+      if (bound && compacting.has(roleKey(item))) compactState = "compacting";
+      else if (bound && providerOf(item) && !COMPACTING_PROVIDERS.includes(providerOf(item))) compactState = "unsupported";
+      else if (bound) compactState = ownerState === "working" ? "working" : "ready";
+      const session = place(key, "", 1, [ownerState, name, folded, item.model, item.modelLabel, item.provider, item.reasoningEffort, item.context?.used, item.context?.window, shown.length, queries.length, item.chatTitle, item.sessionId, item.sessionLabel, Boolean(edit), compactState, stoppable, stopping.has(roleKey(item))], el => {
         el.className = "flow-node work-row work-session work-group"; el.dataset.kind = "conductor";
         const head = node("div", "", "work-session-head"), fold = foldButton(folded, toggle, name); head.append(fold, ownerStateMark(ownerState));
         // Every header is an owner, so the word "담당자" is not repeated before its number (Human 2026-11-25, message 1e56f39c).
         const title = node("span", name, "work-session-name");
         title.title = [item.chatTitle || item.title, item.sessionId || item.identity || item.agentId].filter(Boolean).join(" · ") + "\n" + modelDetails(item);
-        const notes = [];
-        if (called) notes.push(t("sessionTabs.mentioned"));
-        for (const entry of reserved) notes.push(t("sessionTabs.reserved", new Date(entry.dueAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), entry.note || "")
-          + " · " + t("ownerRoom.reservation.importance." + (["high", "normal", "low"].includes(entry.importance) ? entry.importance : "normal")));
-        if (notes.length) title.title += "\n" + notes.join("\n");
         // Only the session's total query count (Human 2026-11-08, message 521cb8e0).
         const count = node("span", "", "work-query-count"); count.append(svg(ICON.queries, "work-query-count-icon"), String(queries.length));
         count.title = t("work.queries", queries.length); count.setAttribute("role", "img"); count.setAttribute("aria-label", count.title);
         // The working helpers are listed on the right of the owner's body, so the header no longer counts them (Human 2026-11-14).
-        const signs = node("span", "", "work-owner-signs");
-        if (reserved.length) signs.append(clockMark());
-        if (called) signs.append(callMark());
-        if (notes.length) { signs.title = notes.join("\n"); signs.setAttribute("role", "img"); signs.setAttribute("aria-label", signs.title); title.append(signs); }
-        // The marks sit inside the number, so the header columns stay aligned across owners.
         // No word tag for work in the header (Human 2026-11-25, message 61be19b4: "작업 중이라는 태그 필요 없음"): the dot
         // before the number tells the state and the activity line under the queries tells what the owner is doing.
-        const model = ownModel ? modelMenu.button(item, name, mark, options.modelAliases) : modelLabel(item);
-        // The model button comes after the owner's buttons in the document, so ■ stays the first Tab stop after the fold
-        // (Human 2026-11-17); the stylesheet still draws it in the model column.
-        head.append(title, ...(ownModel ? [] : [model]), contextMeter(item.context), count);
+        head.append(title, modelLabel(item), contextMeter(item.context), count);
         if (ownerState === "input") head.append(ownerStateMark(ownerState, true));
         if (edit) head.append(edit.element);
-        else if (item.chatId && item.agentId && !soloist(item)) {
+        else if (bound) {
           const role = node("button", item.sessionLabel || t("work.sessionRole.add"), "work-session-label work-session-role"); role.type = "button"; role.tabIndex = -1;
           role.toggleAttribute("data-empty", !item.sessionLabel); role.title = item.sessionLabel || t("work.sessionRole.add");
           role.setAttribute("aria-label", t("work.sessionRole.edit", name));
@@ -481,29 +459,9 @@ globalThis.AgentFactoryWorkList = function (host) {
         el._inner = [fold];
         if (stoppable) { const stop = stopButton(item, name); head.append(stop); el._inner.push(stop); }
         if (compactState) head.append(compactButton(item, name, compactState));
-        if (resettable) {
-          const reset = node("button", "", "work-owner-reset"); reset.type = "button"; reset.tabIndex = -1;
-          reset.title = t("sessionTabs.reset", name); reset.setAttribute("aria-label", reset.title);
-          reset.append(svg("M3 8a5 5 0 1 1 5 5M3 4v4h4"));
-          reset.addEventListener("click", event => { event.stopPropagation(); vscode.postMessage({ type: "work.session.reset", chatId: item.chatId, agentId: item.agentId }); });
-          head.append(reset);
-        }
-        if (closable) {
-          // The owner leaves the chat as a single, the same session in a chat of its own (사용자님 2026-12-05).
-          const detach = node("button", "", "work-owner-detach"); detach.type = "button"; detach.tabIndex = -1; detach.append(svg(ICON.detach));
-          detach.title = t("ownerMove.detach", name); detach.setAttribute("aria-label", detach.title);
-          detach.addEventListener("click", event => { event.stopPropagation(); vscode.postMessage({ type: "work.session.detach", chatId: item.chatId, agentId: item.agentId }); });
-          head.append(detach);
-          // Delete on the focused owner does the same.
-          const closer = node("button", "", "work-owner-close"); closer.type = "button"; closer.tabIndex = -1; closer.append(svg(ICON.close));
-          closer.title = t("sessionTabs.close", name); closer.setAttribute("aria-label", closer.title);
-          closer.addEventListener("click", event => { event.stopPropagation(); close(); });
-          head.append(closer);
-        }
-        if (ownModel) { head.append(model); el._inner.push(model); }
         el.append(head);
       });
-      setAttr(session, "aria-expanded", String(!folded)); session._select = toggle; session._toggle = toggle; session._roleKey = roleKey(item); session._close = close;
+      setAttr(session, "aria-expanded", String(!folded)); session._select = toggle; session._toggle = toggle; session._roleKey = roleKey(item);
       if (edit && document.activeElement !== edit.input && !edit.saving && edit.element.isConnected && focusedEditor === roleKey(item)) edit.input.focus({ preventScroll: true });
       owner.children.push(session);
       // Announced when what the owner does changes, not when only its time moves on.
@@ -523,7 +481,7 @@ globalThis.AgentFactoryWorkList = function (host) {
         const waitsFor = helperWait(query, queryState, waitingOn), shownState = waitsFor ? { ...queryState, tone: "waiting" } : queryState;
         // No per-query helper list to open (Human 2026-11-18, message 42fe1523: "보조자 남기지 말고 접었다 폈다 하는것도 삭제").
         const queryKey = JSON.stringify([key, query.id]);
-        const canCancel = !soloist(item) && cancellable(query, shownState.tone, waitsFor);
+        const canCancel = bound && cancellable(query, shownState.tone, waitsFor);
         if (!canCancel) settlePress(cancelling, query.id);
         // A query line names no helper: the helpers at work are listed beside the queries, and their results are read in the
         // chat (Human 2026-11-12, proposal "작업 탭은 현재 수·상태, 결과는 채팅 박스").
@@ -641,55 +599,12 @@ globalThis.AgentFactoryWorkList = function (host) {
       line._select = linked ? () => reveal(activity.query) : undefined; line._toggle = undefined;
       owner.children.push(line);
     }
-    // The owners' room opens from the chat's message box (Human 2026-11-15). The closed owners open from the bar's toggle,
-    // as a list right under it. Owners past the owner count have no list of their own: they take no message or mention
-    // until the count shows them again (Human 2026-11-25, messages 75050906 and 859e1d2f: "숨긴 담당자라는건 불필요할 듯").
-    const closed = branches.filter(branch => branch.item.sessionClosed && !soloist(branch.item)), groups = [];
-    for (const [groupKind, members, titleKey] of [["closed", closed, "work.owners.closed"]]) {
-      if (!members.length) continue;
-      // Folded until opened: the group is kept in the collapse set only while it is open.
-      const key = JSON.stringify([groupKind + "-sessions"]), openId = JSON.stringify([groupKind + "-sessions-open-v1"]), expanded = isFolded(openId, false);
-      const toggle = expanded ? () => toggleGroup(openId, expanded) : unfold(() => toggleGroup(openId, expanded));
-      groups.push({ kind: groupKind, count: members.length, open: expanded, toggle, id: "work-owner-group-" + groupKind });
-      if (!expanded) continue;
-      const holder = box(key, "group"); holder.open = true;
-      setAttr(holder.element, "id", "work-owner-group-" + groupKind); setAttr(holder.element, "role", "group"); setAttr(holder.element, "aria-label", t(titleKey, members.length));
-      members.forEach(({ item, queries }) => {
-        const name = item.sessionNumber || conductorName(item);
-        const row = place(JSON.stringify([key, item.id]), "", 1, [name, item.sessionLabel, queries.length], el => {
-          el.className = "flow-node work-row work-session work-closed-row"; el.dataset.kind = groupKind + "-session";
-          const head = node("div", "", "work-session-head work-fields-head work-query-head");
-          const status = node("div", "", "work-query-status"); status.append(node("span", "", "work-room-dot"));
-          const text = node("div", "", "work-query-text");
-          const title = node("span", [name, item.sessionLabel].filter(Boolean).join(" · "), "work-query-title work-closed-name");
-          title.title = [name, item.sessionLabel, item.sessionId || item.agentId].filter(Boolean).join("\n");
-          const reopen = node("button", t("work.closedSessions.reopen"), "work-closed-reopen"); reopen.type = "button"; reopen.tabIndex = -1;
-          reopen.setAttribute("aria-label", t("work.closedSessions.reopenLabel", name));
-          reopen.addEventListener("click", event => { event.stopPropagation(); reopen.disabled = true; vscode.postMessage({ type: "work.session.reopen", chatId: item.chatId, agentId: item.agentId }); });
-          const view = node("button", t("work.session.view"), "work-closed-reopen"); view.type = "button";
-          view.addEventListener("click", event => { event.stopPropagation(); host.openDetail?.(item); });
-          text.append(title, node("span", t("work.queries", queries.length), "work-query-meta"), view);
-          if (groupKind === "closed") text.append(reopen);
-          head.append(status, text); el.append(head);
-        });
-        row.removeAttribute("aria-expanded");
-        row._select = () => host.openDetail?.(item); row._toggle = undefined;
-        holder.lines.push(row);
-      });
-    }
     for (const [key, el] of rows) if (!used.has(key)) { if (el.dataset.parentKey === "") columnsChanged = true; el.remove(); rows.delete(key); }
     // Runs no longer listed are forgotten; a finished line past its time is dropped.
     for (const runKey of [...helperTones.keys()]) if (!seenRuns.has(runKey)) helperTones.delete(runKey);
     for (const [runKey, until] of [...finishing]) if (!seenRuns.has(runKey) || now >= until + leaveTime()) finishing.delete(runKey);
     scheduleFinish();
-    // The bar acts on each conductor chat with owners in this list; a chat's "+" waits until its new owner appears.
-    const conductorChats = new Map();
-    for (const { item } of branches) if (item.chatId && !soloist(item) && !conductorChats.has(item.chatId)) conductorChats.set(item.chatId, { chatId: item.chatId, title: item.chatTitle || conductorName(item), count: 0 });
-    for (const { item } of branches) if (conductorChats.has(item.chatId)) conductorChats.get(item.chatId).count++;
-    ownerBar.render([...conductorChats.values()], groups, options.sessionLimit);
     ownerBar.ask();
-    // The opened lists sit right under the bar, above the owners.
-    layout.sort((a, b) => (a[1].element.dataset.kind === "group" ? 0 : 1) - (b[1].element.dataset.kind === "group" ? 0 : 1));
     const sessions = ordered.filter(el => el.dataset.parentKey === "");
     globalThis.AgentFactoryComponents.treeSet(sessions, 1);
     // Moves only what is out of place, so focus, hover and running animations survive a repaint.
@@ -702,8 +617,6 @@ globalThis.AgentFactoryWorkList = function (host) {
     for (const key of [...boxes.keys()]) if (!shownBoxes.has(key)) { boxes.get(key).element.remove(); boxes.delete(key); }
     for (const [, entry] of layout) {
       const [head, ...after] = entry.children, open = entry.open ?? !entry.element.hasAttribute("data-folded");
-      // An opened list of closed owners has no header row; the bar's toggle names it.
-      if (!head) { arrange(entry.body, entry.lines); arrange(entry.element, [entry.body]); continue; }
       if (open && entry.helperLines) {
         // An owner reads like its chat (Human 2026-11-15, message eb38ae5e): the query lines on the left with the activity
         // line under the newest one, and the working helpers on the right.

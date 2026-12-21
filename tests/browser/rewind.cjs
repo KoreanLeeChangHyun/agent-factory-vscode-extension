@@ -101,7 +101,7 @@ async function renderRealRewind(page) {
     document.body.classList.add('vscode-' + theme);
     for (const [key, value] of Object.entries(values)) document.documentElement.style.setProperty(key, value);
   }, { theme, values: THEMES[theme] });
-  await emitter(page)({ type: 'host.initialize', panelId: 'rewind-real', role: 'main', conductorChat: false, runtimeAvailable: true, running: false, agentId: data.agentId,
+  await emitter(page)({ type: 'host.initialize', panelId: 'rewind-real', role: 'main', runtimeAvailable: true, running: false, agentId: data.agentId,
     ...(data.history.conversationId ? { conversationId: data.history.conversationId } : {}) });
   await page.evaluate(() => document.fonts.ready);
   // The longest question in view, pointed at, so its actions show as they do under the pointer.

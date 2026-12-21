@@ -4,11 +4,11 @@
  * place (waiting chats first, then working ones, then the person's order).
  */
 import { localize } from "../../../common/localization";
-import { PERFORMER_CHAT_TITLE } from "../restore/state";
+import { LEGACY_CHAT_TITLES, PERFORMER_CHAT_TITLE } from "../restore/state";
 import type { SidebarAgent } from "../ports";
 
 /** Titles a chat gets without the person naming it: the current default and the earlier ones. */
-const DEFAULT_TITLES: ReadonlySet<string> = new Set([PERFORMER_CHAT_TITLE, "Main Agent", "수행자"]);
+const DEFAULT_TITLES: ReadonlySet<string> = new Set([PERFORMER_CHAT_TITLE, ...LEGACY_CHAT_TITLES]);
 /** Characters of a first question's first line a title keeps. */
 const TITLE_LENGTH = 60;
 

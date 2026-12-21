@@ -15,7 +15,7 @@ async function checkModelLabel(page) {
   await page.waitForFunction(()=>document.getElementById('model-label').textContent==='gpt-5.6-sol · medium');
   await page.evaluate(()=>window.postMessage({type:'models.list',models:['gpt-6-astra','gpt-5.6-sol']},'*'));
   await page.locator('#model-button').click();
-  const main=page.locator('#model-menu .agent-model-row[data-agent-role="main"]');
+  const main=page.locator('#model-menu .agent-model-row[data-agent-role="direct"]');
   await main.locator('button[data-field="model"]').click();
   await main.locator('.model-picker-option[data-value="gpt-6-astra"]').click();
   await page.waitForFunction(()=>document.getElementById('model-label').textContent==='gpt-6-astra · medium');

@@ -1,13 +1,12 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
-// The composer's controls and the route a message takes: send and stop, mode, Fast and isolation buttons, the
-// chat role, the setting menus' opening, the prompt height and the saved composer settings (split from chat.js at
-// unit 30).
+// The composer's controls and the route a message takes: send and stop, Fast and isolation buttons, the chat role,
+// the setting menus' opening, the prompt height and the saved composer settings (split from chat.js at unit 30).
 globalThis.AgentFactoryChat.composerControls = function (host) {
   "use strict";
 
   const {
     chatShell, embeddedChat, emptyState, fastModeButton, fastModeSetting, fastModeValue, goalSendIcon,
-    initialChatRole, modelButton, modelLabel, modelMenu, orchestrateModeButton, panelBar, prompt, promptSurface,
+    modelButton, modelLabel, modelMenu, panelBar, prompt, promptSurface,
     reasoningDisplayLabel, sendButton, sendIcon, settingsHome, stopIcon, t, timeline, vscode, workIsolationButton
   } = host;
   // The run record a default model chip names (lastRunExecution), declared before any render can read it.
@@ -16,32 +15,47 @@ globalThis.AgentFactoryChat.composerControls = function (host) {
   // A due periodic documents check waits until this Main chat is idle, then goes to the read-only Explorer.
   // The pending flag is not persisted: the host offers a due check again after a reload.
   function startDocsAudit() {
-    if (!host.state.docsAuditPending || host.state.docsAuditInterval === "off" || host.state.running || !host.state.runtimeAvailable || !host.state.capabilities || !orchestrateAvailable()) return;
+    if (!host.state.docsAuditPending || host.state.readOnly === true || host.state.docsAuditInterval === "off" || host.state.running || !host.state.runtimeAvailable || !host.state.capabilities || !orchestrateAvailable()) return;
     host.state.docsAuditPending = false;
     if (host.chatComposer.submit("orchestrate", "normal", false, host.state.docsAuditRequest, true) === true) {
       vscode.postMessage({ type: "docsAudit.started", messageId: host.state.pendingRequests.at(-1)?.id });
     }
   }
 
-  // The conductor chat's [전체] tab: the conductor receives the message and chooses its session, so the composer shows
-  // the conductor's model and none of one session's settings (Human 2026-11-12, proposal "전체 탭을 지휘자 기준으로").
-  function conductorAllTab() {
-    return host.state.role === "main" && host.state.conductorChat === true && !host.chatSessionTabs.target() && !host.chatSessionTabs.newSession() && !host.chatSessionTabs.room();
-  }
-
-  // The owner session whose own Work isolation value the composer shows: the open numbered tab of a conductor chat.
+  // The session whose own Work isolation value the composer shows: the owner chat's own session (design-main-chat 29.7).
   function isolationSession() {
-    return host.state.role === "main" && host.state.conductorChat === true ? host.chatSessionTabs.target() : undefined;
+    return host.state.role === "main" ? host.state.agentId : undefined;
+  }
+  // A new owner chat starts with Work isolation on (사용자님 2026-12-20, "최신 흐름 2"); its first message makes that
+  // the chat's own value. A chat that already had a session and no own value keeps the project's value.
+  const ownerChat = () => host.state.role === "main" && host.state.readOnly !== true;
+  function newChatIsolation() {
+    return host.state.newChatWorkIsolation !== false;
   }
 
   // A session without its own value, and every other chat, use the project's value.
   function workIsolationValue() {
     const session = isolationSession();
     const own = session ? host.state.sessionWorkIsolation?.[session] : undefined;
-    return typeof own === "boolean" ? own : host.state.workIsolation === true;
+    if (typeof own === "boolean") return own;
+    if (ownerChat() && !host.state.agentId) return newChatIsolation();
+    return host.state.workIsolation === true;
   }
+  // The new chat's session is bound by its first message: keep the value that message was sent with as the chat's own.
+  globalThis.addEventListener?.("message", event => {
+    const message = event.data;
+    const value = host.state.newChatWorkIsolationSent;
+    if (message?.type !== "session.bound" || typeof message.agentId !== "string" || !ownerChat() || typeof value !== "boolean") return;
+    delete host.state.newChatWorkIsolationSent;
+    delete host.state.newChatWorkIsolation;
+    if (typeof host.state.sessionWorkIsolation?.[message.agentId] === "boolean") return;
+    host.state.sessionWorkIsolation = { ...host.state.sessionWorkIsolation, [message.agentId]: value };
+    vscode.postMessage({ type: "workIsolation.set", value, agentId: message.agentId });
+  });
 
   function workIsolationActive() {
+    // The first message of a new owner chat: the session it binds keeps the value shown as its own.
+    if (ownerChat() && !host.state.agentId) host.state.newChatWorkIsolationSent = workIsolationValue();
     return workIsolationValue() && currentCapabilities().workIsolation === true;
   }
 
@@ -49,22 +63,14 @@ globalThis.AgentFactoryChat.composerControls = function (host) {
     return host.state.role === "main" && currentCapabilities().taskModes?.includes("orchestrate") === true;
   }
 
-  // The route ordinary Enter/send uses; menu actions choose their own route. A conductor chat's owner sessions work
-  // directly: the conductor only distributes each message (Human decision 2026-11-10, messages 117a5866 and eabc2758).
+  // The route ordinary Enter/send uses: an owner works directly; only the periodic documents check takes its own route.
   function enterAction() {
-    if (host.state.role === "main" && host.state.conductorChat === true) return "direct";
-    return host.state.orchestrateMode && orchestrateAvailable() ? "orchestrate" : "direct";
+    return "direct";
   }
 
-  // Whether a message on this route runs with the single (direct) settings. A conductor chat's owner sessions keep the
-  // owner (main) settings; only a single chat, or a Main chat in single mode, uses the single row.
+  // Whether a message on this route runs with the owner's (direct) settings.
   function singleSettings(action = enterAction()) {
-    return action === "direct" && host.state.conductorChat !== true;
-  }
-
-  // A conductor chat, or a legacy Main chat in conductor mode: its surface shows the conductor's distribution.
-  function conducting() {
-    return host.state.role === "main" && (host.state.conductorChat === true || enterAction() === "orchestrate");
+    return action === "direct";
   }
 
   function updateSendButton() {
@@ -138,25 +144,15 @@ globalThis.AgentFactoryChat.composerControls = function (host) {
     fastModeSetting.hidden = !host.chatAgentSettings.sessionSupports("fast", performing);
     fastModeButton.hidden = !host.chatAgentSettings.sessionSupports("fast", performing);
     panelBar.hidden = settingsHome || embeddedChat || host.state.role !== "main";
-    orchestrateModeButton.hidden = host.state.role !== "main" || typeof host.state.conductorChat === "boolean";
-    orchestrateModeButton.disabled = !orchestrateAvailable();
-    // The button names the current mode, Conductor or Single; a click switches to the other.
-    const orchestrating = enterAction() === "orchestrate";
-    const orchestrateLabel = !orchestrateAvailable() ? t("ui.orchestrate.mode.unavailable") : orchestrating ? t("ui.orchestrate.mode.on")
-      : t("ui.orchestrate.mode.off");
-    orchestrateModeButton.dataset.mode = orchestrating ? "conductor" : "performer";
-    for (const segment of orchestrateModeButton.querySelectorAll("[data-segment]")) segment.textContent = t(segment.dataset.segment === "performer" ? "ui.mode.direct" : "ui.mode.conductor");
-    orchestrateModeButton.setAttribute("aria-label", orchestrateLabel);
-    orchestrateModeButton.title = orchestrateLabel;
-    // The [전체] and room tabs of a conductor chat run no one session, so they show no session's Work isolation.
-    const allTab = conductorAllTab();
-    workIsolationButton.hidden = host.state.role !== "main" || allTab || (host.state.conductorChat === true && host.chatSessionTabs.room());
-    const viewOnly = host.state.role !== "main";
+    workIsolationButton.hidden = host.state.role !== "main";
+    // A former conductor chat is read-only history (사용자님 2026-12-20, message 435c57af): it keeps its records, and its
+    // composer is gone.
+    const composerRegion = document.querySelector(".composer-region");
+    if (composerRegion) composerRegion.hidden = host.state.readOnly === true;
+    const viewOnly = host.state.role !== "main" || host.state.readOnly === true;
     prompt.readOnly = viewOnly;
-    // A conductor session tab names where the next message goes (Human 2026-11-09, messages fbb0f353, 4dc051d4).
-    const tabHint = viewOnly ? undefined : host.chatSessionTabs.hint?.();
     if (viewOnly && host.chatUserShell.shellActive()) host.chatUserShell.setShellMode(false);
-    prompt.placeholder = viewOnly ? t("ui.performer.view.only") : host.chatUserShell.shellPlaceholder() || tabHint || t("ui.ask.agent.factory");
+    prompt.placeholder = viewOnly ? t("ui.performer.view.only") : host.chatUserShell.shellPlaceholder() || t("ui.ask.agent.factory");
     if (host.chatUserShell.shellActive()) prompt.setAttribute("aria-description", t("shell.mode"));
     else prompt.removeAttribute("aria-description");
     workIsolationButton.disabled = currentCapabilities().workIsolation !== true;
@@ -165,41 +161,31 @@ globalThis.AgentFactoryChat.composerControls = function (host) {
     workIsolationButton.setAttribute("aria-pressed", String(isolated && !workIsolationButton.disabled));
     workIsolationButton.setAttribute("aria-label", isolationLabel);
     workIsolationButton.title = isolationLabel;
-    // The chip and the Fast switch show the settings the next ordinary message runs with: the Conductor's or, in
-    // performer mode, the performer (direct) settings.
+    // The chip and the Fast switch show the settings the next ordinary message runs with: the owner's (direct) settings.
     const sessionFast = host.chatAgentSettings.sessionAgentValue("fast", performing) === true;
     fastModeButton.setAttribute("aria-pressed", String(sessionFast));
     fastModeButton.setAttribute("aria-label", sessionFast ? t("ui.fast.mode.on") : t("ui.fast.mode.off"));
     fastModeButton.title = sessionFast ? t("ui.fast.mode.on") : t("ui.fast.mode.off");
     fastModeValue.textContent = sessionFast ? t("ui.on") : t("ui.off");
-    // On the [전체] tab the chip shows the conductor's model, the one that receives the message there; elsewhere the
-    // settings the session runs the message with.
-    // A conductor chat's composer chooses the Conductor only (Human 2026-11-30): its chip always names the Conductor's
-    // model, never an owner's, which each owner keeps and the owner window shows.
-    const conductorComposer = host.state.role === "main" && host.state.conductorChat === true;
-    const routerChip = allTab || conductorComposer;
-    const sessionModel = routerChip ? host.chatAgentSettings.effectiveAgentValue("router", "model") : host.chatAgentSettings.sessionAgentValue("model", performing);
-    const sessionReasoning = routerChip ? host.chatAgentSettings.effectiveAgentValue("router", "reasoningEffort") : host.chatAgentSettings.sessionAgentValue("reasoningEffort", performing);
+    const sessionModel = host.chatAgentSettings.sessionAgentValue("model", performing);
+    const sessionReasoning = host.chatAgentSettings.sessionAgentValue("reasoningEffort", performing);
     // The Astra starfield (restored from dea8805): shown only while the chip's model is an Astra model.
     promptSurface.classList.toggle("is-astra", /(?:^|[-/])astra(?:$|-)/i.test(sessionModel));
     const selectedRun = host.state.role !== "main" ? host.state.capturedRun || {} : undefined;
     // A setting left on the default names what the session's last answer actually ran with (its run record); the tip
     // says it is the default. Without such a record the chip keeps "default" (research 2026-12-08 #4: no guessing).
-    const ran = selectedRun || routerChip || (sessionModel && sessionReasoning) ? undefined : lastRunExecution();
+    const ran = selectedRun || (sessionModel && sessionReasoning) ? undefined : lastRunExecution();
     chipRun = ran;
     const lastRunNote = ran ? "\n" + t("ui.model.default.lastRun", ran.runId) : "";
     const shownModel = sessionModel || ran?.model, shownReasoning = sessionReasoning || ran?.reasoningEffort;
-    const modelText = selectedRun ? (selectedRun.model || t("flow.model.unavailable")) : (conductorComposer ? t("ui.role.router") + " · " : "")
-      + (shownModel ? host.chatAgentSettings.modelOptionLabel(shownModel) : t("ui.default")) + " · " + reasoningDisplayLabel(shownReasoning);
+    const modelText = selectedRun ? (selectedRun.model || t("flow.model.unavailable"))
+      : (shownModel ? host.chatAgentSettings.modelOptionLabel(shownModel) : t("ui.default")) + " · " + reasoningDisplayLabel(shownReasoning);
     if (modelLabel.textContent !== modelText) modelLabel.textContent = modelText;
     modelButton.title = selectedRun ? t("ui.captured.run.model") + " · " + (selectedRun.runId || "—") + " · " + (selectedRun.model || t("flow.model.unavailable"))
-      : conductorComposer ? t("ui.role.router") + " · " + t("ui.models.and.reasoning") + "\n" + t("ui.conductor.ownerModels")
-        : allTab ? t("ui.role.router") + " · " + t("ui.models.and.reasoning")
-          : t("ui.models.and.reasoning") + lastRunNote;
+      : t("ui.models.and.reasoning") + lastRunNote;
     modelButton.setAttribute("aria-label", modelButton.title);
     updateComposerControls();
     host.chatStatusBar.renderStatusBar();
-    // Switching between conductor and performer mode switches which status bar the settings edit.
     host.chatStatusBar.renderStatusCatalog();
     renderChatRole();
     scheduleToolbarFit();
@@ -314,20 +300,11 @@ globalThis.AgentFactoryChat.composerControls = function (host) {
     new ResizeObserver(syncStatusOverlap).observe(timelineRegion);
   }
 
-  // The welcome art, its text and the tab icon name the chat's role: the Conductor leads an ensemble, a performer
-  // (a performer chat or a Main chat in performer mode) plays solo (Human request 2026-10-19, message b0887a51).
-  // Until host.initialize supplies the capabilities, a Main chat shows the role the host rendered.
-  function chatRole() {
-    if (host.state.role !== "main") return "performer";
-    if (!host.hostInitialized) return initialChatRole;
-    return conducting() ? "conductor" : "performer";
-  }
-
+  // The welcome art and its text name the chat's role: an owner chat, or a helper's own chat (Human request 2026-10-19,
+  // message b0887a51).
   function renderChatRole() {
-    const role = chatRole();
-    const label = role === "conductor" ? "ui.main.agent.chat" : host.state.role === "main" ? "ui.direct.chat" : "ui.performer.chat";
-    if (emptyState.dataset.role !== role || chatShell.dataset.i18nAriaLabel !== label) {
-      emptyState.dataset.role = role;
+    const label = host.state.role === "main" ? "ui.direct.chat" : "ui.performer.chat";
+    if (chatShell.dataset.i18nAriaLabel !== label) {
       chatShell.dataset.i18nAriaLabel = label;
       chatShell.setAttribute("aria-label", host.chatTimeline.nameDocument(label));
     }
@@ -342,10 +319,6 @@ globalThis.AgentFactoryChat.composerControls = function (host) {
       element.dataset[text ? "i18n" : "i18nAriaLabel"] = key;
       if (text) element.textContent = t(key);
       else element.setAttribute("aria-label", t(key));
-    }
-    if (host.hostInitialized && host.reportedChatRole !== role) {
-      host.reportedChatRole = role;
-      vscode.postMessage({ type: "chat.role", role });
     }
   }
 
@@ -409,5 +382,5 @@ globalThis.AgentFactoryChat.composerControls = function (host) {
   }
 
 
-  return { conducting, conductorAllTab, currentCapabilities, enterAction, hasComposerContent, isolationSession, openSetting, resizePrompt, saveComposerSettings, singleSettings, startDocsAudit, updateComposerControls, updateExecutionControl, updateModeControls, updateRunControls, updateSendButton, workIsolationActive, workIsolationValue };
+  return { currentCapabilities, enterAction, hasComposerContent, isolationSession, openSetting, resizePrompt, saveComposerSettings, singleSettings, startDocsAudit, updateComposerControls, updateExecutionControl, updateModeControls, updateRunControls, updateSendButton, workIsolationActive, workIsolationValue };
 };

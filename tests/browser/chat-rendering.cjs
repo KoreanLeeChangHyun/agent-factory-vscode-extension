@@ -33,30 +33,24 @@ const scenarios = [
   ['--secure-input-only', page => require('./secure-input.cjs').checkSecureInput(page), true],
   ['--work-queue-bar-only', page => require('./unified-work.cjs').checkWorkQueueBar(page), true],
   ['--session-display-sync-only', page => require('./unified-work.cjs').checkSessionDisplaySync(page), true],
-  ['--owner-session-limit-only', page => require('./unified-work.cjs').checkOwnerSessionLimit(page), true],
   ['--work-queries-only', page => require('./work-queries.cjs').checkWorkQueries(page), true],
   ['--owner-window-smooth-only', page => require('./owner-window-smooth.cjs').checkOwnerWindowSmooth(page), true],
   ['--owner-helper-docs-only', page => require('./owner-helper-docs.cjs').checkOwnerHelperDocs(page), true],
   ['--finished-helpers-only', page => require('./finished-helpers.cjs').checkFinishedHelpers(page), true],
-  ['--session-tabs-only', page => require('./session-tabs.cjs').checkSessionTabs(page), true],
-  ['--assignment-front-only', page => require('./session-tabs.cjs').checkAssignmentFront(page), true],
-  ['--owner-room-button-only', page => require('./owner-room-button.cjs').checkOwnerRoomButton(page), true],
   ['--direct-room-only', page => require('./direct-room.cjs').checkDirectRoom(page), true],
   ['--real-direct-only', page => require('./direct-room.cjs').checkRealDirect(page), true],
   ['--owner-compact-only', page => require('./owner-compact.cjs').checkOwnerCompact(page), true],
   ['--owner-stop-cancel-only', page => require('./owner-stop-cancel.cjs').checkOwnerStopCancel(page), true],
-  ['--owner-model-menu-only', page => require('./owner-model-menu.cjs').checkOwnerModelMenu(page), true],
   ['--session-models-only', page => require('./unified-work.cjs').checkSessionModels(page), true],
   ['--ui-ux-safety-only', page => require('./ui-ux-safety.cjs').checkUiUxSafety(page), false],
   ['--answer-copy-only', page => require('./answer-copy.cjs').checkAnswerCopy(page), true],
   ['--answer-actions-only', page => require('./answer-copy.cjs').checkAnswerActions(page), true],
   ['--code-path-links-only', page => require('./code-path-links.cjs').checkCodePathLinks(page), true],
   ['--send-now-only', page => require('./send-now.cjs').checkSendNow(page), true],
-  ['--send-now-conductor-only', page => require('./send-now.cjs').checkConductorHasNoSendNow(page), true],
   ['--real-send-now-only', page => require('./send-now.cjs').renderRealSendNow(page), true],
   ['--change-summary-only', page => require('./change-summary.cjs').checkChangeSummary(page), true],
   ['--block-comments-only', page => require('./block-comments.cjs').checkBlockComments(page), true],
-  ['--pipeline-status-only', page => require('./pipeline-status.cjs').checkPipelineStatus(page), true],
+  ['--artifacts-only', page => require('./artifacts.cjs').checkArtifacts(page), true],
   ['--output-presenter-only', page => require('./output-presenter.cjs').checkOutputPresenter(page), true],
   ['--streaming-output-only', page => require('./streaming-output.cjs').checkStreamingOutput(page), true],
   ['--message-flow-only', page => require('./output-presenter.cjs').checkMessageFlow(page), true],
@@ -68,6 +62,8 @@ const scenarios = [
   ['--helper-dock-only', page => require('./helper-dock.cjs').checkHelperDock(page), true],
   ['--helper-dock-actions-only', page => require('./helper-dock.cjs').checkHelperDockActions(page), true],
   ['--helper-dock-retry-only', page => require('./helper-dock.cjs').checkHelperDockRetry(page), true],
+  ['--helper-requests-only', page => require('./helper-requests.cjs').checkHelperRequests(page), true],
+  ['--helper-dock-rows-only', page => require('./helper-dock-rows.cjs').checkHelperDockRows(page), true],
   ['--task-flow-cards-only', page => require('./task-flow-cards.cjs').checkTaskFlowCards(page), true],
   ['--restored-helpers-only', page => require('./restored-helpers.cjs').checkRestoredHelpers(page), true],
   ['--status-placement-only', page => require('./status-placement.cjs').checkStatusPlacement(page), false],
@@ -87,6 +83,7 @@ const scenarios = [
   ['--composer-input-only', page => require('./composer-input.cjs').checkComposerInput(page), true],
   ['--context-compaction-only', page => require('./context-compaction.cjs').checkContextCompaction(page), true],
   ['--session-commands-only', page => require('./session-commands.cjs').checkSessionCommands(page), true],
+  ['--run-usage-only', page => require('./run-usage.cjs').checkRunUsage(page), true],
   ['--extensions-menu-only', page => require('./extensions-menu.cjs').checkExtensionsMenu(page), true],
   ['--variables-manager-only', page => require('./variables-manager.cjs').checkVariablesManager(page), true],
   ['--input-history-only', page => require('./input-history.cjs').checkInputHistory(page), true],
@@ -95,7 +92,6 @@ const scenarios = [
   ['--control-appearance-only', page => require('./appearance.cjs').checkControlCenterAppearance(page), true],
   ['--appearance-only', page => require('./appearance.cjs').checkAppearance(page), true],
   ['--queue-edit-only', page => require('./queue-edit.cjs').checkQueueEdit(page), false],
-  ['--queue-assignment-only', page => require('./queue-assignment.cjs').checkQueueAssignment(page), true],
   ['--debug-bridge-only', page => require('./debug-bridge.cjs').checkDebugBridge(page), false],
   ['--queue-confirmation-only', page => checkQueueConfirmation(page), false],
   ['--companion-position-only', page => require('./companion.cjs').checkCompanionOverlay(page), true],
@@ -151,6 +147,10 @@ const scenarios = [
   ['--permission-modes-only', page => require('./permission-modes.cjs').checkPermissionModes(page), true],
   ['--run-review-only', page => require('./run-review.cjs').checkRunReview(page), true],
   ['--real-run-review-only', page => require('./run-review.cjs').renderRealRunReview(page), true],
+  ['--change-approval-only', page => require('./change-approval.cjs').checkChangeApproval(page), true],
+  ['--new-chat-isolation-only', page => require('./change-approval.cjs').checkNewChatIsolation(page), true],
+  ['--helper-workspace-only', page => require('./change-approval.cjs').checkHelperWorkspace(page), true],
+  ['--real-change-approval-only', page => require('./change-approval.cjs').renderRealChangeApproval(page), true],
   ['--restored-interview-only', page => require('./restored-interview.cjs').checkRestoredInterview(page), true],
   ['--question-jump-only', page => require('./question-jump.cjs').checkQuestionJump(page), true],
   ['--model-chip-last-run-only', page => require('./model-chip-last-run.cjs').checkModelChipLastRun(page), true],
@@ -161,7 +161,6 @@ const scenarios = [
   ['--tab-row-height-only', page => require('./tab-row-height.cjs').checkTabRowHeight(page), true],
   ['--conductor-sessions-only', page => require('./conductor-sessions.cjs').checkConductorSessions(page), true],
   ['--agent-settings-consistency-only', page => require('./agent-presets.cjs').checkAgentSettingsConsistency(page), true],
-  ['--mode-switch-only', page => require('./mode-switch.cjs').checkModeSwitch(page), true],
   ['--soloist-providers-only', page => require('./mode-switch.cjs').checkSoloistProviders(page), true],
   ['--project-chat-kinds-only', page => require('./mode-switch.cjs').checkProjectChatKinds(page), true],
   ['--model-candidates-only', page => require('./model-candidates.cjs').checkModelCandidates(page), true],
@@ -188,10 +187,7 @@ const scenarios = [
   ['--provider-versions-only', page => require('./provider-versions.cjs').checkProviderVersions(page), true],
   ['--fast-settings-only', page => checkFastSetting(page), true],
   ['--agent-models-only', page => checkAgentModels(page), true],
-  ['--semantic-settings-only', page => require('./agent-models.cjs').checkSemanticSettings(page), true],
-  ['--conductor-composer-models-only', page => require('./conductor-composer-models.cjs').checkConductorComposerModels(page), true],
-  ['--owner-target-only', page => require('./owner-target.cjs').checkOwnerTarget(page), true],
-  ['--join-chat-only', page => require('./join-chat.cjs').checkJoinChat(page), true],
+  ['--owner-mentions-only', page => require('./owner-mentions.cjs').checkOwnerMentions(page), true],
   ['--reasoning-slider-only', page => checkReasoningSlider(page), true],
   ['--factory-rendering-only', page => checkFactoryRendering(page), true],
   ['--image-composer-only', page => checkImageComposer(page), true],
@@ -270,7 +266,7 @@ async function main() {
         hostLanguage: ["ko", "en", "fr"].includes(url.searchParams.get("lang")) ? url.searchParams.get("lang") : "en", cspSource: "'self'", nonce: 'browser-regression', styleUri: url.pathname === '/archify' ? '/static/css/archify.css' : url.pathname === '/gallery' ? '/static/css/loading-animation-gallery.css' : '/static/css/chat.css',
         localizationScriptUri: '/static/js/localization.js', chatModuleBaseUri: '/static/js', chatStyleBaseUri: '/static/css', scriptUri: url.pathname === '/archify' ? '/static/js/archify.js' : url.pathname === '/gallery' ? '/static/js/loading-animation-gallery.js' : '/static/js/chat.js', markdownScriptUri: '/static/vendor/markdown-it.min.js',
         svgScriptUri: '/static/js/archify-svg.js', syntaxScriptUri: '/static/vendor/syntax-highlighter.js', ansiScriptUri: '/static/js/ansi-renderer.js', executionReferencesScriptUri: '/static/js/execution-references.js', iconUri: '/static/images/agent-factory.svg',
-        conductorArtUri: '/static/images/role-conductor.svg', performerArtUri: '/static/images/role-soloist.svg'
+        performerArtUri: '/static/images/role-soloist.svg'
       })) html = html.replaceAll('{{' + key + '}}', value);
       response.setHeader('Content-Type', 'text/html');
       response.end(html.replace('</head>', '<link rel="stylesheet" href="/theme.css"></head>'));
@@ -315,7 +311,9 @@ async function main() {
     page.on('pageerror', error => { errors.push(error.message); pageErrors.push(error.message); console.error('Browser page error:', error.message); });
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
     await page.addInitScript(events => {
-      window.saved = JSON.parse(sessionStorage.getItem("submission-restoration-fixture") || "null") || { timeline: events };
+      // A sandboxed frame (an artifact's HTML) has no storage; it is not a chat page.
+      let restored; try { restored = sessionStorage.getItem("submission-restoration-fixture"); } catch { return; }
+      window.saved = JSON.parse(restored || "null") || { timeline: events };
       window.sentMessages = [];
       window.acquireVsCodeApi = () => ({ getState: () => window.saved, setState: value => {
         window.saved = value;
@@ -819,7 +817,7 @@ async function main() {
       await emit({ type: 'models.list', models: ['gpt-one', 'gpt-two', 'claude-one', 'antigravity/claude-test', 'gemini-test', 'antigravity/gpt-test'] });
       await page.locator('#model-button').click();
       // The model control is a picker button; its popup holds vendor tabs and option buttons for the active tab.
-      const mainRow = page.locator('#model-menu .agent-model-row[data-agent-role="main"]');
+      const mainRow = page.locator('#model-menu .agent-model-row[data-agent-role="direct"]');
       const model = mainRow.locator('button[data-field="model"]');
       const tabs = mainRow.locator('.model-vendor-tab');
       const openPicker = async () => { if (await model.getAttribute('aria-expanded') !== 'true') await model.click(); };
@@ -830,12 +828,11 @@ async function main() {
       assert.equal(await model.isDisabled(), false);
       await showTab(0);
       await option('gpt-two').click();
-      assert.equal(await page.evaluate(() => window.saved.model), 'gpt-two');
+      assert.equal(await page.evaluate(() => window.saved.agentModels?.direct?.model), 'gpt-two');
       await openPicker();
       assert.equal(await tabs.nth(0).isDisabled(), false);
       assert.equal(await tabs.nth(1).isDisabled(), true);
       assert.equal(await option('antigravity/gpt-test').isDisabled(), true);
-      assert.equal(await page.locator('#model-menu .agent-model-row[data-agent-role="work"] button[data-field="model"]').isDisabled(), false);
       await emit({ type: 'conversation.cleared', conversationId: 'conversation-new-lock' });
       await openPicker();
       assert.equal(await tabs.nth(1).isDisabled(), false, 'Reset unlocks providers even before capability refresh');
@@ -848,7 +845,7 @@ async function main() {
       assert.equal(await tabs.nth(2).isDisabled(), false);
       await showTab(2);
       await option('gemini-test').click();
-      assert.equal(await page.evaluate(() => window.saved.model), 'gemini-test', 'Different vendors on one provider remain selectable');
+      assert.equal(await page.evaluate(() => window.saved.agentModels?.direct?.model), 'gemini-test', 'Different vendors on one provider remain selectable');
       await page.keyboard.press('Escape');
       await page.locator('#prompt').fill('same provider send');
       await page.locator('#prompt').press('Enter');

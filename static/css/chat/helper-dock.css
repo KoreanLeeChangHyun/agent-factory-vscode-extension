@@ -35,16 +35,17 @@
 .helper-detail-name .act-icon { width: 14px; height: 14px; }
 .helper-detail-title { margin: 0; font-size: 1em; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
 .helper-detail-panel .helper-result { line-height: 1.5; }
-.helper-detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--af-space-2); }
 .helper-detail-name .act-icon { position: static; flex: none; }
-/* Its documents, sessions and actions are the common small buttons (helper-ux HC, L17); stop and delete keep the task
-   row's icon and show their name beside it. */
-.helper-detail-panel .helper-links { gap: var(--af-space-1); }
-.helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss) { display: inline-flex; align-items: center; gap: var(--af-space-1); }
-.helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss)::after { content: attr(data-label); }
-.helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss) svg { width: var(--af-status-icon-size); height: var(--af-status-icon-size); }
-.helper-detail-actions .task-flow-stop svg { fill: currentColor; stroke: none; }
-.helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss):disabled { opacity: .5; }
+/* Its documents, sessions and actions are one row of the common icon buttons at the end of the state line, beside the
+   state and time (helper screen D; helper-ux HC, L17); each is named in its tip. A stop failure takes its own line. */
+.helper-detail-tools {
+  display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 2px; min-width: 0; margin-inline-start: auto;
+  color: var(--af-foreground);
+}
+.helper-detail-tools :is(.helper-detail-actions, .task-flow-stop-controls) { display: contents; }
+.helper-detail-tools .task-flow-stop svg { fill: currentColor; stroke: none; }
+.helper-detail-tools button:disabled { opacity: .5; }
+.helper-detail-tools .task-flow-stop-error { flex-basis: 100%; text-align: end; }
 /* The result in short (L10) and the answer to a question (L4). */
 .helper-receipt { display: flex; flex-wrap: wrap; gap: var(--af-space-1); color: var(--af-muted); font-size: .92em; }
 /* Recent steps (helper UI 2026-12-06): one line each — state mark, what it did, when — oldest first, above what it says now.
@@ -73,6 +74,9 @@
 .helper-change-lines { display: inline-flex; flex: none; gap: var(--af-space-1); font-variant-numeric: tabular-nums; }
 .helper-change-added { color: var(--vscode-gitDecoration-addedResourceForeground, var(--af-tone-success)); }
 .helper-change-removed { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--af-tone-error)); }
+/* A row's change summary (helper screen B): quiet, its lines in the diff colours; pressing it opens the detail at its files. */
+.helper-row-changes { cursor: pointer; font-variant-numeric: tabular-nums; }
+.helper-row-changes:hover { color: var(--af-foreground); text-decoration: underline; }
 /* The row's quick action (helper UI 2026-12-06): one icon button at the row's end, shown while the row is pointed at or
    focused; it takes the place of the row's time and unread mark meanwhile. */
 .helper-dock-item { position: relative; min-width: 0; }
@@ -92,5 +96,7 @@
 }
 .helper-answer { display: grid; gap: var(--af-space-1); justify-items: end; }
 .helper-answer-field { box-sizing: border-box; width: 100%; min-height: 4.5em; resize: vertical; font: inherit; }
-.helper-detail-actions .task-flow-stop-error { flex-basis: 100%; }
 @media (forced-colors: active) { .helper-dock, .helper-dock-header { border-color: CanvasText; } }
+/* A helper's open approvals, plans and questions under its state line (design-main-chat 26.6): the conversation's own cards. */
+.helper-requests { display: grid; gap: var(--af-space-2); }
+.helper-request-text { overflow-wrap: anywhere; white-space: pre-wrap; }

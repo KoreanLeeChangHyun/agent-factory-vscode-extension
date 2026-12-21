@@ -529,18 +529,9 @@ globalThis.AgentFactoryChat.navigation = function (host) {
   }
 
   function updateQuestionControl() {
-    // A single chat's one-to-one button (chat.js) shows once the chat is known to be a single with a session.
+    // An owner chat's one-to-one button (chat.js) shows once the chat is bound to its session.
     const direct = document.getElementById("direct-button");
-    if (direct) direct.hidden = !(state.role === "main" && state.conductorChat === false && state.agentId);
-    // A conductor chat's two-bubble button opens the owners' room instead (Human 2026-11-15, message 99d1efd1).
-    if (state.role === "main" && state.conductorChat === true) {
-      const open = document.querySelector(".timeline-region")?.classList.contains("owner-room-open") === true;
-      questionButton.title = t(open ? "ownerRoom.back" : "ownerRoom.title");
-      questionButton.setAttribute("aria-label", questionButton.title);
-      questionButton.removeAttribute("aria-haspopup"); questionButton.removeAttribute("aria-controls");
-      questionButton.setAttribute("aria-pressed", String(open));
-      return;
-    }
+    if (direct) direct.hidden = !(state.role === "main" && state.readOnly !== true && state.agentId);
     questionButton.setAttribute("aria-haspopup", "dialog"); questionButton.setAttribute("aria-controls", "question-menu"); questionButton.removeAttribute("aria-pressed");
     const count = indexedTimeline().questions.length;
     questionButton.title = t("toolbar.questions", count);

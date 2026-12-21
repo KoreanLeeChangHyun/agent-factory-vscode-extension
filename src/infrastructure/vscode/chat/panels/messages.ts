@@ -19,6 +19,7 @@ import { hostDialogs } from "../../windows/host-dialog";
 import { openContractPanel } from "../../windows/contract-panel";
 import { readMarkdownImage } from "../markdown-image";
 import { helperChangeCounts, openHelperChange, openRunChange, requestRunChanges } from "../helper-changes";
+import { rememberRunDiff, reviewHelperWorkspace, reviewRunChange } from "../commands/change-review";
 import { askSideQuestion } from "../commands/side-questions";
 import { respondPermission, selectPermissionMode } from "../permissions/permission-mode";
 import type { ManagedPanel } from "./managed-panel";
@@ -27,7 +28,6 @@ import type { ChatCenters } from "./control-center";
 import type { ChatViews } from "./initialize";
 import type { PanelSessions } from "../sessions";
 import { rewindQuestion } from "../../windows/question-rewind";
-import { listFileReferences } from "../../attachments/file-references";
 import { handleProviderExtensions } from "../../settings/skills-mcp-hooks";
 
 const hostLog = diagnostics("host.chat");
@@ -101,8 +101,8 @@ export class ChatMessages {
     if (this.host.owners.handles(message)) { await this.host.owners.handle(managed, message); return; }
     if (this.host.workUnits.handles(message)) { await this.host.workUnits.handle(managed, message); return; }
     if (this.host.centers.handles(message)) { await this.host.centers.handle(managed, message); return; }
-    if (this.host.ownerSessions.handles(message)) { await this.host.ownerSessions.handle(managed, message); return; }
     if (this.host.helpers.handles(message)) { await this.host.helpers.handle(managed, message); return; }
+    if (this.host.artifacts.handles(message)) { await this.host.artifacts.handle(managed, message); return; }
     switch (message.type) {
       case "deploy.detect":
       case "deploy.run":
@@ -125,9 +125,6 @@ export class ChatMessages {
         managed.chatSendPreparation = ready.then(() => undefined, () => undefined);
         await ready;
         await this.host.desktopBot.sendConfig(managed);
-        if (managed.state.projectRoot && this.host.conductors.flowSessionRole(managed.state) === "conductor") await this.host.controlCenterWindows().refreshOwners(managed.state.projectRoot);
-        this.host.ownerSessions.postSessions(managed, true);
-        this.host.owners.reopened(managed);
         return;
       }
       case "message.copy":
@@ -179,6 +176,14 @@ export class ChatMessages {
         return;
       case "changes.open":
         await openRunChange(this.host, managed, message);
+        rememberRunDiff(this.host, managed, message, () => requestRunChanges(this.host, managed, { type: "changes.request", agentId: message.agentId, runId: message.runId }));
+        return;
+      // Keep or take back a run's change to a file or hunk; merge or discard a helper's worktree (design 29.6, 29.7).
+      case "changes.review":
+        await reviewRunChange(this.host, managed, message, () => requestRunChanges(this.host, managed, { type: "changes.request", agentId: message.agentId, runId: message.runId }));
+        return;
+      case "helper.workspace":
+        await reviewHelperWorkspace(this.host, managed, message);
         return;
       // "/btw" and "/recap" (design-main-chat 31.3, 31.4): answered beside the run, never queued behind it.
       case "sideQuestion.ask":
@@ -198,8 +203,8 @@ export class ChatMessages {
         hostDialogs.respond(message.id, message.confirmed);
         return;
       case "chat.send": {
-        // A message from the user starts a new chain of owners starting owners.
-        this.host.owners.humanMessage(managed);
+        // A former conductor chat is read-only history: it keeps its records and sends nothing.
+        if (this.host.isFormerConductorChat(managed.state)) { await this.host.post(managed.panel, { type: "chat.rejected", id: message.id }); return; }
         if (message.secureInput) {
           try { await this.host.sessions.rememberSecureInput(managed, message.id); }
           catch {
@@ -211,8 +216,6 @@ export class ChatMessages {
           await this.host.post(managed.panel, { type: "chat.rejected", id: message.id });
           return;
         }
-        // A "@전체" copy reaches an owner in a turn between its tool calls; an idle owner starts with it below.
-        if (message.execution.everyone && await this.host.owners.deliverEveryone(managed, message)) return;
         await this.host.chatQueue.accept(managed, message);
         return;
       }
@@ -287,9 +290,6 @@ export class ChatMessages {
       case "docsAudit.started":
         await this.host.views.recordDocsAudit(managed, message.messageId);
         return;
-      case "chat.role":
-        this.host.setTabRole(managed, this.host.isConductorChat(managed.state) ? "conductor" : "performer");
-        return;
       case "tab.attention":
         this.host.setTabAsking(managed, message.asking);
         return;
@@ -343,8 +343,6 @@ export class ChatMessages {
         void managed.controller?.controlGoal(message.action);
         return;
       case "session.migrate":
-        // A conductor chat's composer chooses the Conductor only; its owners move only by their own model menu.
-        if (this.host.conductors.flowSessionRole(managed.state) === "conductor") { hostLog.info("session.migrate.ignored", { panelId: managed.state.panelId, reason: "conductor-composer" }); return; }
         await this.host.sessions.migrateNow(managed, message.model, message.reasoningEffort);
         return;
       case "run.cancel":
@@ -354,20 +352,12 @@ export class ChatMessages {
           await managed.controller.cancel();
         }
         return;
-      case "conversation.clear": {
-        // A conductor chat resets one owner at a time from the owner window (Human 2026-11-15, message fcda0521); an
-        // older screen's whole-chat reset would end every owner's conversation.
-        if (this.host.conductors.flowSessionRole(managed.state) === "conductor") {
-          await this.host.post(managed.panel, { type: "host.notice", level: "warning", text: localize("conversation.clear.conductor") });
-          return;
-        }
+      case "conversation.clear":
         await this.host.sessions.transitionConversation(managed);
         return;
-      }
       case "conversation.compact": {
-        // Composer "/compact [instructions]" (design-main-chat 27.2, 28.3): the single's own conversation, compacted as the
+        // Composer "/compact [instructions]" (design-main-chat 27.2, 28.3): the owner's own conversation, compacted as the
         // owner window does; the compaction row keeps its instructions and the provider's summary.
-        if (this.host.conductors.flowSessionRole(managed.state) === "conductor") return;
         await this.host.ensureController(managed);
         const result = await compactSingle(managed.controller, managed.state.agentId, message.instructions);
         if (result.after !== undefined && !managed.disposed) {
@@ -375,12 +365,6 @@ export class ChatMessages {
           await this.host.rememberAgent(managed.state);
         }
         await this.host.post(managed.panel, { ...result, type: "conversation.compacted" });
-        return;
-      }
-      case "fileReferences.list": {
-        const root = managed.worktree?.workingDirectory ?? managed.state.projectRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-        const list = root ? await listFileReferences(root) : { files: [], directories: [] };
-        await this.host.post(managed.panel, { type: "fileReferences.result", ...list });
         return;
       }
       case "models.request":
@@ -456,7 +440,6 @@ export class ChatMessages {
       case "worker.order":
       case "control.tabs.order":
       case "control.flow.collapsed":
-      case "control.flow.sessionLimit":
       case "docs.tree.state":
       case "supervision.request":
       case "handoff.models.request":
@@ -540,7 +523,7 @@ export class ChatMessages {
         this.host.desktopBot.handleMessage(managed, message);
         return;
       case "status.reorder":
-        await this.host.saveStatusItems(managed.panel, message.items, message.scope === "performer" ? "performerStatusItems" : "statusItems");
+        await this.host.saveStatusItems(managed.panel, message.items, "performerStatusItems");
         return;
     }
   }

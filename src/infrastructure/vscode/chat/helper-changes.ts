@@ -142,8 +142,9 @@ export const CHANGE_SCHEME = "agent-factory-change";
 /** Documents kept for open diffs; the oldest are dropped first. */
 const KEPT_DOCUMENTS = 64;
 
-type ChangesClient = {
+export type ChangesClient = {
   runChanges?(agentId: string, runId: string, file?: { readonly path: string; readonly side: "before" | "after" }): Promise<Record<string, unknown>>;
+  runChangeReview?(agentId: string, runId: string, path: string, review?: { readonly decision: "accept" | "revert"; readonly hunk?: number }): Promise<Record<string, unknown>>;
   latestRunInfo?(agentId: string, runId?: string): Promise<{ readonly parentAgentId?: string }>;
 };
 type Host = Pick<PanelHost, "post" | "connectPanelRuntime">;
@@ -174,6 +175,16 @@ async function owned(client: ChangesClient, managed: ManagedPanel, agentId: stri
   return run?.parentAgentId === owner;
 }
 
+/** The runtime client of a run this chat owns (its own or its helper's), with the run changes command. */
+export async function changesClient(host: Host, managed: ManagedPanel, agentId: string, runId: string): Promise<ChangesClient> {
+  return client(host, managed, agentId, runId);
+}
+
+/** The read-only document of one side of a run's file diff. */
+export function changeUri(agentId: string, runId: string, path: string, side: "before" | "after"): vscode.Uri {
+  return vscode.Uri.from({ scheme: CHANGE_SCHEME, path: "/" + path, query: new URLSearchParams({ agent: agentId, run: runId, side }).toString() });
+}
+
 async function client(host: Host, managed: ManagedPanel, agentId: string, runId: string): Promise<ChangesClient> {
   const connection = await host.connectPanelRuntime(managed);
   if (!connection.available) throw new Error(connection.diagnostic);
@@ -189,7 +200,7 @@ export async function requestRunChanges(host: Host, managed: ManagedPanel, messa
   try {
     const result = await (await client(host, managed, agentId, runId)).runChanges!(agentId, runId);
     const available = result.available === true;
-    await host.post(managed.panel, { type: "changes.result", agentId, runId, available,
+    await host.post(managed.panel, { type: "changes.result", agentId, runId, available, ...(available && result.completed === true ? { completed: true } : {}),
       ...(!available && typeof result.reason === "string" ? { reason: result.reason } : {}),
       ...(!available && (result.code === "missing" || result.code === "native" || result.code === "failed") ? { code: result.code } : {}),
       files: readChangedFiles(result.files) });
@@ -218,8 +229,7 @@ export async function openRunChange(host: Host, managed: ManagedPanel, message: 
     const [before, after] = await Promise.all([runtime.runChanges!(agentId, runId, { path, side: "before" }),
       runtime.runChanges!(agentId, runId, { path, side: "after" })]);
     register();
-    const uri = (which: "before" | "after") => vscode.Uri.from({ scheme: CHANGE_SCHEME, path: "/" + path,
-      query: new URLSearchParams({ agent: agentId, run: runId, side: which }).toString() });
+    const uri = (which: "before" | "after") => changeUri(agentId, runId, path, which);
     keep(uri("before"), side(before));
     keep(uri("after"), side(after));
     await vscode.commands.executeCommand("vscode.diff", uri("before"), uri("after"), localize("changes.diff.title", basename(path)), { preview: true });

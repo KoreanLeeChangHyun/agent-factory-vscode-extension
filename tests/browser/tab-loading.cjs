@@ -48,7 +48,7 @@ function server(loading) {
   const common = { hostLanguage: 'ko', cspSource: "'self'", nonce: NONCE, styleUri: '/static/css/chat.css', localizationScriptUri: '/static/js/localization.js',
     chatModuleBaseUri: '/static/js', chatStyleBaseUri: '/static/css', scriptUri: '/static/js/chat.js', markdownScriptUri: '/static/vendor/markdown-it.min.js',
     syntaxScriptUri: '/static/vendor/syntax-highlighter.js', ansiScriptUri: '/static/js/ansi-renderer.js', executionReferencesScriptUri: '/static/js/execution-references.js',
-    conductorArtUri: '/static/images/role-conductor.svg', performerArtUri: '/static/images/role-soloist.svg', initialRole: 'conductor' };
+    performerArtUri: '/static/images/role-soloist.svg' };
   return http.createServer((request, response) => {
     const url = new URL(request.url, 'http://localhost');
     // The tab opened `age` ms ago: its first screen was the host's document, so the page continues that count.
@@ -189,7 +189,7 @@ async function main() {
     assert.equal(await chat.page.locator('#boot-loader').count(), 0, 'the former 2px bar is gone');
     await chat.page.waitForFunction(() => document.readyState === 'complete');
     assertLoading(await loaderState(chat.page), 'chat after window load, still without data');
-    await chat.emit({ type: 'conductor.state', enabled: false });
+    await chat.emit({ type: 'requests.state', requests: [] });
     assertLoading(await loaderState(chat.page), 'chat after an unrelated message');
     await shot(chat.page, 'tab-loading-chat-ko-v1.png');
     await chat.emit({ type: 'host.initialize', panelId: 'p1', title: '지휘자', role: 'main', botsEnabled: true, runtimeAvailable: true, capabilities: { submit: {}, send: {} } });

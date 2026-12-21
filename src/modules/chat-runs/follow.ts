@@ -143,7 +143,6 @@ openActivities: ReadonlyMap<string, Parameters<RunFollowHost["events"]["onActivi
   const { events, output } = host;
   for (const image of result.images ?? []) output.image(runId, image);
   if (result.outcome) output.outcome(runId, result.outcome);
-  host.noteTopic(agentId, result.text, runId);
   // A refused stop cannot suppress an already completed answer. A cancelled run still follows the existing cancellation policy.
   if (host.takeTerminalRefusal(agentId, runId) && result.status === "completed") host.clearCancellation();
   if (result.status === "cancelled" || result.status === "failed") {

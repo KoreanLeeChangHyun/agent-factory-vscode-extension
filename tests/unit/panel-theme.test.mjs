@@ -161,7 +161,7 @@ test("new drafts do not inherit identity or execution state from legacy composer
     assert.equal(draft.verifiedWorkRunId, undefined);
     assert.equal(draft.contextUsedTokens, undefined);
     assert.equal(draft.role, "main");
-    assert.equal(draft.title, "단독자");
+    assert.equal(draft.title, "담당자");
     assert.equal(draft.agentPermissions.main, "workspace-write");
   }
   const managed = [...host.manager.panels.values()].at(-1);
@@ -424,22 +424,21 @@ test("conductor and direct settings are saved and restored independently across 
 
 // Each role's status bar list is saved apart in the VS Code settings and comes back after a restart; every open chat is
 // told both lists so each shows its own role's (Human request 2026-10-19, message 5a31f38b).
-test("conductor and performer status bar lists are saved apart and restored after a restart", async t => {
+test("the owner chat status bar list is saved to its own setting and restored after a restart", async t => {
   const configuration = new Map();
   const host = await fixture(t, undefined, configuration);
   await host.ready();
-  await host.receive({ type: "status.reorder", items: ["status", "agents", "project"] });
-  await host.receive({ type: "status.reorder", items: ["status", "model", "branch"], scope: "performer" });
+  configuration.set("statusItems", ["status", "agents", "project"]);
+  await host.receive({ type: "status.reorder", items: ["status", "model", "branch"] });
+  // The former conductor list is left as saved; owner chats use performerStatusItems (conductor removed 2026-12-20).
   assert.deepEqual([configuration.get("statusItems"), configuration.get("performerStatusItems")],
     [["status", "agents", "project"], ["status", "model", "branch"]]);
   const updated = host.messages.filter(message => message.type === "status.updated").at(-1);
-  assert.deepEqual([updated.items, updated.performerItems], [["status", "agents", "project"], ["status", "model", "branch"]]);
-  // Editing one list again leaves the other as saved.
-  await host.receive({ type: "status.reorder", items: ["model"], scope: "performer" });
-  assert.deepEqual(configuration.get("statusItems"), ["status", "agents", "project"]);
+  assert.deepEqual(updated.performerItems, ["status", "model", "branch"]);
+  await host.receive({ type: "status.reorder", items: ["model"] });
 
   const restarted = await fixture(t, undefined, configuration);
   await restarted.ready();
   const initialize = restarted.messages.filter(message => message.type === "host.initialize").at(-1);
-  assert.deepEqual([initialize.statusItems, initialize.performerStatusItems], [["status", "agents", "project"], ["model"]]);
+  assert.deepEqual(initialize.performerStatusItems, ["model"]);
 });

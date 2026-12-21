@@ -17,18 +17,19 @@ async function checkConductorPanelBar(page, artifact, views) {
   for (const [width, height, labelled] of [[1280, 860, true], [795, 700, true], [520, 700, true], [360, 640, false], [280, 520, false]]) {
     await page.setViewportSize({ width, height });
     await page.goto(new URL('/?lang=ko', page.url()).href);
-    await initialize({ conductorChat: true });
-    assert.equal(await bar.isVisible(), true, 'the conductor chat shows the screen row at ' + width);
+    await initialize({});
+    assert.equal(await bar.isVisible(), true, 'the owner chat shows the screen row at ' + width);
     assert.equal(await bar.getAttribute('aria-label'), '기능 화면 열기');
     const buttons = bar.locator('button');
     assert.deepEqual(await bar.locator('[data-control-open]').evaluateAll(items => items.map(item => item.dataset.controlOpen)), views, 'the agreed order');
     assert.deepEqual(await bar.locator('[data-control-open]').evaluateAll(items => items.map(item => item.title)), ['담당자', '대시보드', '메모리', '노트', '연결', '변수 관리']);
-    assert.deepEqual(await buttons.evaluateAll(items => items.map(item => item.dataset.controlOpen || item.dataset.homeSettings)), [...views, 'general'], 'the gear closes the row');
+    // The artifact panel's toggle joins the screens before the gear (artifacts.js).
+    assert.deepEqual(await buttons.evaluateAll(items => items.map(item => item.dataset.controlOpen || item.dataset.artifactToggle || item.dataset.homeSettings)), [...views, 'panel', 'general'], 'the gear closes the row');
     const boxes = await buttons.evaluateAll(items => items.map(item => { const r = item.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; }));
     const barBox = await bar.boundingBox();
     assert.ok(barBox.y <= 1 && barBox.height <= 36, 'one compact row at the top of the chat: ' + JSON.stringify(barBox));
     assert.ok(boxes.every(box => Math.abs(box.top - boxes[0].top) <= 1 && box.left >= 0 && box.right <= width), 'every entry shares one row inside the chat width at ' + width + ': ' + JSON.stringify(boxes));
-    assert.ok(boxes.slice(0, -1).every(box => box.right <= boxes.at(-1).left), 'the gear sits right of the screens');
+    assert.ok(boxes.slice(0, -1).every(box => box.right <= boxes.at(-1).left), 'the gear sits right of the screens at ' + width + ': ' + JSON.stringify(boxes));
     assert.ok(Math.abs(boxes.at(-1).right - (barBox.x + barBox.width - 8)) <= 1, 'the gear ends the row on its right side');
     const labels = await bar.locator('[data-control-open] > span').evaluateAll(spans => spans.map(span => span.getClientRects().length > 0));
     assert.deepEqual(labels, views.map(() => labelled), (labelled ? 'labels show' : 'only icons show') + ' at ' + width);
@@ -44,22 +45,22 @@ async function checkConductorPanelBar(page, artifact, views) {
       }
       const before = await page.evaluate(() => window.sentMessages.length);
       await bar.locator('[data-control-open="secrets"]').focus(); await page.keyboard.press('Tab');
-      assert.equal(await page.evaluate(() => document.activeElement?.id), 'conductor-settings-button', 'Tab reaches the gear after the screens');
+      assert.equal(await page.evaluate(() => document.activeElement?.dataset.artifactToggle), 'panel', 'Tab reaches the artifact toggle after the screens');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'conductor-settings-button', 'Tab reaches the gear last');
       await page.keyboard.press('Enter');
       assert.deepEqual(await opened(before), [{ type: 'control.home.settings', section: 'general' }], 'the gear opens the existing settings');
       assert.notEqual(await page.locator('#conductor-settings-button').evaluate(element => getComputedStyle(element).outlineStyle), 'none', 'the keyboard focus shows');
     }
     await page.screenshot({ path: path.join(artifact, 'conductor-row-' + width + '.png') });
   }
-  // A soloist Main chat keeps the row; performer chats have none.
-  await initialize({ conductorChat: false });
-  assert.equal(await bar.isVisible(), true, 'a single Main chat keeps the screen row');
-  await initialize({ role: 'work', conductorChat: undefined });
-  assert.equal(await bar.isVisible(), false, 'a performer chat shows no screen row');
+  // Helper chats have no screen row.
+  await initialize({ role: 'work' });
+  assert.equal(await bar.isVisible(), false, 'a helper chat shows no screen row');
   for (const [theme, background, foreground] of [['vscode-light', '#ffffff', '#333333'], ['vscode-high-contrast', '#000000', '#ffffff']]) {
     await page.setViewportSize({ width: 795, height: 700 });
     await page.goto(new URL('/?lang=ko', page.url()).href);
-    await initialize({ conductorChat: true });
+    await initialize({});
     await page.evaluate(({ theme, background, foreground }) => {
       document.body.className = theme;
       for (const [key, value] of Object.entries({ '--vscode-editor-background': background, '--vscode-foreground': foreground, '--vscode-editor-foreground': foreground, '--vscode-focusBorder': '#007acc' })) document.documentElement.style.setProperty(key, value);
@@ -218,9 +219,9 @@ async function checkControlLauncher(page) {
   await post({ type: 'general.updated', settings: { ...initialize.generalSettings, notifySound: true } });
   assert.equal(await page.locator('#general-settings-status').isVisible(), false);
   await page.locator('#settings-tab-agents').click();
-  const reasoning = page.locator('#global-agent-settings .agent-model-row[data-agent-role="main"] input[data-field="reasoningEffort"]');
+  const reasoning = page.locator('#global-agent-settings .agent-model-row[data-agent-role="direct"] input[data-field="reasoningEffort"]');
   await reasoning.focus(); await reasoning.press('ArrowRight');
-  assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'agent.preset.field').at(-1)), { type: 'agent.preset.field', scope: 'global', name: 'Editable', role: 'main', field: 'reasoningEffort', value: 'high' });
+  assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'agent.preset.field').at(-1)), { type: 'agent.preset.field', scope: 'global', name: 'Editable', role: 'direct', field: 'reasoningEffort', value: 'high' });
   // The plugin tool catalog moved from its own editor into this settings tab.
   assert.equal(await page.evaluate(() => window.sentMessages.some(message => message.type === 'tools.request')), false, 'the catalog loads only when its tab opens');
   await page.locator('#settings-tab-tools').click();

@@ -147,7 +147,6 @@ export interface RunFollowHost {
   /** A stop the runtime refused because the run had already ended; true once for that run. */
   takeTerminalRefusal(agentId: string, runId: string): boolean;
   clearCancellation(): void;
-  noteTopic(agentId: string, text: string, runId: string): void;
   remember(text: string): void;
   /** The run ended needing the Human; the decisions module reads the plugin's verdict. */
   decisionEnded(run: { readonly agentId: string; readonly runId: string; readonly text: string; readonly taskMode?: TaskMode }): Promise<void>;

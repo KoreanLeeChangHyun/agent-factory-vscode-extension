@@ -20,7 +20,6 @@
   "secureInput.reference": {"en":"[Secure value key: {0}]","ko":"[보안 값 키: {0}]"},
   "secureInput.unavailable": {"en":"Secure values are unavailable: {0}","ko":"보안 값을 사용할 수 없습니다: {0}"},
   "helpTip.label": {"en":"Help","ko":"도움말"},
-  "secureKeys.attach": {"en":"Attach secure key","ko":"보안 키 첨부"},
   "secureKeys.manage": {"en":"Manage","ko":"관리"},
   "secureKeys.loading": {"en":"Loading secure keys…","ko":"보안 키를 불러오는 중…"},
   "secureKeys.empty": {"en":"No secure keys are registered.","ko":"등록된 보안 키가 없습니다."},
@@ -52,22 +51,18 @@
   "work.requestCount": {"en":"Requests {0}","ko":"요청 {0}"},
   "work.reportCount": {"en":"Reports {0}","ko":"보고 {0}"},
   "work.similarCount": {"en":"Similar queries {0}","ko":"유사 질의 {0}"},
-  "work.noPerformer": {"en":"No performer assigned","ko":"배정된 보조자 없음"},
-  "work.performers": {"en":"Performers {0}","ko":"보조자 {0}"},
+  "work.noPerformer": {"en": "No helper assigned", "ko": "배정된 보조자 없음"},
+  "work.performers": {"en": "Helpers {0}", "ko": "보조자 {0}"},
   "work.noneRecorded": {"en":"No record","ko":"기록 없음"},
   "work.query": {"en":"Query","ko":"질의"},
   "work.interviewAnswer": {"en":"Interview answer · Option {0} — {1}","ko":"인터뷰 답변 · {0}번 선택 — {1}"},
   "work.interviewQuestion": {"en":" · Question {0}/{1}","ko":" · 질문 {0}/{1}"},
   "work.queries": {"en":"Queries {0}","ko":"질의 {0}"},
   "work.context.details": {"en":"Ctx left {0}% · {1} / {2} used","ko":"컨텍스트 잔여 {0}% · {1} / {2} 사용"},
-  "work.context.unknown": {"en":"Context usage not recorded","ko":"컨텍스트 사용량 기록 없음"},
-  "work.helpers.active": {"en":"Helpers {0}","ko":"보조자 {0}"},
   "work.queryAssignments": {"en":"Queries assigned to {0}","ko":"{0}에 배정된 질의"},
   "work.rowActions": {"en":"Actions for {0}","ko":"{0} 작업 메뉴"},
   "work.unassigned": {"en":"Awaiting assignment","ko":"배정 대기"},
   "work.userQuery": {"en":"Your query","ko":"사용자님 질의"},
-  "work.soloist": {"en":"Soloist","ko":"단독자"},
-  "work.conductorReply": {"en":"Owner response","ko":"담당자 응답"},
   "work.finalResult": {"en":"Final result","ko":"최종 결과"},
   "work.assigned": {"en":"Assigned","ko":"배정 완료"},
   "work.routing.waiting": {"en":"Awaiting assignment","ko":"분배 대기"},
@@ -75,26 +70,14 @@
   "work.routing.failed": {"en":"Assignment failed","ko":"분배 실패"},
   "work.routing.cancelled": {"en":"Assignment cancelled","ko":"분배 취소"},
   "work.routing.unknown": {"en":"Assignment record unavailable","ko":"분배 기록 미확인"},
-  "work.pending.title": {"en":"Unassigned","ko":"미분배"},
-  "work.pending.limit": {"en":"Visible","ko":"표시 수"},
-  "work.pending.limitLabel": {"en":"Unassigned queries shown","ko":"미분배 표시 수"},
-  "work.pending.count": {"en":"{0} / {1}","ko":"{0} / {1}"},
-  "work.pending.all": {"en":"View all","ko":"전체 보기"},
-  "work.pending.recent": {"en":"Show recent","ko":"최근 보기"},
-  "work.pending.retry": {"en":"Resend","ko":"다시 보내기"},
-  "work.pending.remove": {"en":"Delete","ko":"삭제"},
   "work.pending.unavailable": {"en":"This query is no longer an unsent failed message. Refresh its status before trying again.","ko":"현재 다시 보내거나 삭제할 수 있는 미전송 항목이 아닙니다. 상태를 새로고침해 주세요."},
   "work.pending.missing": {"en":"The original send data is unavailable. Check this message in its original conversation.","ko":"원래 전송 정보를 찾을 수 없습니다. 원본 대화에서 메시지 상태를 확인해 주세요."},
   "work.pending.retryFailed": {"en":"The message could not be resent. Check the conversation error and try again.","ko":"다시 보내지 못했습니다. 대화의 오류를 확인한 후 다시 시도해 주세요."},
-  "work.routeSelection.existing": {"en":"Existing session","ko":"기존 세션 배정"},
-  "work.routeSelection.new": {"en":"New session","ko":"새 세션 배정"},
-  "work.routeSelection.free": {"en":"Available session","ko":"유휴 세션 배정"},
   "work.directProcessing": {"en":"Processing directly","ko":"직접 처리"},
   "work.reportReturned": {"en":"Result recorded","ko":"결과 기록됨"},
   "work.sessionTree": {"en":"Query distribution, execution and results","ko":"질의 분배·수행·결과"},
   "work.noAttention": {"en":"No sessions need attention.","ko":"현재 확인할 세션이 없습니다."},
   "work.noQueries": {"en":"No queries.","ko":"질의가 없습니다."},
-  "work.activity.idle": {"en":"Idle", "ko":"대기 중"},
   "interview.toggle": {"en":"Interview window", "ko":"인터뷰 창"},
   "interview.none": {"en":"No interview in progress.", "ko":"진행 중인 인터뷰가 없습니다."},
   "work.owner.state.working": {"en":"Working", "ko":"작업 중"},
@@ -106,7 +89,6 @@
   "work.activity.queued": {"en":"{0} queued", "ko":"대기 {0}"},
   "work.activity.helpers": {"en":"{0} helpers", "ko":"보조자 {0}"},
   "work.activity.attention": {"en":"Needs your check", "ko":"확인 필요"},
-  "work.activity.unknown": {"en":"Status unavailable", "ko":"상태 확인 불가"},
   "work.activity.label": {"en":"{0} current activity: {1}", "ko":"{0} 현재 활동: {1}"},
   "work.helpers.more": {"en":"+{0} more", "ko":"+{0}명"},
   "work.outcome.answered": {"en":"Answered","ko":"답변함"},
@@ -143,7 +125,6 @@
   "work.readError": {"en":"Unable to refresh execution records.","ko":"실행 기록을 새로 불러오지 못했습니다."},
   "work.overviewShort": {"en":"List","ko":"목록"},
   "work.unlinked": {"en":"Request link unconfirmed","ko":"요청 연결 미확인"},
-  "work.sessionLabel.add": {"en": "+ Name", "ko": "+ 이름"},
   "work.sessionRole.add": {"en": "+ Role", "ko": "+ 역할"},
   "work.sessionRole.edit": {"en": "Change the role of {0}", "ko": "{0} 역할 변경"},
   "work.sessionRole.input": {"en": "Role of {0}", "ko": "{0} 역할"},
@@ -179,10 +160,10 @@
   "helper.column.loading": {"en": "Loading helpers", "ko": "보조자를 불러오는 중"},
   "helper.answer.label": {"en": "Answer to {0}", "ko": "{0}에 대한 답"},
   "helper.answer.send": {"en": "Send answer", "ko": "답 보내기"},
+  "helper.requests": {"en": "Waiting for your answer", "ko": "응답을 기다리는 요청"},
+  "helper.request.answer": {"en": "Answer", "ko": "답하기"},
   "helper.receipt.files": {"en": "{0} files changed", "ko": "바뀐 파일 {0}개"},
   "helper.receipt.nofiles": {"en": "No files changed", "ko": "바뀐 파일 없음"},
-  "helper.receipt.checks": {"en": "Checks run", "ko": "검사 함"},
-  "helper.receipt.nochecks": {"en": "No checks run", "ko": "검사 안 함"},
   "helper.restart": {"en": "Restart", "ko": "다시 시작"},
   "helper.steps": {"en": "Recent steps", "ko": "최근 단계"},
   "helper.changes": {"en": "Changed files", "ko": "바뀐 파일"},
@@ -196,19 +177,19 @@
   "helper.quick.answer": {"en": "Answer {0}", "ko": "{0}에 답하기"},
   "helper.quick.restart": {"en": "Restart {0}", "ko": "{0} 다시 시작"},
   "helper.quick.result": {"en": "Show the result of {0}", "ko": "{0} 결과 보기"},
+  "helper.quick.changes": {"en": "Review the changes of {0}", "ko": "{0} 변경 검토"},
+  "helper.row.files": {"en": "{0} files", "ko": "파일 {0}"},
+  "helper.row.changes.open": {"en": "Press to review the changed files", "ko": "누르면 바뀐 파일 검토로 이동"},
+  "helper.row.took": {"en": "Took {0}", "ko": "걸린 시간 {0}"},
+  "helper.detail.tools": {"en": "Helper actions", "ko": "보조자 동작"},
   "helper.notice.question": {"en": "{0} asks a question — {1}", "ko": "{0} 질문 — {1}"},
   "helper.notice.failed": {"en": "{0} failed — {1}", "ko": "{0} 실패 — {1}"},
   "helper.notice.done": {"en": "{0} finished — {1}", "ko": "{0} 완료 — {1}"},
-  "work.teamRoom.title": {"en": "Team chat: the conductor's performers talking to each other", "ko": "팀 채팅: 이 담당자의 보조자들이 주고받은 대화"},
+  "work.teamRoom.title": {"en": "Team chat: this owner's helpers talking to each other", "ko": "팀 채팅: 이 담당자의 보조자들이 주고받은 대화"},
   "work.teamRoom.everyone": {"en": "→ whole team", "ko": "→ 팀 전체"},
   "work.teamRoom.user": {"en": "You", "ko": "사용자님"},
   "work.teamRoom.runtime": {"en": "Runtime", "ko": "런타임"},
   "work.teamRoom.empty": {"en": "No messages yet", "ko": "아직 대화가 없습니다"},
-  "work.sessionLabel.edit": {"en": "Change session name · {0}", "ko": "세션 이름 변경 · {0}"},
-  "work.sessionLabel.input": {"en": "Session name · {0}", "ko": "세션 이름 · {0}"},
-  "work.sessionLabel.save": {"en": "Save", "ko": "저장"},
-  "work.sessionLabel.none": {"en": "No domain", "ko": "도메인 없음"},
-  "work.sessionLabel.unlisted": {"en": "{0} is not a listed domain; choose or create one", "ko": "{0}은(는) 목록에 없는 도메인입니다. 도메인을 고르거나 만들어 주세요"},
   "work.sessionLabel.unavailable": {"en": "This session's role cannot be saved.", "ko": "이 세션의 역할을 저장할 수 없습니다."},
   "work.perDomain": {"en": "Requests per domain", "ko": "도메인당 요청 수"},
   "work.domainCount": {"en": "{0} work items", "ko": "작업 {0}"},
@@ -220,8 +201,8 @@
   "work.missingLogs": {"en": "The selected execution’s log files are unavailable.", "ko": "선택한 실행의 기록 파일을 찾을 수 없습니다."},
   "work.retry": {"en": "Retry", "ko": "다시 조회"},
   "work.errorDetails": {"en": "Error details", "ko": "오류 상세"},
-  "work.noControls": {"en": "No performer controls are linked to this item.", "ko": "선택한 항목에 연결된 보조자 제어 대상이 없습니다."},
-  "work.relatedControls": {"en": "Select a linked task or performer to manage it.", "ko": "연결된 작업이나 보조자를 선택하면 제어할 수 있습니다."},
+  "work.noControls": {"en": "No helper controls are linked to this item.", "ko": "선택한 항목에 연결된 보조자 제어 대상이 없습니다."},
+  "work.relatedControls": {"en": "Select a linked task or helper to manage it.", "ko": "연결된 작업이나 보조자를 선택하면 제어할 수 있습니다."},
   "work.taskColumn": {"en": "Request / task", "ko": "요청 / 작업"},
   "work.activityColumn": {"en": "Recent activity", "ko": "최근 활동"},
   "work.attempts": {"en": "History {0}", "ko": "이력 {0}"},
@@ -242,38 +223,15 @@
   "page.loading": {"en": "Loading…", "ko": "불러오는 중…"},
   "page.loadingSlow": {"en": "Loading is taking longer than usual…", "ko": "불러오기가 늦어지고 있습니다…"},
   "work.noRun": {"en": "No recorded execution is selected.", "ko": "선택한 항목에 연결된 실행 기록이 없습니다."},
-  "work.model.latest": {"en": "Model {0}", "ko": "모델 {0}"},
   "work.model.unknown": {"en": "Unknown", "ko": "미확인"},
   "work.model.details": {"en": "Model: {0}\nReasoning effort: {1}", "ko": "모델: {0}\n추론 수준: {1}"},
-  "work.owner.model.change": {"en": "Change {0}'s model", "ko": "{0} 모델 바꾸기"},
-  "work.owner.model.menu": {"en": "{0} model", "ko": "{0} 모델"},
-  "work.owner.model.default": {"en": "Default (keep this session's model)", "ko": "기본값(세션 모델 유지)"},
-  "work.owner.model.reasoning": {"en": "Reasoning effort", "ko": "추론 강도"},
-  "work.owner.model.reasoningDefault": {"en": "Default", "ko": "기본"},
-  "work.owner.model.reasoningNeedsModel": {"en": "Choose a model to set its reasoning effort", "ko": "모델을 고르면 추론 강도를 정할 수 있습니다"},
-  "work.owner.model.own": {"en": "{0} chose this model for itself; it applies from its next query.", "ko": "{0}에 따로 고른 모델입니다. 다음 질의부터 적용됩니다."},
-  "work.owner.model.next": {"en": "Applies from the next query", "ko": "다음 질의부터 적용됩니다"},
-  "work.owner.model.none": {"en": "No models of this provider were found.", "ko": "이 공급자의 모델을 찾지 못했습니다."},
-  "work.owner.model.owner": {"en": "Owner", "ko": "담당자"},
-  "work.owner.model.helpers": {"en": "Helpers", "ko": "보조자"},
-  "work.owner.model.helperDefault": {"en": "Default (follow the chat settings)", "ko": "기본값(전역 설정 따름)"},
-  "work.owner.model.helperRoles": {"en": "Helper kind", "ko": "보조자 종류"},
-  "work.owner.model.helperDetails": {"en": "{0}: {1}", "ko": "{0}: {1}"},
-  "work.owner.helper.work": {"en": "Development helper", "ko": "개발 보조자"},
-  "work.owner.helper.workLight": {"en": "Fix helper", "ko": "수정 보조자"},
-  "work.owner.helperTab.work": {"en": "Development", "ko": "개발"},
-  "work.owner.helperTab.workLight": {"en": "Fix", "ko": "수정"},
-  "work.owner.helperModel.reset": {"en": "{0}'s {1} model {2} cannot run on its provider now; it follows the chat settings again.", "ko": "{0}의 {1} 모델 {2}을(를) 지금 공급자에서 쓸 수 없어 기본값(전역 설정)으로 돌아갔습니다."},
-  "work.owner.model.unusable": {"en": "{0}'s model {1} cannot run on its provider now. It is not changed to another model; change it from {0}'s model in the owner window, or wait until the provider is available.", "ko": "{0}의 모델 {1}을(를) 지금 공급자에서 쓸 수 없습니다. 다른 모델로 바꾸지 않았으니 담당자 창에서 {0}의 모델을 바꾸거나 공급자를 다시 쓸 수 있을 때까지 기다려 주세요."},
-  "work.owner.model.unavailable": {"en": "This owner's model cannot be set to that model.", "ko": "이 담당자의 모델을 그 모델로 바꿀 수 없습니다."},
-  "work.owner.model.reset": {"en": "{0}'s model {1} cannot run on its provider now; it goes back to its default model.", "ko": "{0}의 모델 {1}을(를) 지금 공급자에서 쓸 수 없어 기본 모델로 돌아갔습니다."},
   "work.noChat": {"en": "No conversation identity is recorded.", "ko": "대화 세션 식별자가 기록되어 있지 않습니다."},
   "work.readonly": {"en": "Viewing · select “Talk to this session” to compose", "ko": "열람 중 · 작성하려면 대화하기를 선택하세요"},
-  "work.viewOnly": {"en":"This performer conversation is view-only.","ko":"보조자 대화는 읽기 전용입니다."},
+  "work.viewOnly": {"en": "This helper conversation is view-only.", "ko": "보조자 대화는 읽기 전용입니다."},
   "work.recipient": {"en": "Recipient: {0}", "ko": "전송 대상: {0}"},
   "work.emptyResult": {"en": "No result has been recorded.", "ko": "아직 기록된 결과가 없습니다."},
   "work.overview": {"en": "Work overview", "ko": "작업 목록"},
-  "work.description": {"en": "Requests, performers and results in one place", "ko": "요청·보조자·결과를 한 화면에서 확인합니다."},
+  "work.description": {"en": "Requests, helpers and results in one place", "ko": "요청·보조자·결과를 한 화면에서 확인합니다."},
 
   "ui.testing.tab": {"en": "Testing", "ko": "테스트"},
   "ui.testing.empty": {"en": "No saved environments", "ko": "등록된 환경 없음"},
@@ -441,7 +399,6 @@
   "logs.scope.period": {"en": "Run starts {0} – {1} UTC", "ko": "실행 시작 {0} ~ {1} UTC"},
 
   "dashboard.request": {"en":"Open request","ko":"요청 보기"},
-  "dashboard.conductorResponse": {"en":"Conductor response","ko":"담당자 응답"},
   "dashboard.untitled": {"en": "Untitled run", "ko": "제목 없는 실행"},
   "dashboard.reasonUnknown": {"en": "No failure reason was recorded. Open the logs to investigate.", "ko": "실패 사유가 기록되지 않았습니다. 로그에서 확인하실 수 있습니다."},
   "dashboard.decisionNeeded": {"en": "A decision is required. Open the chat to review the question.", "ko": "사용자님 결정이 필요합니다. 채팅에서 질문을 확인하실 수 있습니다."},
@@ -482,7 +439,7 @@
   "dashboard.partial": {"en": "Some sources could not be read ({0}). Details are available in usage.", "ko": "일부 기록을 읽지 못했습니다({0}건). 사용량 상세에서 확인하실 수 있습니다."},
   "dashboard.accounting": {"en": "Reported tokens only. Coverage shows runs with all attempts measured / runs with any measurement. Unmeasured runs are excluded from sums.", "ko": "공급자가 보고한 토큰만 집계합니다. 계측은 전체 시도 확인 실행 수/일부라도 확인된 실행 수입니다. 미계측 실행은 합계에서 제외됩니다."},
 
-  "messageFlow.tab": {"en":"Conductor", "ko":"담당자"},
+  "messageFlow.tab": {"en": "Owner", "ko": "담당자"},
   "chat.fork.action": {"en":"Continue in a new chat from here", "ko":"여기서 새 채팅으로 분기"},
   "chat.fork.title": {"en":"{0} (fork)", "ko":"{0} (분기)"},
   "chat.fork.failed": {"en":"Could not fork the conversation: {0}", "ko":"대화를 분기하지 못했습니다: {0}"},
@@ -545,7 +502,7 @@
   "chat.edit.unavailable": {"en":"This message cannot be edited in this session.", "ko":"이 세션에서는 해당 메시지를 수정할 수 없습니다."},
   "chat.fork.unavailable": {"en":"This chat cannot be forked yet.", "ko":"이 채팅은 아직 분기할 수 없습니다."},
   "messageFlow.openCenter": {"en":"Open in control center", "ko":"컨트롤 센터에서 보기"},
-  "messageFlow.empty": {"en":"No conductor activity observed yet.", "ko":"아직 확인된 담당자 활동이 없습니다."},
+  "messageFlow.empty": {"en": "No owner activity observed yet.", "ko": "아직 확인된 담당자 활동이 없습니다."},
   "messageFlow.relatedTurn": {"en":"Related conversation", "ko":"관련 질의응답"},
   "messageFlow.relatedGroup": {"en":"Related conversation group", "ko":"관련 질의응답 묶음"},
   "conductorFlow.back": {"en": "← Back", "ko": "← 뒤로"},
@@ -558,17 +515,17 @@
   "conductorFlow.filter.sessionCount": {"en": "Owner sessions", "ko": "담당자 세션 수"},
   "conductorFlow.filter.perSession": {"en": "Questions per session", "ko": "세션당 질의 수"},
   "conductorFlow.pathCount": {"en": "{0} tasks · {1} runs", "ko": "작업 {0} · 수행 기록 {1}"},
-  "conductorFlow.conductorName": {"en": "Conductor", "ko": "담당자"},
+  "conductorFlow.conductorName": {"en": "Owner", "ko": "담당자"},
   "conductorFlow.fold": {"en": "Fold the questions of {0}", "ko": "{0}의 질문 접기"},
   "conductorFlow.unfold": {"en": "Unfold the questions of {0}", "ko": "{0}의 질문 펼치기"},
   "conductorFlow.sessionCounts": {"en": "{0} questions · {1} delegated", "ko": "질문 {0} · 위임 {1}"},
   "conductorFlow.kind.assignment": {"en": "Assignment", "ko": "분배"},
-  "conductorFlow.distribution.delegated": {"en": "delegated {0} · {1} performers", "ko": "위임 {0}건 · 보조자 {1}"},
+  "conductorFlow.distribution.delegated": {"en": "delegated {0} · {1} helpers", "ko": "위임 {0}건 · 보조자 {1}"},
   "conductorFlow.distribution.unrouted": {"en": "not distributed · no session yet", "ko": "미분배 · 세션 배정 전"},
   "conductorFlow.distribution.assigned": {"en": "session assigned · not started", "ko": "세션 배정 · 실행 전"},
   "conductorFlow.distribution.noRun": {"en": "session assigned · no run recorded", "ko": "세션 배정 · 실행 기록 없음"},
   "conductorFlow.distribution.noEvidence": {"en": "no distribution record", "ko": "분배 근거 없음"},
-  "conductorFlow.distribution.working": {"en": "conductor working · nothing delegated yet", "ko": "담당자 처리 중 · 위임 기록 없음"},
+  "conductorFlow.distribution.working": {"en": "owner working · nothing delegated yet", "ko": "담당자 처리 중 · 위임 기록 없음"},
   "conductorFlow.distribution.none": {"en": "nothing delegated", "ko": "위임 기록 없음"},
   "conductorFlow.distribution.direct": {"en": "answered directly · nothing delegated", "ko": "직접 답변 · 위임 기록 없음"},
   "conductorFlow.noMatches": {"en": "No matching flows", "ko": "조건에 맞는 흐름이 없습니다."},
@@ -582,14 +539,13 @@
   "conductorFlow.identity": {"en":"ID", "ko":"ID"},
   "conductorFlow.updated": {"en":"Last observed", "ko":"마지막 확인"},
   "conductorFlow.openChat": {"en":"Open conversation", "ko":"대화 열기"},
-  "conductorFlow.disconnected": {"en":"Connection lost · active states unconfirmed", "ko":"연결 끊김 · 진행 상태 미확인"},
   "conductorFlow.kind.request": {"en":"Request", "ko":"요청"},
   "conductorFlow.kind.report": {"en":"Result report", "ko":"결과 보고"},
-  "conductorFlow.report": {"en":"Performer result", "ko":"보조자 결과"},
+  "conductorFlow.report": {"en": "Helper result", "ko": "보조자 결과"},
   "conductorFlow.kind.router": {"en":"Routing", "ko":"분배"},
-  "conductorFlow.kind.conductor": {"en":"Conductor", "ko":"담당자"},
+  "conductorFlow.kind.conductor": {"en": "Owner", "ko": "담당자"},
   "conductorFlow.kind.task": {"en":"Assigned task", "ko":"위임 작업"},
-  "conductorFlow.kind.performer": {"en":"Performer", "ko":"보조자"},
+  "conductorFlow.kind.performer": {"en": "Helper", "ko": "보조자"},
   "conductorFlow.kind.verification": {"en":"Helper · Verify", "ko":"보조자 · 검증"},
   "conductorFlow.kind.output": {"en":"Response", "ko":"답변"},
   "conductorFlow.kind.question": {"en":"Question", "ko":"사용자 질문"},
@@ -603,7 +559,7 @@
   "conductorFlow.phase.input": {"en":"Input needed", "ko":"입력 필요"},
   "runState.released": {"en":"Ended unanswered", "ko":"응답 없이 종료"},
   "conductorFlow.phase.delivered": {"en":"Answer delivered", "ko":"답변 전달"},
-  "conductorFlow.phase.performers": {"en":"Performers working", "ko":"수행 중"},
+  "conductorFlow.phase.performers": {"en": "Helpers working", "ko": "수행 중"},
   "conductorFlow.phase.report": {"en":"Report pending", "ko":"보고 대기"},
   "conductorFlow.next": {"en":"Next", "ko":"다음 행동"},
   "conductorFlow.reason": {"en":"Why", "ko":"현재 이유"},
@@ -618,7 +574,7 @@
   "requests.action.close": {"en":"Close", "ko":"종료 표시"},
   "requests.next.user": {"en":"Next: you", "ko":"다음: 사용자"},
   "requests.next.conductor": {"en":"Next: owner", "ko":"다음: 담당자"},
-  "requests.next.router": {"en":"Next: conductor", "ko":"다음: 지휘자"},
+  "requests.next.router": {"en": "Next: owner", "ko": "다음: 담당자"},
   "requests.next.output": {"en":"Next: answer delivery", "ko":"다음: 답변 전달"},
   "requests.next.performer": {"en":"Next: helper", "ko":"다음: 보조자"},
   "requests.next.none": {"en":"Nothing pending", "ko":"남은 행동 없음"},
@@ -700,11 +656,6 @@
   "messageFlow.free": {"en": "Free session", "ko": "유휴 세션"},
   "messageFlow.assigned": {"en": "Assigned", "ko": "배정 완료"},
   "messageFlow.assignedTo": {"en": "Assigned to {0}", "ko": "{0}에 배정"},
-  "sessionMentions.title": {"en": "Send to session", "ko": "보낼 세션"},
-  "sessionMentions.everyone": {"en": "Mention every open owner", "ko": "열린 담당자 모두에게 멘션"},
-  "sessionMentions.everyoneEmpty": {"en": "Write the message after @전체.", "ko": "@전체 뒤에 보낼 내용을 적어 주세요."},
-  "sessionMentions.everyoneNone": {"en": "No owner is open to mention.", "ko": "멘션할 열린 담당자가 없습니다."},
-  "sessionMentions.noMatch": {"en": "No session matches \"@{0}\"", "ko": "\"@{0}\"에 맞는 세션이 없습니다"},
   "shell.placeholder": {"en": "Run a shell command", "ko": "셸 명령 실행"},
   "shell.mode": {"en": "Shell mode: Enter runs the command, Esc or Backspace on an empty line leaves", "ko": "셸 모드: Enter로 실행, Esc 또는 빈 줄에서 Backspace로 해제"},
   "shell.label": {"en": "Shell command input", "ko": "셸 명령 입력"},
@@ -723,41 +674,30 @@
   "shell.delivered": {"en": "Sent with a message", "ko": "메시지와 함께 전달됨"},
   "shell.cwd": {"en": "Working folder: {0}", "ko": "작업 폴더: {0}"},
   "shell.unavailable": {"en": "Shell commands cannot run in this view.", "ko": "이 화면에서는 셸 명령을 실행할 수 없습니다."},
-  "sessionTabs.resend": {"en": "Send again to {0}", "ko": "{0}에 다시 보내기"},
-  "sessionTabs.resendLabel": {"en": "Send this message again to another session", "ko": "다른 세션으로 다시 보내기"},
-  "sessionTabs.resendBusy": {"en": "Clear the message box, then send again.", "ko": "입력창을 비운 뒤 다시 보내 주세요."},
-  "sessionTabs.resendUnavailable": {"en": "This message cannot be sent again.", "ko": "이 메시지는 다시 보낼 수 없습니다."},
   "work.session.view": {"en": "View history", "ko": "기록 보기"},
   "sessionTabs.roomTitle": {"en": "Owners' chat: what the owners of this chat told each other", "ko": "담당자 채팅: 이 채팅의 담당자들이 주고받은 내용"},
-  "sessionTabs.placeholderRoom": {"en": "Message every open owner, as with @전체", "ko": "열린 담당자 모두에게 보내기 (@전체와 같음)"},
   "ownerRoom.back": {"en": "← Back to conversation", "ko": "← 대화로"},
   "ownerRoom.title": {"en": "Owners' room", "ko": "담당자 대화방"},
   "directRoom.title": {"en": "One-to-one", "ko": "1:1 대화"},
   "directRoom.empty": {"en": "No one-to-one messages yet.", "ko": "1:1 대화가 아직 없습니다."},
   "work.owners.toolbar": {"en": "Owner actions", "ko": "담당자 관리"},
-  "work.owners.add": {"en": "New owner", "ko": "새 담당자"},
-  "work.owners.addTitle": {"en": "Add an owner session; the chat's message box then starts with its mention for the first message", "ko": "담당자 세션을 추가합니다. 채팅 입력창에 그 담당자 멘션이 들어가 첫 메시지를 보낼 수 있습니다"},
-  "work.owners.adding": {"en": "Adding an owner…", "ko": "담당자 추가하는 중…"},
   "work.usage.label": {"en": "Weekly left", "ko": "주간 남음"},
   "work.usage.title": {"en": "Weekly usage left by provider", "ko": "공급자별 주간 남은 사용량"},
   "work.usage.left": {"en": "{0}% left", "ko": "{0}% 남음"},
   "work.usage.reset": {"en": "resets {0}", "ko": "{0} 초기화"},
   "work.usage.open": {"en": "Click to open the dashboard", "ko": "누르면 대시보드에서 자세히 봅니다"},
-  "work.owners.closed": {"en": "Closed owners {0}", "ko": "닫은 담당자 {0}"},
-  "ownerRoom.reservations": {"en": "Owners' reserved starts", "ko": "담당자 예약"},
   "ownerRoom.loading": {"en": "Loading the chat…", "ko": "채팅을 불러오는 중…"},
   "ownerRoom.empty": {"en": "What the owners tell each other, and the files they claim, appear here.", "ko": "담당자들이 주고받는 글과 찜·변경 기록이 여기에 쌓입니다."},
   "ownerRoom.unavailable": {"en": "The installed runtime cannot open the owners' chat.", "ko": "설치된 런타임에서 담당자 채팅을 열 수 없습니다."},
   "ownerMentions.stopped.message": {"en": "{0} named {1}, but it was not started: owners already started each other 3 times for your last message. {1} reads it at its next turn.", "ko": "{0}이(가) {1}을(를) 불렀지만 시작하지 않았습니다. 사용자님의 마지막 메시지 이후 담당자끼리 이미 3번 서로 시작했습니다. {1}은(는) 다음 차례에 읽습니다."},
   "ownerMentions.stopped.pair": {"en": "{0} named {1}, but it was not started: these two owners already started each other 5 times in 10 minutes. {1} reads it at its next turn.", "ko": "{0}이(가) {1}을(를) 불렀지만 시작하지 않았습니다. 두 담당자가 10분 안에 이미 5번 서로 시작했습니다. {1}은(는) 다음 차례에 읽습니다."},
-  "ownerReservations.skipped": {"en": "{0}'s reservation was let go: the chat was closed for more than a day past it ({1}).", "ko": "{0}의 예약을 건너뛰었습니다. 예약 시각이 하루 넘게 지나도록 채팅이 닫혀 있었습니다 ({1})."},
-  "ownerRoom.reservation": {"en": "Reservation", "ko": "예약"},
-  "ownerRoom.reservation.cancel": {"en": "Cancel reservation", "ko": "예약 취소"},
-  "ownerRoom.reservation.importance.high": {"en": "High · 5 s", "ko": "높음 · 5초"},
-  "ownerRoom.reservation.importance.normal": {"en": "Normal · 10 s", "ko": "보통 · 10초"},
-  "ownerRoom.reservation.importance.low": {"en": "Low · 30 s", "ko": "낮음 · 30초"},
-  "sessionTabs.reserved": {"en": "Reserved start {0}: {1}", "ko": "예약 {0}: {1}"},
-  "sessionTabs.mentioned": {"en": "Named by another owner; reads it at its next turn", "ko": "다른 담당자가 불렀습니다. 다음 차례에 읽습니다"},
+  "ownerMentions.title": {"en": "Owners", "ko": "담당자"},
+  "ownerMentions.noMatch": {"en": "No owner matches \"{0}\".", "ko": "\"{0}\"와(과) 맞는 담당자가 없습니다."},
+  "ownerMentions.none": {"en": "No other owner chats.", "ko": "다른 담당자 채팅이 없습니다."},
+  "ownerMentions.attachments": {"en": "A message to another owner cannot carry attachments. Remove them first.", "ko": "다른 담당자에게 보내는 메시지에는 첨부를 넣을 수 없습니다. 첨부를 먼저 빼 주세요."},
+  "ownerMentions.one": {"en": "Mention one owner per message.", "ko": "메시지 하나에는 담당자 한 명만 부를 수 있습니다."},
+  "ownerMention.unavailable": {"en": "The message could not be delivered to that owner.", "ko": "그 담당자에게 메시지를 전하지 못했습니다."},
+  "work.owner.name": {"en": "Owner", "ko": "담당자"},
   "ownerRoom.you": {"en": "You", "ko": "사용자"},
   "ownerRoom.runtime": {"en": "Runtime", "ko": "런타임"},
   "ownerRoom.kind.claim": {"en": "Claim", "ko": "찜"},
@@ -766,41 +706,20 @@
   "ownerRoom.kind.conflict": {"en": "Claims overlap", "ko": "찜 겹침"},
   "ownerRoom.records": {"en": "{0} work records", "ko": "작업 기록 {0}건"},
   "ownerRoom.files": {"en": "{0} files", "ko": "파일 {0}개"},
-  "sessionTabs.close": {"en": "Close {0}", "ko": "{0} 닫기"},
-  "sessionTabs.close.question": {"en": "Close {0}?", "ko": "{0}을(를) 닫을까요?"},
-  "sessionTabs.close.running": {"en": "{0} is working now. Close it after it finishes, or stop it now and close it?", "ko": "{0}이(가) 지금 일하는 중입니다. 끝난 뒤 닫을까요, 지금 멈추고 닫을까요?"},
-  "sessionTabs.close.detail": {"en": "A closed session receives no new message and leaves the work tab's owners. Its conversation and records stay, its number is not reused, and the work tab's closed owners can reopen it.", "ko": "닫은 세션은 새 메시지를 받지 않고 작업 탭 담당자 목록에서 빠집니다. 대화와 기록은 남고, 번호는 다시 쓰지 않으며, 작업 탭의 '닫은 담당자'에서 다시 열 수 있습니다."},
-  "sessionTabs.close.confirm": {"en": "Close", "ko": "닫기"},
-  "sessionTabs.close.after": {"en": "Close after it finishes", "ko": "끝난 뒤 닫기"},
-  "sessionTabs.close.stop": {"en": "Stop now and close", "ko": "지금 멈추고 닫기"},
-  "sessionTabs.close.unavailable": {"en": "This session cannot be closed: only an open numbered session of a conductor chat, other than its first session, can be.", "ko": "이 세션은 닫을 수 없습니다. 지휘자 채팅의 첫 세션을 제외한, 열려 있는 번호 세션만 닫을 수 있습니다."},
-  "sessionTabs.reset": {"en": "Reset {0} conversation", "ko": "{0} 대화 초기화"},
-  "sessionTabs.reset.question": {"en": "Reset the {0} conversation?", "ko": "{0} 대화를 초기화할까요?"},
-  "sessionTabs.reset.detail": {"en": "The chat history, the owner number and delegated helper work stay. From the next message it no longer remembers the earlier conversation.", "ko": "채팅 기록, 담당자 번호, 맡겨 둔 보조자 작업은 그대로 남습니다. 다음 질의부터 이전 대화를 기억하지 않습니다."},
-  "sessionTabs.reset.confirm": {"en": "Reset", "ko": "초기화"},
-  "sessionTabs.reset.stop": {"en": "Stop and reset", "ko": "중지하고 초기화"},
-  "sessionTabs.reset.done": {"en": "Reset the {0} conversation.", "ko": "{0} 대화를 초기화했습니다."},
-  "sessionTabs.reset.failed": {"en": "Unable to reset the {0} conversation: {1}", "ko": "{0} 대화를 초기화하지 못했습니다: {1}"},
-  "sessionTabs.reset.busy": {"en": "This session's conversation is already being reset.", "ko": "이 세션의 대화를 이미 초기화하고 있습니다."},
-  "sessionTabs.reset.unavailable": {"en": "This session's conversation cannot be reset: only an open numbered session of a conductor chat can be.", "ko": "이 세션의 대화는 초기화할 수 없습니다. 지휘자 채팅의 열려 있는 번호 세션만 초기화할 수 있습니다."},
   "sessionTabs.compact": {"en": "Compact {0} conversation", "ko": "{0} 대화 압축"},
   "work.owner.stop": {"en": "Stop {0}'s current work", "ko": "{0} 현재 작업 중지"},
-  "work.owner.stop.unavailable": {"en": "This owner is not in this chat.", "ko": "이 채팅의 담당자가 아닙니다."},
   "work.query.cancel": {"en": "Cancel this waiting query: {0}", "ko": "대기 중인 질의 취소: {0}"},
   "work.query.cancel.unavailable": {"en": "The query already started or is no longer waiting, so it was not cancelled.", "ko": "이미 시작했거나 대기 중이 아닌 질의라 취소하지 못했습니다."},
   "chat.message.cancelled": {"en": "Cancelled before it ran", "ko": "취소됨"},
-  "work.unassigned.waiting": {"en": "Awaiting assignment", "ko": "분배 대기"},
   "sessionTabs.compact.progress": {"en": "Compacting the {0} conversation…", "ko": "{0} 대화를 압축하고 있습니다…"},
   "sessionTabs.compact.working": {"en": "Compaction is available when the work ends", "ko": "작업이 끝나면 압축할 수 있습니다"},
   "sessionTabs.compact.unsupportedProvider": {"en": "{0} cannot compact a conversation in place", "ko": "{0}는 대화를 그 자리에서 압축하지 못합니다"},
-  "sessionTabs.compact.done": {"en": "Compacted the {0} conversation.", "ko": "{0} 대화를 압축했습니다."},
-  "sessionTabs.compact.doneTokens": {"en": "Compacted the {0} conversation · context {1} → {2}", "ko": "{0} 대화를 압축했습니다 · 컨텍스트 {1} → {2}"},
   "sessionTabs.compact.failed": {"en": "Unable to compact the {0} conversation: {1}", "ko": "{0} 대화를 압축하지 못했습니다: {1}"},
   "sessionTabs.compact.busy": {"en": "This session's conversation is already being compacted or reset.", "ko": "이 세션의 대화를 이미 압축하거나 초기화하고 있습니다."},
   "sessionTabs.compact.running": {"en": "the owner is working; compact it when the work ends", "ko": "담당자가 작업 중입니다. 작업이 끝나면 압축할 수 있습니다"},
   "sessionTabs.compact.unsupported": {"en": "this provider cannot compact a conversation in place", "ko": "이 제공자는 대화를 그 자리에서 압축하지 못합니다"},
   "sessionTabs.compact.empty": {"en": "there is no conversation to compact yet", "ko": "아직 압축할 대화가 없습니다"},
-  "sessionTabs.compact.unavailable": {"en": "This session's conversation cannot be compacted: only an open numbered session of a conductor chat can be.", "ko": "이 세션의 대화는 압축할 수 없습니다. 지휘자 채팅의 열려 있는 번호 세션만 압축할 수 있습니다."},
+  "sessionTabs.compact.unavailable": {"en": "This session's conversation cannot be compacted: only an open owner session can be.", "ko": "이 세션의 대화는 압축할 수 없습니다. 열려 있는 담당자 세션만 압축할 수 있습니다."},
   "sessionTabs.compact.invalid": {"en": "The Agent Factory runtime returned an invalid compaction response.", "ko": "Agent Factory 런타임이 올바르지 않은 압축 응답을 돌려주었습니다."},
   // Composer input: "/" commands, "@" files and provider image limits (design-main-chat 27).
   "composer.commands.group": {"en": "Commands", "ko": "명령"},
@@ -861,6 +780,24 @@
   "usage.near": {"en": "You've used {0} of your {1} · resets {2}", "ko": "{1}의 {0}를 썼습니다 · {2}에 재설정"},
   "usage.reached": {"en": "You've hit your {0} · resets {1}", "ko": "{0}에 도달했습니다 · {1}에 재설정"},
   "usage.reset": {"en": "Your {0} has reset · you can continue", "ko": "{0}가 재설정되었습니다 · 이어서 보낼 수 있습니다"},
+  "usage.run.input": {"en": "input {0}", "ko": "입력 {0}"},
+  "usage.run.output": {"en": "output {0}", "ko": "출력 {0}"},
+  "usage.run.cacheRead": {"en": "cache read {0}", "ko": "캐시 읽기 {0}"},
+  "usage.run.cacheWrite": {"en": "cache write {0}", "ko": "캐시 쓰기 {0}"},
+  "usage.run.why": {"en": "About this usage", "ko": "사용량 설명"},
+  "usage.run.cost.estimate": {"en": "The cost is the provider's list-price estimate; a subscription plan's actual bill differs.", "ko": "비용은 공급자가 알려 준 정가 기준 추정값입니다. 구독 요금제의 실제 청구와 다를 수 있습니다."},
+  "usage.run.cost.unseparated": {"en": "The provider reports only the whole session's cost and the session's earlier cost was not recorded, so this answer's share is unknown.", "ko": "공급자는 세션 전체 비용만 알려 주는데 이 세션의 이전 비용 기록이 없어 이번 답의 비용을 나눌 수 없습니다."},
+  "usage.run.cost.none": {"en": "{0} reports tokens but no cost, so only tokens are shown.", "ko": "{0}는 비용을 알려 주지 않아 토큰만 보입니다."},
+  "usage.run.cost.noneAll": {"en": "No run here reported a cost (Codex and Antigravity report tokens only), so only tokens are shown.", "ko": "비용을 알려 준 실행이 없어 토큰만 보입니다(Codex·Antigravity는 토큰만 알려 줍니다)."},
+  "usage.run.provider": {"en": "This provider", "ko": "이 공급자"},
+  "usage.run.cost.partial": {"en": "{0} runs reported no cost and are left out of the cost.", "ko": "실행 {0}개는 비용을 알려 주지 않아 비용 합계에서 빠졌습니다."},
+  "usage.run.unreported": {"en": "{0} runs reported no usage.", "ko": "실행 {0}개는 사용량을 알려 주지 않았습니다."},
+  "usage.status.none": {"en": "No usage reported yet", "ko": "아직 보고된 사용량 없음"},
+  "usage.status.cost": {"en": "Cost {0}", "ko": "비용 {0}"},
+  "usage.status.tokens": {"en": "Tokens {0}", "ko": "토큰 {0}"},
+  "usage.total.line": {"en": "This conversation · {0}", "ko": "이 대화 · {0}"},
+  "usage.status.catalog": {"en": "Conversation usage", "ko": "대화 사용량"},
+  "usage.status.catalog.description": {"en": "Tokens and cost of this conversation's answers and helpers, as the providers reported them", "ko": "이 대화의 답변과 보조자가 쓴 토큰과 비용(공급자가 알려 준 값)"},
   "command.model.unknown": {"en": "No model in this chat's list matches {0}", "ko": "이 채팅의 모델 목록에 {0}와 맞는 모델이 없습니다"},
   "command.model.selected": {"en": "Model: {0} · applies from the next message", "ko": "모델: {0} · 다음 메시지부터 적용"},
   "command.effort.default": {"en": "default", "ko": "기본"},
@@ -954,11 +891,6 @@
   "composer.command.compact.this": {"en": "this", "ko": "이"},
   "composer.command.rewind.title": {"en": "Rewind to a question", "ko": "되돌릴 질문 선택"},
   "composer.command.rewind.untitled": {"en": "(question without text)", "ko": "(글 없는 질문)"},
-  "composer.files.title": {"en": "Files and folders", "ko": "파일·폴더"},
-  "composer.files.loading": {"en": "Reading the file list…", "ko": "파일 목록을 읽고 있습니다…"},
-  "composer.files.noMatch": {"en": "No files match \"{0}\"", "ko": "\"{0}\"와 맞는 파일이 없습니다"},
-  "composer.files.folder": {"en": "Folder", "ko": "폴더"},
-  "composer.files.file": {"en": "File", "ko": "파일"},
   "composer.image.rejected": {"en": "Image {0} was not added: {1}", "ko": "{0} 이미지를 넣지 않았습니다: {1}"},
   "composer.image.refused": {"en": "The images cannot be sent: {0}", "ko": "이미지를 보낼 수 없습니다: {0}"},
   "composer.image.type": {"en": "this provider does not accept {0} images (accepted: {1})", "ko": "이 공급자는 {0} 이미지를 받지 않습니다(받는 형식: {1})"},
@@ -966,36 +898,8 @@
   "composer.image.count": {"en": "a message can carry up to {0} images", "ko": "한 메시지에 이미지는 {0}장까지 보낼 수 있습니다"},
   "composer.image.total": {"en": "a message's images can total up to {0}", "ko": "한 메시지의 이미지는 모두 합쳐 {0}까지 보낼 수 있습니다"},
   "composer.image.dimension": {"en": "an image can be up to {0} px on each side", "ko": "이미지 가로·세로는 {0}px까지입니다"},
-  "conversation.clear.conductor": {"en": "A conductor chat resets each owner's conversation from the owner window of the work tab.", "ko": "지휘자 채팅은 작업 탭 담당자 창에서 담당자별로 대화를 초기화합니다."},
   "work.closedSessions.reopen": {"en": "Reopen", "ko": "다시 열기"},
   "work.closedSessions.reopenLabel": {"en": "Reopen {0}", "ko": "{0} 다시 열기"},
-  "sessionTabs.add.unavailable": {"en": "A new session cannot be added now: only a conductor chat whose runtime is connected can add one.", "ko": "지금은 새 세션을 추가할 수 없습니다. 런타임이 연결된 지휘자 채팅에서만 추가할 수 있습니다."},
-  "sessionTabs.add.full": {"en": "Owner sessions are at their maximum of {0}. Close a session, or raise the owner-session count in the work tab.", "ko": "담당자 세션이 최대 {0}개입니다. 세션을 닫거나 작업 탭에서 담당자 세션 수를 늘려 주세요."},
-  "routing.newSessionTab": {"en": "Started a new session from the new-session tab.", "ko": "새 세션 탭에서 새 세션을 시작했습니다."},
-  "routing.allOwnersHidden": {"en": "Every owner of this chat is hidden in the owner window, so the message was not assigned. Show an owner again and resend it.", "ko": "이 대화의 담당자가 모두 담당자 창에서 숨겨져 있어 메시지를 배정하지 않았습니다. 담당자를 다시 표시한 뒤 다시 보내 주십시오."},
-  "routing.primaryHidden": {"en": "Goal and document messages run only on {0}, which is hidden in the owner window. Show it again and resend the message.", "ko": "목표·문서 메시지는 첫 담당자 {0}에서만 실행되는데, 이 담당자가 담당자 창에서 숨겨져 있습니다. 다시 표시한 뒤 메시지를 보내 주십시오."},
-  "routing.addressed": {"en": "The message named session {0}, so it went there directly.", "ko": "메시지가 {0} 세션을 지목해 바로 보냈습니다."},
-  "routing.sessionTab": {"en": "Sent to the session it named.", "ko": "지정한 세션으로 보냈습니다."},
-  "routing.interview": {"en": "Sent to the session conducting the open interview.", "ko": "진행 중인 인터뷰를 맡은 세션으로 보냈습니다."},
-  "routing.target": {"en": "Sent to {0}, the target held with #.", "ko": "#으로 정한 대상 {0}에게 보냈습니다."},
-  "ownerTarget.auto": {"en": "Auto", "ko": "자동"},
-  "ownerTarget.tip.auto": {"en": "Message target: automatic assignment (#0). Type #N to send to owner AN until you change it.", "ko": "메시지 대상: 자동 배정(#0). #N을 입력하면 바꿀 때까지 AN 담당자에게 보냅니다."},
-  "ownerTarget.tip.owner": {"en": "Message target: {0} (#{1}). Click to return to automatic assignment (#0).", "ko": "메시지 대상: {0}(#{1}). 누르면 자동 배정(#0)으로 돌아갑니다."},
-  "ownerTarget.unavailable": {"en": "A target can be set once this conductor chat has started.", "ko": "지휘자 대화가 시작된 뒤에 대상을 정할 수 있습니다."},
-  "ownerTarget.unknown": {"en": "This chat has no owner {0}.", "ko": "이 대화에 {0} 담당자가 없습니다."},
-  "ownerTarget.closed": {"en": "Owner {0} is closed.", "ko": "{0} 담당자는 닫혀 있습니다."},
-  "ownerTarget.hidden": {"en": "Owner {0} is hidden in the owner window.", "ko": "{0} 담당자는 담당자 창에서 숨겨져 있습니다."},
-  "ownerTarget.failed": {"en": "The target could not be set: {0}", "ko": "대상을 정하지 못했습니다: {0}"},
-  "ownerMove.join": {"en": "Join a conductor chat as an owner", "ko": "담당자로 합류"},
-  "ownerMove.detach": {"en": "Detach {0} as a single", "ko": "{0} 단독자로 분리"},
-  "ownerMove.pick": {"en": "Conductor chat to join", "ko": "합류할 지휘자 채팅"},
-  "ownerMove.busy": {"en": "{0} is working or has waiting messages. Try again when it has finished.", "ko": "{0}이(가) 작업 중이거나 대기 중인 질의가 있습니다. 끝난 뒤 다시 시도하세요."},
-  "ownerMove.noConductor": {"en": "No conductor chat is open to join.", "ko": "합류할 열린 지휘자 채팅이 없습니다."},
-  "ownerMove.unavailable": {"en": "This session cannot move now.", "ko": "이 세션은 지금 옮길 수 없습니다."},
-  "ownerMove.failed": {"en": "The session could not move: {0}", "ko": "세션을 옮기지 못했습니다: {0}"},
-  "ownerMove.joined": {"en": "{0} joined this chat as an owner.", "ko": "{0}이(가) 담당자로 합류했습니다."},
-  "routing.fallback.stalled": {"en": "The conductor stopped responding, so the main session handles this message.", "ko": "지휘자 응답이 끊겨 기본 세션에서 처리합니다."},
-  "routing.fallback.unavailable": {"en": "No conductor model can run with the available providers, so the main session handles this message.", "ko": "사용 가능한 공급자로 지휘자 모델을 실행할 수 없어 기본 세션에서 처리합니다."},
   "messageFlow.agent": {"en": "Session ID", "ko": "세션 ID"},
   "messageFlow.run": {"en": "Run ID", "ko": "실행 ID"},
   "messageFlow.routerModel": {"en": "Router model", "ko": "분배 모델"},
@@ -1007,8 +911,8 @@
   "messageFlow.reason.no-candidates": {"en": "No existing topic to compare", "ko": "비교할 기존 주제 없음"},
   "messageFlow.reason.first-message": {"en": "First message starts the primary session", "ko": "첫 메시지는 기본 세션으로 전달"},
   "messageFlow.reason.fixed-target": {"en": "This input follows its fixed execution path", "ko": "이 입력은 지정된 실행 경로로 전달"},
-  "messageFlow.reason.router-stalled": {"en": "The conductor stopped responding; the main session handles it", "ko": "지휘자 응답이 끊겨 기본 세션에서 처리"},
-  "messageFlow.reason.router-unavailable": {"en": "No conductor model can run here; the main session handles it", "ko": "지휘자 모델을 실행할 수 없어 기본 세션에서 처리"},
+  "messageFlow.reason.router-stalled": {"en": "The owner stopped responding; the main session handles it", "ko": "담당자 응답이 끊겨 기본 세션에서 처리"},
+  "messageFlow.reason.router-unavailable": {"en": "No owner model can run here; the main session handles it", "ko": "담당자 모델을 실행할 수 없어 기본 세션에서 처리"},
   "messageFlow.reason.unavailable": {"en": "Model inference is not connected", "ko": "모델 추론이 연결되지 않음"},
   "messageFlow.reason.single-source": {"en": "One result is shown directly", "ko": "단일 결과는 바로 표시"},
   "logs.time.file-modified": {"en":"File modified", "ko":"파일 수정 시각"},
@@ -1172,11 +1076,10 @@
   "link.codePath": {"en": "{0}+click to open", "ko": "{0}+클릭으로 열기"},
   "docs.external": {"en": "External link (not opened here)", "ko": "외부 링크 (여기서 열지 않음)"},
   "logs.open": {"en": "View logs", "ko": "로그 보기"},
-  "logs.agent": {"en": "Performer / conductor", "ko": "보조자·담당자"},
+  "logs.agent": {"en": "Helper / owner", "ko": "보조자·담당자"},
   "logs.task": {"en": "Task", "ko": "작업"},
   "logs.run": {"en": "Run", "ko": "실행"},
   "logs.search": {"en": "Search", "ko": "검색"},
-  "logs.search.placeholder": {"en": "All bodies in the selection", "ko": "선택 범위 전체 본문"},
   "logs.event": {"en": "Event type", "ko": "이벤트 종류"},
   "logs.from": {"en": "From", "ko": "시작 시각"},
   "logs.to": {"en": "To", "ko": "종료 시각"},
@@ -1255,7 +1158,7 @@
   "card.records": {"en":"Open evidence records", "ko":"근거 기록 열기"},
   "card.conductor": {"en":"Owner assessment", "ko":"담당자 판정"},
   "card.unrecorded": {"en":"Not recorded", "ko":"미기록"},
-  "ui.agents.filter": {"en":"Performer filter", "ko":"보조자 필터"},
+  "ui.agents.filter": {"en": "Helper filter", "ko": "보조자 필터"},
   "ui.agents.all": {"en":"All {0}", "ko":"전체 {0}"},
   "ui.agents.decisions": {"en":"Decision needed {0}", "ko":"결정 대기 {0}"},
   "ui.agents.failures": {"en":"Failed {0}", "ko":"실패 {0}"},
@@ -1280,7 +1183,7 @@
   "card.remaining": {"en":"Remaining", "ko":"남은 작업"},
   "card.cleanupPending": {"en":"Cleanup pending", "ko":"정리 대기"},
   "ui.agents.attention": {"en":"Decision needed · Failed {0}", "ko":"결정 대기·실패 {0}"},
-  "ui.agents.no.attention": {"en":"No performers awaiting a decision or failed", "ko":"결정 대기·실패 상태의 보조자 없음"},
+  "ui.agents.no.attention": {"en": "No helpers awaiting a decision or failed", "ko": "결정 대기·실패 상태의 보조자 없음"},
   "card.verificationUnknown": {"en":"No matching verification verdict", "ko":"해당 실행의 검증 판정 미확인"},
   "card.notRequested": {"en":"Not requested", "ko":"요청되지 않음"},
   "card.skipped": {"en":"Skipped by user decision", "ko":"사용자님 결정으로 생략"},
@@ -1341,10 +1244,6 @@
   "maestro.membershipChoose": {"en": "Choose a domain…", "ko": "소속 분류 선택…"},
   "maestro.membershipRecordedOption": {"en": "{0} (recorded)", "ko": "{0} (기록된 분류)"},
   "maestro.membershipCreate": {"en": "Create “{0}” and place here", "ko": "‘{0}’ 분류를 만들어 지정"},
-  "maestro.membershipReason.missing": {"en": "No domain chosen yet", "ko": "소속 분류가 지정되지 않음"},
-  "maestro.membershipReason.legacy-unclassified": {"en": "Left without a domain by an earlier version", "ko": "이전 방식에서 소속 없이 남음"},
-  "maestro.membershipReason.missing-domain": {"en": "Its domain is no longer listed", "ko": "소속 분류가 목록에 없음"},
-  "maestro.membershipReason.unnamed-domain": {"en": "Its domain has no name yet", "ko": "소속 분류에 이름이 없음"},
   "maestro.membershipRequiredError": {"en": "Every agent belongs to a named domain; choose one", "ko": "모든 보조자는 이름 있는 분류에 소속되어야 합니다. 분류를 선택하십시오"},
   "maestro.domainReserved": {"en": "Enter a name for a real work area", "ko": "실제 작업 영역을 나타내는 이름을 입력하십시오"},
   "maestro.activity": {"en": "Observed run state", "ko": "관찰된 실행 상태"},
@@ -1427,10 +1326,10 @@
   "tools.group.evidence": {"en":"Evidence", "ko":"근거"},
   "tools.group.testing": {"en":"Testing", "ko":"테스트"},
   "tools.group.diagrams": {"en":"Diagrams", "ko":"다이어그램"},
-  "tools.group.conductor": {"en":"Conductor work flow", "ko":"담당자 작업 흐름"},
+  "tools.group.conductor": {"en": "Owner work flow", "ko": "담당자 작업 흐름"},
   "tools.group.domains": {"en":"Domains", "ko":"도메인"},
   "connections.title": {"en":"Connections", "ko":"연결"},
-  "connections.empty": {"en":"Sign in to external services here so the conductor and performers can use them.", "ko":"외부 서비스에 로그인해 담당자와 보조자가 사용할 수 있도록 이 화면에서 연결할 예정입니다."},
+  "connections.empty": {"en":"Sign in to external services here so owners and helpers can use them.", "ko":"외부 서비스에 로그인해 담당자와 보조자가 사용할 수 있도록 이 화면에서 연결할 예정입니다."},
   "connections.pending": {"en":"Coming soon", "ko":"준비 중"},
   "control.home.tools": {"en":"Tools and resources", "ko":"도구 및 자료"},
   "control.home.connections": {"en": "Accounts and connections", "ko": "계정·연결 관리"},
@@ -1500,7 +1399,7 @@
   "conductorQueue.status.accepted": {"en": "Accepted", "ko": "접수됨"},
   "conductorQueue.status.planning": {"en": "Planning", "ko": "계획 중"},
   "conductorQueue.status.delegated": {"en": "With agents", "ko": "수행 중"},
-  "conductorQueue.status.awaiting-synthesis": {"en": "Awaiting conductor summary", "ko": "지휘자 정리 대기"},
+  "conductorQueue.status.awaiting-synthesis": {"en": "Awaiting owner summary", "ko": "담당자 정리 대기"},
   "conductorQueue.status.completed": {"en": "Completed", "ko": "완료"},
   "conductorQueue.status.cancelling": {"en": "Cancelling", "ko": "취소 중"},
   "conductorQueue.status.cancelled": {"en": "Cancelled", "ko": "취소됨"},
@@ -1567,7 +1466,7 @@
   "maestro.reportPending": {"en": "Report not yet", "ko": "보고서 작성 전"},
   "maestro.openModelSession": {"en": "Open model session", "ko": "모델 세션 열기"},
   "maestro.sessionNoRun": {"en": "No recorded run to open", "ko": "열 수 있는 실행 기록 없음"},
-  "maestro.sessionNoMain": {"en": "Conductor conversation not recorded; the session cannot be opened", "ko": "담당자 대화 기록이 없어 세션을 열 수 없음"},
+  "maestro.sessionNoMain": {"en": "Owner conversation not recorded; the session cannot be opened", "ko": "담당자 대화 기록이 없어 세션을 열 수 없음"},
   "maestro.openWorker": {"en": "Open agent details · {0} · {1}", "ko": "보조자 상세 열기 · {0} · {1}"},
   "maestro.removeUnavailable": {"en": "Removal unavailable: the domain list is not loaded", "ko": "삭제 불가: 분류 목록을 불러오지 못함"},
   "maestro.resultUncollected": {"en": "Result not collected", "ko": "결과 미수집"},
@@ -1617,7 +1516,7 @@
   "maestro.commandUndelivered": {"en": "Not delivered · task ended", "ko": "미전달 · 작업 종료"},
   "maestro.commandNotSent": {"en": "Not sent", "ko": "전송 안 됨"},
   "maestro.senderHuman": {"en": "You", "ko": "사용자"},
-  "maestro.senderMain": {"en": "Conductor", "ko": "담당자"},
+  "maestro.senderMain": {"en": "Owner", "ko": "담당자"},
   "maestro.senderAi": {"en": "AI", "ko": "AI"},
   "maestro.senderUnknown": {"en": "Sender not recorded", "ko": "보낸 주체 기록 없음"},
   "maestro.openTask": {"en": "Open task details", "ko": "작업 상세 열기"},
@@ -1728,7 +1627,7 @@
   "maestro.opState.check-passed": {"en": "Verification passed", "ko": "검사 통과"},
   "maestro.opState.unknown": {"en": "Unconfirmed", "ko": "미확인"},
   "maestro.decisionOpen": {"en": "Answer in its chat", "ko": "결정 응답 열기"},
-  "maestro.decisionUnlinked": {"en": "No Conductor conversation is recorded for this task", "ko": "이 작업의 담당자 대화 기록이 없습니다"},
+  "maestro.decisionUnlinked": {"en": "No owner conversation is recorded for this task", "ko": "이 작업의 담당자 대화 기록이 없습니다"},
   "maestro.providerSwitch": {"en": "Provider handoff", "ko": "공급자 이관"},
   "maestro.handoffTitle": {"en": "Move the current task to a new session", "ko": "현재 작업을 새 세션으로 이관"},
   "maestro.handoffTask": {"en": "Task", "ko": "이관할 작업"},
@@ -1747,10 +1646,6 @@
   "maestro.handoffIn": {"en": "Taken over", "ko": "넘겨받음"},
   "maestro.handoffLine": {"en": "{0} → {1}", "ko": "{0} → {1}"},
   "maestro.confirmHandoff": {"en": "Move the current task of {0} (loop {1}) to a new session on {2}? The running Work run stops first; earlier records are kept.", "ko": "{0}의 현재 작업(loop {1})을 {2} 새 세션으로 이관할까요? 실행 중인 Work run은 먼저 멈추고, 이전 기록은 보존됩니다."},
-  "maestro.section.attention": {"en": "Needs attention", "ko": "확인 필요"},
-  "maestro.section.active": {"en": "In progress", "ko": "진행 중"},
-  "maestro.section.recent": {"en": "Last 24 hours", "ko": "최근 24시간"},
-  "maestro.section.earlier": {"en": "Earlier", "ko": "이전 기록"},
   "maestro.otherAssignments": {"en": "Other assignments of this agent · {0}", "ko": "이 보조자의 다른 배정 · {0}건"},
   "maestro.identity": {"en": "Record identities", "ko": "기록 식별자"},
   "maestro.countAssignments": {"en": "{0} of {1} assignments", "ko": "배정 {1}건 중 {0}건"},
@@ -1780,7 +1675,6 @@
   "feedback.awaiting": {"en":"Waiting for first response", "ko":"첫 응답 대기"},
   "feedback.queueBehind": {"en":"Processing previous message", "ko":"앞 메시지 처리 중"},
   "pipeline.router.running": {"en":"Routing", "ko":"분배 중"},
-  "pipeline.router.idle": {"en":"Router", "ko":"분배"},
   "pipeline.idle": {"en":"Idle", "ko":"유휴"},
   "feedback.streaming": {"en":"Response received · Awaiting further updates", "ko":"응답 수신 · 후속 결과 대기"},
   "feedback.response": {"en":"Response received · Awaiting execution end", "ko":"응답 수신 · 실행 종료 확인 중"},
@@ -1796,7 +1690,7 @@
   "queue.sendNow": {"en":"Send now", "ko":"지금 보내기"},
   "queue.sendingNowShort": {"en":"Sending now", "ko":"지금 보내는 중"},
   "ui.all.conversation.sessions.busy.0": {"en":"All {0} sessions of this chat are working · The message waits for the first to finish", "ko":"이 채팅의 세션 {0}개가 모두 실행 중입니다 · 먼저 끝나는 세션이 이어서 처리합니다"},
-  "domainCenter.tab": {"en":"Performers", "ko":"보조자"},
+  "domainCenter.tab": {"en": "Helpers", "ko": "보조자"},
   "controlTools.label": {"en":"Screen tools", "ko":"화면 도구"},
   "shortcuts.prompt.title": {"en":"Prompt shortcuts", "ko":"프롬프트 단축어"},
   "shortcuts.prompt.add": {"en":"+ Add shortcut", "ko":"+ 단축어 추가"},
@@ -1814,7 +1708,6 @@
   "shortcuts.prompt.deleteConfirm": {"en":"Confirm delete", "ko":"삭제 확인"},
   "shortcuts.prompt.nameRequired": {"en":"Enter a name.", "ko":"이름을 입력하십시오."},
   "shortcuts.prompt.bodyRequired": {"en":"Enter the prompt text.", "ko":"프롬프트를 입력하십시오."},
-  "shortcuts.prompt.saved": {"en":"Shortcut saved.", "ko":"단축어를 저장했습니다."},
   "shortcuts.prompt.saved.group": {"en":"Custom", "ko":"커스텀"},
   "shortcuts.prompt.filter.all": {"en":"All", "ko":"전체"},
   "shortcuts.prompt.filter.label": {"en":"Show shortcuts", "ko":"단축어 보기"},
@@ -1870,12 +1763,10 @@
   "queue.reason.lookup-failed": {"en":"Could not read the run records", "ko":"실행 기록을 조회하지 못함"},
   "queue.reason.other-session": {"en":"Sent from another session of this chat", "ko":"이 채팅의 다른 세션에서 보낸 메시지"},
   "queue.reason.unknown": {"en":"Reason not recorded", "ko":"확인하지 못한 이유가 기록되지 않음"},
-  "performers.chatClosed": {"en":"That chat is not open. Open it from the chat list first.", "ko":"해당 채팅이 열려 있지 않습니다. 채팅 목록에서 먼저 여십시오."},
   "feedback.history.waiting": {"en":"Waiting for history response", "ko":"이력 응답 대기"},
   "feedback.history.received": {"en":"Applied {0} history entries", "ko":"이력 {0}개 반영됨"},
   "feedback.history.unchanged": {"en":"No new messages to apply", "ko":"새로 반영할 메시지가 없습니다"},
   "feedback.history.retry": {"en":"Retry loading", "ko":"불러오기 재시도"},
-  "workflow.report.invalid.dispatch": {"en": "The report request ID is invalid. Automatic delivery is paused; the work result is preserved.", "ko": "보고 요청 ID가 올바르지 않아 자동 전달을 보류했습니다. 작업 결과는 보존되어 있습니다."},
   "ui.shortcuts.none": {"en": "Disabled", "ko": "사용 안 함"},
   "ui.shortcuts.reset": {"en": "Restore default shortcuts", "ko": "단축키 기본값 복원"},
   "ui.shortcuts.change": {"en": "Change", "ko": "변경"},
@@ -1900,9 +1791,7 @@
   "ui.shortcuts.group.history": {"en": "Lists and history", "ko": "목록·내역"},
   "ui.shortcuts.group.basic": {"en": "Basic controls", "ko": "기본 조작"},
   "ui.shortcuts.bot.menu": {"en": "Open or close {0} menu", "ko": "{0} 메뉴 열기·닫기"},
-  "ui.agent.defaults": {"en": "Agent defaults", "ko": "에이전트 기본값"},
   "ui.global.agent.settings.tab": {"en": "Agents", "ko": "에이전트"},
-  "ui.global.agent.settings": {"en": "Global agent settings", "ko": "글로벌 에이전트 설정"},
   "preset.builtin.readonly": {"en": "Built-in sets cannot be changed or deleted. Duplicate the set to customize it.", "ko": "기본 제공 세트는 수정하거나 삭제할 수 없습니다. 복제하여 커스텀 세트를 만들어 주세요."},
   "preset.chat": {"en": "Chat", "ko": "채팅"},
   "preset.project.default": {"en": "Default", "ko": "Default"},
@@ -1912,8 +1801,6 @@
   "ui.settings.scope": {"en": "Scope", "ko": "설정 범위"},
   "ui.chat.scope": {"en": "This chat", "ko": "이 채팅"},
   "ui.project.defaults": {"en": "Project", "ko": "프로젝트"},
-  "ui.global.defaults": {"en": "Global", "ko": "글로벌"},
-  "ui.chat.override": {"en": "This chat", "ko": "현재 채팅"},
 
   "sudo.title": {"en":"Administrator access requested for this command", "ko":"이 명령에 관리자 권한이 필요합니다"},
   "sudo.password": {"en":"Administrator password", "ko":"관리자 비밀번호"},
@@ -1977,6 +1864,41 @@
   "changes.reason.failed": {"en":"This run's file checkpoint could not be stored.", "ko":"이 실행의 파일 체크포인트를 저장하지 못했습니다."},
   "changes.diff.title": {"en":"{0} (before ↔ after run)", "ko":"{0} (실행 전 ↔ 후)"},
   "changes.open.failed": {"en":"Could not open the diff of {0}: {1}", "ko":"{0}의 diff를 열지 못했습니다: {1}"},
+  "changes.review.unsupported": {"en":"This Agent Factory runtime cannot accept or revert a run's changes.", "ko":"이 Agent Factory 런타임은 실행의 변경을 수락하거나 되돌릴 수 없습니다."},
+  "changes.review.accepted": {"en":"accepted", "ko":"수락함"},
+  "changes.review.reverted": {"en":"reverted", "ko":"되돌림"},
+  "changes.review.running": {"en":"Review after the run ends", "ko":"실행이 끝난 뒤 검토할 수 있음"},
+  "changes.review.running.tip": {"en":"The run is still changing files; accept or revert once it ends.", "ko":"실행이 아직 파일을 바꾸는 중입니다. 끝난 뒤 수락하거나 되돌릴 수 있습니다."},
+  "changes.review.decided.tip": {"en":"Recorded with the run.", "ko":"실행 기록에 남았습니다."},
+  "changes.review.hunks.tip": {"en":"{0} of this file's hunks were already decided in the run's diff.", "ko":"이 파일의 덩어리 {0}개는 실행 diff에서 이미 결정했습니다."},
+  "changes.review.file.accept": {"en":"✓ Accept file", "ko":"✓ 파일 수락"},
+  "changes.review.file.revert": {"en":"↶ Revert file", "ko":"↶ 파일 되돌리기"},
+  "changes.review.hunk.accept": {"en":"✓ Accept", "ko":"✓ 수락"},
+  "changes.review.hunk.revert": {"en":"↶ Revert", "ko":"↶ 되돌리기"},
+  "changes.review.accept.tip": {"en":"Keep this run's change; the file stays as it is.", "ko":"이 실행의 변경을 그대로 둡니다."},
+  "changes.review.revert.tip": {"en":"Take back only this run's change. If a later edit overlaps it, nothing is written and the conflict opens.", "ko":"이 실행이 만든 변경만 되돌립니다. 그 뒤의 수정과 겹치면 아무것도 쓰지 않고 충돌을 엽니다."},
+  "changes.review.accept.label": {"en":"Accept the run's change to {0}", "ko":"{0}의 변경 수락"},
+  "changes.review.revert.label": {"en":"Revert the run's change to {0}", "ko":"{0}의 변경 되돌리기"},
+  "changes.review.conflict.title": {"en":"{0} (current ↔ reverted, conflicts)", "ko":"{0} (현재 ↔ 되돌린 결과, 충돌)"},
+  "changes.review.conflict": {"en":"{0} changed after the run in the same lines, so nothing was reverted. The conflict is open beside the current file.", "ko":"{0}는 실행 뒤 같은 줄이 다시 바뀌어 되돌리지 않았습니다. 현재 파일 옆에 충돌을 열었습니다."},
+  "changes.review.failed": {"en":"Could not review {0}: {1}", "ko":"{0}를 검토하지 못했습니다: {1}"},
+  "helper.workspace.unsupported": {"en":"This Agent Factory runtime cannot merge or discard a helper's worktree.", "ko":"이 Agent Factory 런타임은 보조자 작업 공간을 합치거나 버릴 수 없습니다."},
+  "helper.workspace.label": {"en":"Worktree", "ko":"작업 공간"},
+  "helper.workspace.tip": {"en":"This helper worked in its own Git worktree. Merge brings its changes into the target branch; a conflict stops with its files listed — resolve them in the worktree (git add) and merge again, or discard. Discard removes the worktree and its branch.", "ko":"이 보조자는 자기 Git 작업 공간(worktree)에서 일했습니다. 합치기는 변경을 대상 브랜치에 넣습니다. 충돌하면 파일을 보여 주고 멈춥니다. 작업 공간에서 해결(git add)한 뒤 다시 합치거나 버리세요. 버리기는 작업 공간과 그 브랜치를 지웁니다."},
+  "helper.workspace.tip.label": {"en":"About the helper's worktree", "ko":"보조자 작업 공간 설명"},
+  "helper.workspace.pending": {"en":"waiting for merge", "ko":"합치기 대기"},
+  "helper.workspace.conflict": {"en":"conflict", "ko":"충돌"},
+  "helper.workspace.failed": {"en":"not merged", "ko":"합치지 못함"},
+  "helper.workspace.merged": {"en":"merged", "ko":"합침"},
+  "helper.workspace.discarded": {"en":"discarded", "ko":"버림"},
+  "helper.workspace.empty": {"en":"no changes, removed", "ko":"변경 없음, 정리됨"},
+  "helper.workspace.merge": {"en":"Merge", "ko":"합치기"},
+  "helper.workspace.discard": {"en":"Discard", "ko":"버리기"},
+  "helper.workspace.merge.tip": {"en":"Bring the helper's changes into the target branch", "ko":"보조자의 변경을 대상 브랜치에 합칩니다"},
+  "helper.workspace.discard.tip": {"en":"Remove the helper's worktree and its branch", "ko":"보조자 작업 공간과 그 브랜치를 지웁니다"},
+  "helper.workspace.merge.running": {"en":"merging…", "ko":"합치는 중…"},
+  "helper.workspace.discard.running": {"en":"discarding…", "ko":"버리는 중…"},
+  "helper.workspace.discard.confirm": {"en":"Discard the helper's worktree? Its branch and every change in it are deleted.", "ko":"보조자 작업 공간을 버릴까요? 그 브랜치와 안의 변경이 모두 지워집니다."},
   "permission.request.edit": {"en":"Allow this file edit?", "ko":"파일 편집을 허용할까요?"},
   "permission.request.command": {"en":"Allow this command?", "ko":"이 명령을 실행할까요?"},
   "permission.request.network": {"en":"Allow this network request?", "ko":"이 네트워크 요청을 허용할까요?"},
@@ -2006,11 +1928,10 @@
   "ui.hero.flow.performer": {"en":"Request → Helper → Result", "ko":"요청 → 보조자 → 결과"},
   "ui.hero.request": {"en":"Request", "ko":"요청"},
   "ui.hero.result": {"en":"Result", "ko":"결과"},
-  "ui.hero.art.conductor": {"en":"A distributor hub routing through multiple owner sessions to eight helper nodes", "ko":"중앙 지휘자가 담당자 세션들을 거쳐 보조자 노드 여덟 개로 연결되는 모습"},
   "ui.hero.art.performer": {"en":"A single circle framed by softly glowing orbits", "ko":"은은하게 빛나는 궤도 중심의 원 하나"},
   "ui.performer.chat": {"en":"Helper chat", "ko":"보조자 채팅"},
-  "ui.direct.chat": {"en":"Single chat", "ko":"단독자 채팅"},
-  "ui.hero.flow.direct": {"en":"Request → Single → Result", "ko":"요청 → 단독자 → 결과"},
+  "ui.direct.chat": {"en": "Owner chat", "ko": "담당자 채팅"},
+  "ui.hero.flow.direct": {"en": "Request → Owner → Result", "ko": "요청 → 담당자 → 결과"},
   "ui.hero.art.direct": {"en":"A single circle framed by softly glowing orbits", "ko":"은은하게 빛나는 궤도 중심의 원 하나"},
   "ui.clearing.conversation": {"en":"Clearing conversation…", "ko":"대화를 초기화하고 있습니다…"},
   "attachment.convert.heading": {"en":"Convert image", "ko":"이미지 형식 변환"},
@@ -2021,9 +1942,7 @@
   "attachment.convert.close": {"en":"Close", "ko":"닫기"},
   "attachment.convert.format": {"en":"Output format", "ko":"변환할 형식"},
   "attachment.convert.busy": {"en":"Converting and saving…", "ko":"변환 및 저장 중…"},
-  "attachment.convert.title": {"en":"Convert file format…", "ko":"파일 형식 변환…"},
   "attachment.convert.proceed": {"en":"Convert", "ko":"변환"},
-  "attachment.convert.loss": {"en":"The result is a still image. Animation and metadata are not preserved. JPG uses a white background for transparency; JPG/WebP may lose quality. The original is kept.", "ko":"정지 이미지로 변환하며 애니메이션과 메타데이터는 보존되지 않습니다. JPG는 투명 영역을 흰색으로 채우며, JPG·WebP는 화질 손실이 있을 수 있습니다. 원본은 보존됩니다."},
   "attachment.convert.failed": {"en":"Could not convert this image. The original is unchanged.", "ko":"이미지를 변환하지 못했습니다. 원본은 그대로 보존됩니다."},
   "attachment.convert.workspace": {"en":"Open a project folder to save converted files.", "ko":"변환 파일을 저장할 프로젝트 폴더를 열어 주세요."},
   "attachment.convert.reveal": {"en":"Show in Explorer", "ko":"탐색기에서 보기"},
@@ -2065,17 +1984,12 @@
   "unit.create.title": {"en": "Create worktree", "ko": "워크트리 생성"},
   "unit.repository": {"en": "Repository", "ko": "저장소"},
   "unit.context.auto": {"en": "The branch is created from the task name. Conversation context is carried over automatically.", "ko": "작업 이름으로 브랜치를 만들고, 기존 대화의 맥락을 자동으로 전달합니다."},
-  "unit.context": {"en": "Context for the new chat", "ko": "새 채팅에 전달할 맥락"},
-  "unit.context.help": {"en": "Review the recent conversation excerpts and edit the requirements and decisions to carry over.", "ko": "최근 대화 발췌를 확인하고 전달할 요구사항과 결정을 편집해 주세요."},
   "unit.create.note": {"en": "Uncommitted changes stay in the original folder. The worktree is managed under ~/.agent-factory.", "ko": "미커밋 변경은 원본 폴더에 유지됩니다. 워크트리는 ~/.agent-factory 아래에서 관리됩니다."},
-  "unit.loading": {"en": "Loading conversation…", "ko": "대화를 불러오는 중…"},
   "unit.cancel": {"en": "Cancel", "ko": "취소"},
   "unit.create.submit": {"en": "Create", "ko": "생성"},
-  "unit.preview": {"en": "Branch", "ko": "생성 브랜치"},
   "unit.name": {"en": "Task name", "ko": "작업 이름"},
   "unit.name.required": {"en": "Enter a name.", "ko": "이름을 입력해 주세요."},
   "unit.base": {"en": "Base branch", "ko": "생성 기준 브랜치"},
-  "unit.branch": {"en": "Work branch name", "ko": "작업 브랜치 이름"},
   "unit.task.detail": {"en": "{0} · {1} → {2} · {3}\n{4}\nBase {5} · source changes excluded{6}{7}", "ko": "{0} · {1} → {2} · {3}\n{4}\n기준 {5} · 원본 변경 미포함{6}{7}"},
   "unit.task.merge": {"en": "\nIntegration commit {0}", "ko": "\n통합 커밋 {0}"},
   "unit.task.cleanup.pending": {"en": " · cleanup pending", "ko": " · 정리 대기"},
@@ -2089,8 +2003,6 @@
   "unit.task.merged": {"en": "Integrated", "ko": "통합 완료"},
   "unit.task.check-failed": {"en": "Integration check failed", "ko": "통합 검사 실패"},
   "unit.task.failed": {"en": "Integration failed", "ko": "통합 실패"},
-  "unit.summary.review": {"en": "Review and edit the requirements and decisions in the open draft. Uncommitted source changes are not included in the new worktree.", "ko": "열린 요약 초안에서 필요한 요구사항·결정을 확인하고 수정해 주세요. 원본 미커밋 변경은 새 워크트리에 포함되지 않습니다."},
-  "unit.summary.confirm": {"en": "Create with edited summary", "ko": "수정한 요약으로 생성"},
   "unit.merge.missing": {"en": "The Work Unit to merge could not be found.", "ko": "병합할 Work Unit을 찾을 수 없습니다."},
   "unit.merge.target": {"en": "Merge target branch", "ko": "병합 대상 브랜치"},
   "unit.merge.empty": {"en": "No changed files", "ko": "변경 파일 없음"},
@@ -2101,7 +2013,6 @@
   "unit.branch.exists": {"en": "That branch already exists in this repository. Enter a different name.", "ko": "이 저장소에 같은 브랜치가 있습니다. 다른 이름을 입력해 주세요."},
   "unit.direct.notice": {"en": "You are working directly on {0}. Create a worktree to isolate your work.", "ko": "현재 {0} 브랜치에서 직접 작업하고 있습니다. 작업을 분리하려면 워크트리를 생성해 주세요."},
   "unit.merge.review": {"en": "{0} → {1}\n{2}\nAfter a normal merge, the worktree and work branch are cleaned up when safe.", "ko": "{0} → {1}\n{2}\n일반 병합 후 안전한 경우 워크트리와 작업 브랜치를 정리합니다."},
-  "unit.summary.title": {"en": "{0} — requirements and decisions to carry over", "ko": "{0} — 전달할 요구사항과 결정"},
   "unit.summary.request": {"en": "Request", "ko": "요청"},
   "unit.summary.result": {"en": "Decisions and results", "ko": "결정·결과"},
   "worktree.empty": {"en":"No Git repositories found.","ko":"Git 저장소를 찾지 못했습니다."},
@@ -2115,11 +2026,7 @@
   "worktree.keep": {"en": "Keep uncommitted changes in the workspace", "ko": "미커밋 변경은 원본에 유지"},
   "worktree.copy": {"en": "Copy uncommitted changes; preserve the originals", "ko": "미커밋 변경 복사 · 원본 유지"},
   "worktree.changes": {"en": "Choose how to handle existing uncommitted changes", "ko": "기존 미커밋 변경 처리"},
-  "worktree.default.path": {"en": "Project worktrees folder (default)", "ko": "프로젝트 전용 워크트리 폴더 (기본)"},
-  "worktree.custom.path": {"en": "Choose another location", "ko": "다른 위치 지정"},
   "worktree.location": {"en": "Worktree location", "ko": "워크트리 생성 위치"},
-  "worktree.path.prompt": {"en": "Enter an absolute path to a new directory outside the workspace.", "ko": "워크스페이스 바깥의 새 폴더 절대 경로를 입력해 주세요."},
-  "worktree.conflict.notice": {"en": "Merge conflicts are preserved in the worktree. Ask Codex to resolve and commit them in this conversation, then select Merge and return again.", "ko": "충돌은 워크트리에 보존했습니다. 이 대화에서 코덱스에게 충돌 해결과 커밋을 요청한 뒤 병합 후 복귀를 다시 눌러 주세요."},
   "worktree.merged.notice": {"en": "Merge completed. This conversation now works in the original workspace.", "ko": "병합을 완료했습니다. 이 대화는 원래 워크스페이스에서 작업합니다."},
   "worktree.created.notice": {"en": "This conversation now works in its isolated worktree.", "ko": "이 대화는 격리된 워크트리에서 작업합니다."},
 
@@ -2191,9 +2098,7 @@
   "ui.wsl.extension.required": {"en":"Codex was found in WSL ({0}). Install the Microsoft WSL extension (ms-vscode-remote.remote-wsl), then Retry to open this project there automatically.","ko":"WSL({0})에서 Codex를 찾았습니다. Microsoft WSL 확장(ms-vscode-remote.remote-wsl)을 설치한 뒤 재시도하시면 해당 환경에서 프로젝트가 자동으로 열립니다."},
   "ui.disable.all.bots": {"en":"Turn off all bots (all chats)","ko":"모든 봇 끄기 (전체 채팅)"},
   "ui.attach.local.files": {"en":"Attach files from this computer","ko":"내 컴퓨터에서 파일 첨부"},
-  "ui.local.file.limit": {"en":"Attach up to 100 files, 10 MiB per file and 20 MiB per selection.","ko":"파일은 최대 100개, 파일당 10 MiB, 한 번 선택 시 총 20 MiB까지 첨부할 수 있습니다."},
   "ui.local.file.read.failed": {"en":"Unable to read the selected file.","ko":"선택한 파일을 읽을 수 없습니다."},
-  "ui.codex.cli.was.not.found.on.the.workspace.extension.host.path.or.in.nvm.install.codex.there.or.set.agentfactory.mainchat.codexpath.then.retry": {"en":"Codex CLI was not found on the workspace extension host PATH or in NVM. Install Codex there or set agentFactory.mainChat.codexPath, then Retry.","ko":"workspace 익스텐션 호스트의 PATH 또는 NVM에서 Codex CLI를 찾지 못했습니다. 해당 호스트에 Codex를 설치하거나 agentFactory.mainChat.codexPath를 설정한 뒤 재시도해 주세요."},
   "ui.agent.factory.is.not.ready.0.correct.the.codex.cli.setting.or.workspace.extension.host.environment.then.retry": {"en":"Agent Factory is not ready. {0} Correct the Codex CLI setting or workspace extension host environment, then Retry.","ko":"Agent Factory가 준비되지 않았습니다. {0} Codex CLI 설정 또는 workspace 익스텐션 호스트 환경을 수정한 뒤 재시도해 주세요."},
   "ui.background.continuation.label": {"en":"Automatic workflow continuation", "ko":"백그라운드 작업 자동 후속 처리"},
   "bot.model.label": {"en":"Conversation model (all bots)", "ko":"대화 모델 (모든 봇 공통)"},
@@ -2227,7 +2132,6 @@
   "bot.feed": {"en":"Feed the bot", "ko":"밥 주기"},
   "bot.sleep": {"en":"Sleep", "ko":"잠자기"},
   "bot.busy": {"en":"Available when the bot is idle.", "ko":"봇이 쉬고 있을 때 선택할 수 있습니다."},
-  "flow.request.details": {"en":"Requested work", "ko":"요청 내용"},
   "activity.factory.help.title": {"en":"Check command help", "ko":"명령 도움말 확인"},
   "activity.factory.help.start": {"en":"Check task start command help", "ko":"작업 시작 명령 도움말 확인"},
   "activity.request.accepted": {"en":"Request accepted", "ko":"작업 요청 접수됨"},
@@ -2244,7 +2148,6 @@
   "ui.user.questions.and.history": {"en":"Sent messages and conversation history", "ko":"보낸 메시지 및 대화 내역"},
   "ui.conversation.lists": {"en":"Conversation lists", "ko":"대화 목록"},
   "ui.conversation.empty": {"en":"No conversation history.", "ko":"대화 내역이 없습니다."},
-  "ui.task.history.empty": {"en":"No task history.", "ko":"작업 내역이 없습니다."},
   "ui.conversation.readonly": {"en":"Previous conversation · Read only", "ko":"이전 대화 · 읽기 전용"},
   "ui.conversation.entry": {"en":"{0} · {1} requests", "ko":"{0} · 요청 {1}개"},
   "ui.conversation.loading": {"en":"Loading conversation history…", "ko":"대화 내역을 불러오는 중입니다…"},
@@ -2258,33 +2161,8 @@
   "contracts.loading": {"en":"Loading contracts…", "ko":"계약 목록을 불러오는 중입니다…"},
   "contracts.failed": {"en":"Could not load contracts.", "ko":"계약 목록을 불러오지 못했습니다."},
   "flow.history": {"en":"Task history", "ko":"작업 내역"},
-  "flow.stage.accepted": {"en":"Accepted", "ko":"접수"},
-  "flow.stage.execution": {"en":"Execution", "ko":"실행"},
-  "flow.stage.result": {"en":"Result", "ko":"결과"},
-  "flow.task.status": {"en":"Task status", "ko":"작업 현황"},
-  "flow.display.accepted": {"en": "Accepted", "ko": "접수됨"},
-  "flow.display.queued": {"en": "Queued", "ko": "큐 대기"},
-  "flow.display.starting": {"en": "Preparing", "ko": "준비 중"},
-  "flow.display.cancelling": {"en": "Stopping", "ko": "중지 중"},
   "flow.display.needs-human-decision": {"en": "Awaiting decision", "ko": "결정 대기"},
-  "flow.display.verification.completed": {"en": "Verification ended", "ko": "검증 종료"},
-  "flow.status.detail.pending": {"en": "This task is waiting to run.", "ko": "작업 실행을 기다리고 있습니다."},
-  "flow.status.detail.accepted": {"en": "The runtime accepted this run. Execution has not started.", "ko": "런타임이 이 실행을 접수했습니다. 아직 실행을 시작하지 않았습니다."},
-  "flow.status.detail.queued": {"en": "This run is queued in the runtime.", "ko": "런타임 실행 대기열에서 기다리고 있습니다."},
-  "flow.status.detail.starting": {"en": "The runtime is preparing this run.", "ko": "런타임이 이 실행을 준비하고 있습니다."},
-  "flow.status.detail.running": {"en": "This task is running.", "ko": "이 작업이 실행 중입니다."},
-  "flow.status.detail.verifying": {"en": "The selected independent Verification is running.", "ko": "선택된 독립 Verification이 실행 중입니다."},
-  "flow.status.detail.completed": {"en": "Work has ended. This does not mean independent Verification passed.", "ko": "Work가 종료되었습니다. 독립 Verification 통과를 뜻하지 않습니다."},
-  "flow.status.detail.verification.completed": {"en": "The Verification run has ended. Check its recorded result for the verdict.", "ko": "Verification 실행이 종료되었습니다. 판정은 기록된 결과에서 확인하십시오."},
-  "flow.status.detail.failed": {"en": "This task failed. Check its recorded result for details.", "ko": "작업이 실패했습니다. 자세한 내용은 기록된 결과에서 확인하십시오."},
-  "flow.status.detail.blocked": {"en": "This task cannot proceed. Check its recorded details.", "ko": "작업이 진행할 수 없는 상태입니다. 기록된 상세 내용을 확인하십시오."},
-  "flow.status.detail.needs-human-decision": {"en": "This run or workflow is waiting for your decision.", "ko": "이 실행 또는 작업 흐름이 사용자님의 결정을 기다리고 있습니다."},
-  "flow.status.detail.cancelled": {"en": "This task was cancelled. Its execution history is retained.", "ko": "작업이 취소되었습니다. 실행 이력은 보존됩니다."},
-  "flow.status.detail.cancelling": {"en": "The runtime is stopping this run. Cancellation is not yet complete.", "ko": "런타임이 이 실행을 중지하고 있습니다. 아직 취소가 완료되지 않았습니다."},
-  "flow.status.pending": {"en": "Pending", "ko": "대기"},
-  "flow.status.running": {"en": "In progress", "ko": "진행 중"},
   "flow.status.verifying": {"en": "Verifying", "ko": "검증 중"},
-  "flow.status.completed": {"en": "Completed", "ko": "완료"},
   "ui.docs.audit": {"en": "Periodic documents check", "ko": "정기 문서 점검"},
   "ui.docs.audit.off": {"en": "Off", "ko": "끔"},
   "ui.docs.audit.daily": {"en": "Daily", "ko": "매일"},
@@ -2321,17 +2199,21 @@
   "general.notice.failed": {"en": "Agent Factory: {0} failed.", "ko": "Agent Factory: {0} 작업이 실패했습니다."},
   "general.notice.decision": {"en": "Agent Factory: {0} needs your response.", "ko": "Agent Factory: {0}에 응답이 필요합니다."},
   "general.notice.open": {"en": "Open chat", "ko": "채팅 열기"},
+  "general.notice.answer": {"en": "Answer", "ko": "답하러 가기"},
+  "general.notice.decision.tool": {"en": "Agent Factory: {0} asks for approval.", "ko": "Agent Factory: {0}에서 승인을 기다립니다."},
+  "general.notice.decision.plan": {"en": "Agent Factory: {0} has a plan to review.", "ko": "Agent Factory: {0}에서 계획 확인을 기다립니다."},
+  "general.notice.decision.question": {"en": "Agent Factory: {0} asks a question.", "ko": "Agent Factory: {0}에서 질문에 답을 기다립니다."},
   "general.notice.helper.completed": {"en": "Agent Factory: helper finished — {0}", "ko": "Agent Factory: 보조자 완료 — {0}"},
   "general.notice.helper.failed": {"en": "Agent Factory: helper failed — {0}", "ko": "Agent Factory: 보조자 실패 — {0}"},
   "general.notice.helper.decision": {"en": "Agent Factory: helper asks a question — {0}", "ko": "Agent Factory: 보조자 질문 — {0}"},
   "general.notice.helper.open": {"en": "Show helper", "ko": "보조자 보기"},
+  "general.notice.helper.request.tool": {"en": "Agent Factory: a helper asks for approval — {0}", "ko": "Agent Factory: 보조자 승인 요청 — {0}"},
+  "general.notice.helper.request.plan": {"en": "Agent Factory: a helper has a plan to review — {0}", "ko": "Agent Factory: 보조자 계획 확인 — {0}"},
+  "general.notice.helper.request.question": {"en": "Agent Factory: a helper asks a question — {0}", "ko": "Agent Factory: 보조자 질문 — {0}"},
   "flow.review.changes-requested": {"en": "Changes requested", "ko": "수정 요청"},
   "flow.review.accepted": {"en": "Accepted", "ko": "반영 승인"},
   "flow.review.discarded": {"en": "Discarded", "ko": "폐기"},
   "flow.review.detail": {"en": "Recorded decision on the Scribe draft: {0}", "ko": "보조자 · 문서 초안에 기록된 결정입니다: {0}"},
-  "flow.status.failed": {"en": "Failed", "ko": "실패"},
-  "flow.status.blocked": {"en": "Blocked", "ko": "막힘"},
-  "flow.status.cancelled": {"en": "Cancelled", "ko": "취소"},
   "flow.task.count": {"en":"{0} tasks", "ko":"작업 {0}개"},
   "ui.history.previous": {"en":"Earlier messages", "ko":"이전 메시지"},
   "ui.history.next": {"en":"Later messages", "ko":"다음 메시지"},
@@ -2341,20 +2223,13 @@
   "flow.dismiss": {"en":"Delete", "ko":"삭제"},
   "flow.delete.detail": {"en":"Delete this task's saved execution history", "ko":"이 작업의 저장된 실행 기록을 삭제합니다"},
   "flow.stop": {"en":"Stop", "ko":"중지"},
-  "flow.header.expert": {"en":"Helper · Build {0}", "ko":"보조자 · 개발 {0}"},
-  "flow.header.worker": {"en":"Helper · Fix {0}", "ko":"보조자 · 수정 {0}"},
-  "flow.header.explorer": {"en":"Helper · Explore {0}", "ko":"보조자 · 탐색 {0}"},
   "flow.header.scribe": {"en":"Helper · Docs {0}", "ko":"보조자 · 문서 {0}"},
-  "flow.header.designer": {"en":"Helper · Image {0}", "ko":"보조자 · 이미지 {0}"},
   "flow.header.verifier": {"en":"Helper · Verify {0}", "ko":"보조자 · 검증 {0}"},
-  "flow.header.unrecorded": {"en":"No record {0}", "ko":"기록 없음 {0}"},
   "flow.stop.pending": {"en":"Stopping…", "ko":"중지 중…"},
   "flow.stop.multi.unsupported": {"en":"Stopping one task in a multi-task Loop is unsupported", "ko":"여러 작업을 포함한 Loop에서는 개별 중지를 지원하지 않습니다"},
   "flow.stop.unbound": {"en":"No cancellable run is bound to this task", "ko":"이 항목에 중지 가능한 실행이 연결되지 않았습니다"},
   "flow.close.failed": {"en":"Close failed workflow", "ko":"실패한 작업 흐름 종료"},
   "flow.decision.title": {"en":"Revision limit reached", "ko":"수정 상한 도달"},
-  "flow.answer": {"en":"Answer", "ko":"답변"},
-  "flow.answer.send": {"en":"Send answer", "ko":"답변 전달"},
   "flow.integration.merged": {"en":"Integration completed", "ko":"통합 완료"},
   "flow.integration.checking": {"en":"Integration checks running", "ko":"통합 검사 중"},
   "flow.integration.preserved": {"en":"Work completed; integration pending", "ko":"Work 완료 · 통합 보류"},
@@ -2367,7 +2242,6 @@
   "flow.decision.continue.detail": {"en":"Continue with {0} more revisions", "ko":"수정 {0}회를 추가해 계속"},
   "flow.decision.stop": {"en":"Stop", "ko":"중지"},
   "flow.decision.stop.detail": {"en":"Stop and end this workflow", "ko":"이 작업 흐름을 종료"},
-  "flow.summary.label": {"en":"Task summary", "ko":"업무 항목 요약"},
   "flow.role.worker": {"en":"Helper · Fix", "ko":"보조자 · 수정"},
   "flow.role.expert": {"en":"Helper · Build", "ko":"보조자 · 개발"},
   "flow.role.explorer": {"en":"Helper · Explore", "ko":"보조자 · 탐색"},
@@ -2380,10 +2254,8 @@
   "flow.model.unavailable": {"en":"Model unavailable", "ko":"모델 미제공"},
   "flow.duration.minutes": {"en":"{0}m", "ko":"{0}분"},
   "flow.duration.hours": {"en":"{0}h", "ko":"{0}시간"},
-  "flow.duration.missing": {"en":"Time not recorded", "ko":"시간 미기록"},
   "flow.duration.elapsed": {"en":"Elapsed: {0}s\nStarted: {1}", "ko":"경과: {0}초\n시작: {1}"},
   "flow.duration.finished": {"en":"Duration: {0}s\nStarted: {1}\nFinished: {2}", "ko":"소요: {0}초\n시작: {1}\n종료: {2}"},
-  "flow.progress": {"en":"{0} of {1} steps done", "ko":"단계 {1}개 중 {0}개 완료"},
   "flow.activity.label": {"en":"Current activity: {0}", "ko":"현재 작업: {0}"},
   "flow.assignment.worker.assigned": {"en":"Helper · Fix assigned", "ko":"보조자 · 수정 배정"},
   "flow.assignment.worker.count": {"en":"Helper · Fix: {0}", "ko":"보조자 · 수정 {0}명"},
@@ -2397,26 +2269,21 @@
   "flow.assignment.unrecorded": {"en":"No record", "ko":"기록 없음"},
   "flow.assignment.unrecorded.count": {"en":"No record: {0}", "ko":"기록 없음 {0}명"},
   "flow.summary.count": {"en":"{0}: {1}", "ko":"{0} {1}개"},
-  "flow.summary.current": {"en":"Current task: {0}", "ko":"현재 수행 작업: {0}"},
-  "flow.summary.current.task": {"en":"{0} ({1})", "ko":"{0} ({1})"},
-  "flow.summary.current.none": {"en":"No task currently running", "ko":"현재 수행 중인 작업 없음"},
-  "ui.background.continuation.failed": { "en": "Could not confirm background continuation acceptance for {0} / {1}. Automatic retries are paused. Ask Conductor to inspect this run and resume the existing workflow.", "ko": "{0} / {1}의 백그라운드 후속 요청 수락을 확인하지 못했습니다. 자동 재시도를 멈췄습니다. Main에 해당 실행을 확인하고 기존 작업 흐름을 재개하도록 요청해 주세요." },
-  "ui.workflow.from.conversation": { "en": "Execute the selected workflow using the requirements agreed in this conversation.", "ko": "지금까지 대화에서 합의한 요구사항을 정리하여 선택한 작업 흐름을 실행해 주세요." },
   "ui.sidebar.archived.empty": { "en": "Agents are archived. Use Restore Archived Agent to bring them back.", "ko": "에이전트가 보관되어 있습니다. ‘보관한 에이전트 복원’으로 다시 표시할 수 있습니다." },
   "ui.sidebar.restore": { "en": "Find Conversation", "ko": "대화 찾기" },
   "ui.delete": { "en": "Delete", "ko": "삭제" },
   "ui.sidebar.delete.confirm": { "en": "Permanently delete ‘{0}’ and its Agent Factory conversation and execution records?", "ko": "‘{0}’ 에이전트와 Agent Factory 대화·실행 기록을 영구 삭제하시겠습니까?" },
   "ui.sidebar.delete.title": { "en": "Delete agent", "ko": "에이전트 삭제" },
-  "ui.sidebar.delete.confirm.tasks": { "en": "Permanently delete ‘{0}’, its Agent Factory conversation and execution records, and the records of {1} ended performer tasks it dispatched?", "ko": "‘{0}’ 에이전트와 Agent Factory 대화·실행 기록, 그리고 이 채팅이 맡긴 끝난 보조자 작업 {1}건의 기록을 영구 삭제하시겠습니까?" },
+  "ui.sidebar.delete.confirm.tasks": {"en": "Permanently delete ‘{0}’, its Agent Factory conversation and execution records, and the records of {1} ended helper tasks it dispatched?", "ko": "‘{0}’ 에이전트와 Agent Factory 대화·실행 기록, 그리고 이 채팅이 맡긴 끝난 보조자 작업 {1}건의 기록을 영구 삭제하시겠습니까?"},
   "ui.sidebar.delete.unavailable": { "en": "Agent deletion is unavailable in this runtime.", "ko": "현재 런타임에서는 에이전트 삭제를 사용할 수 없습니다." },
   "ui.sidebar.delete.busy": { "en": "Finish active execution and queued messages before deleting this agent.", "ko": "실행 중인 작업과 대기 메시지를 처리한 뒤 에이전트를 삭제해 주세요." },
   "ui.sidebar.delete.failed": { "en": "Could not delete ‘{0}’.", "ko": "‘{0}’ 에이전트를 삭제하지 못했습니다." },
   "ui.sidebar.delete.refused.active": { "en": "This agent, or a task it dispatched, still has an active run, workflow or Goal. Finish or stop it, then delete the agent.", "ko": "이 에이전트나 이 채팅이 맡긴 작업에 아직 진행 중인 실행·워크플로 또는 목표가 있습니다. 완료하거나 중지한 뒤 삭제해 주세요." },
   "ui.sidebar.delete.refused.process": { "en": "An execution process for this agent is still alive or its termination could not be confirmed. Try again after it exits.", "ko": "이 에이전트의 실행 프로세스가 아직 살아 있거나 종료를 확인할 수 없습니다. 프로세스가 끝난 뒤 다시 시도해 주세요." },
-  "ui.sidebar.delete.refused.shared": { "en": "Performers' task records created from this chat still reference it. Delete those tasks from the task history first.", "ko": "이 채팅에서 만든 보조자의 작업 기록이 아직 이 채팅을 참조하고 있습니다. 작업 이력에서 해당 작업을 먼저 삭제해 주세요." },
+  "ui.sidebar.delete.refused.shared": {"en": "Helpers' task records created from this chat still reference it. Delete those tasks from the task history first.", "ko": "이 채팅에서 만든 보조자의 작업 기록이 아직 이 채팅을 참조하고 있습니다. 작업 이력에서 해당 작업을 먼저 삭제해 주세요."},
   "ui.sidebar.delete.refused.work.unit": { "en": "Work Unit chats and their workspace recovery records are preserved and cannot be deleted here.", "ko": "Work Unit 채팅과 작업 공간 복구 기록은 보존 대상이라 여기서 삭제할 수 없습니다." },
   "ui.sidebar.delete.refused.incomplete": { "en": "Some execution records of this agent are incomplete. Inspect them before deleting the agent.", "ko": "이 에이전트의 일부 실행 기록이 완결되지 않았습니다. 기록을 확인한 뒤 삭제해 주세요." },
-  "ui.sidebar.delete.refused.owner": { "en": "Only a Main chat can be deleted from the sidebar.", "ko": "사이드바에서는 지휘자 채팅만 삭제할 수 있습니다." },
+  "ui.sidebar.delete.refused.owner": {"en": "Only an owner chat can be deleted from the sidebar.", "ko": "사이드바에서는 담당자 채팅만 삭제할 수 있습니다."},
   "ui.sidebar.delete.refused.path": { "en": "The agent's storage contains an unsafe file entry, so it was not deleted.", "ko": "에이전트 저장소에 안전하지 않은 파일 항목이 있어 삭제하지 않았습니다." },
   "ui.sidebar.delete.pending": { "en": "Agent deletion is already in progress.", "ko": "에이전트 삭제가 진행 중입니다." },
   "ui.sidebar.state.working": { "en": "Working", "ko": "작업 중" },
@@ -2433,19 +2300,14 @@
   "ui.providers.add.path": {"en":"Set another CLI path","ko":"다른 CLI 경로 지정"},
   "ui.providers.detect": {"en":"Detect again","ko":"다시 감지"},
   "ui.providers.detecting": {"en":"Detecting…","ko":"감지 중…"},
-  "ui.providers.missing": {"en":"Not detected","ko":"감지 안 됨"},
   "ui.providers.path": {"en":"{0} path","ko":"{0} 경로"},
   "ui.providers.path.placeholder": {"en":"Absolute path to the executable","ko":"실행 파일 절대 경로"},
-  "ui.providers.save": {"en":"Save","ko":"저장"},
   "ui.providers.pick": {"en":"Browse","ko":"찾기"},
   "ui.providers.pick.title": {"en":"Select CLI executable","ko":"CLI 실행 파일 선택"},
   "ui.providers.clear": {"en":"Auto","ko":"자동"},
   "ui.providers.configured.invalid": {"en":"The saved path cannot be executed. Check the path below or use auto-detect.","ko":"저장된 경로를 실행할 수 없습니다. 아래 경로를 확인하거나 자동 감지를 사용하세요."},
   "ui.providers.plugin.failed": {"en":"Plugin setup failed: {0}","ko":"플러그인 설정 실패: {0}"},
   "ui.providers.plugin.version.failed": {"en":"Cannot read the installed plugin version: {0}","ko":"설치된 플러그인 버전을 읽을 수 없음: {0}"},
-  "ui.providers.update.mode": {"en":"Plugin update mode","ko":"플러그인 업데이트 방식"},
-  "ui.providers.update.mode.auto": {"en":"Automatic","ko":"자동"},
-  "ui.providers.update.mode.manual": {"en":"Manual","ko":"수동"},
   "ui.providers.update.now": {"en":"Update now","ko":"지금 업데이트"},
   "ui.providers.factory.title": {"en":"Agent Factory","ko":"Agent Factory"},
   "ui.providers.path.manual": {"en":"Manual path","ko":"수동 경로"},
@@ -2457,10 +2319,6 @@
   "ui.providers.version.unavailable": {"en":"Version list unavailable","ko":"버전 목록을 가져올 수 없음"},
   "ui.providers.version.select": {"en":"Select a version","ko":"버전 선택"},
   "ui.providers.version.none": {"en":"No installable versions","ko":"설치 가능한 버전 없음"},
-  "ui.providers.dependencies.software": {"en":"Software","ko":"소프트웨어"},
-  "ui.providers.dependencies.library": {"en":"Libraries","ko":"라이브러리"},
-  "ui.providers.dependencies.manual": {"en":"Set path","ko":"직접 지정"},
-  "ui.providers.dependencies.environment": {"en":"Select Python environment","ko":"Python 환경 선택"},
   "ui.providers.dependencies.save": {"en":"Save","ko":"저장"},
   "ui.providers.dependencies.unavailable": {"en":"Could not find or run {0}. Select its executable and try again.","ko":"{0} 실행 파일을 찾거나 실행하지 못했습니다. 실행 파일을 지정해 다시 확인해 주세요."},
   "ui.providers.dependencies.library.unavailable": {"en":"Could not import PyYAML in the selected Python environment.","ko":"선택한 Python 환경에서 PyYAML을 불러올 수 없습니다."},
@@ -2483,8 +2341,6 @@
   "ui.providers.factory.toolServer.outdated": {"en":"No tool server · updating the plugin","ko":"도구 서버 없음 · 플러그인 업데이트 중"},
   "ui.providers.group.external": {"en":"External providers","ko":"외부 공급자"},
   "ui.providers.testTools.unsupported": {"en":"The connected Agent Factory runtime does not support test tools.","ko":"연결된 Agent Factory 런타임이 테스트 도구를 지원하지 않습니다."},
-  "ui.providers.dependency.required": {"en":"Required by Agent Factory","ko":"Agent Factory 필수"},
-  "ui.providers.dependency.optional": {"en":"Optional: used by a few tools only","ko":"선택: 일부 도구에서만 사용"},
   "ui.providers.version.mixed": {"en":"Versions differ by provider","ko":"공급자별 버전 다름"},
   "ui.providers.version.unknown": {"en":"Installed version unknown","ko":"설치 버전 확인 불가"},
   "ui.providers.version.installed": {"en":"{0} (installed)","ko":"{0} (설치됨)"},
@@ -2608,10 +2464,6 @@
     "en": "Models and reasoning",
     "ko": "모델 및 추론"
   },
-  "ui.close.agent.settings": {
-    "en": "Close agent settings",
-    "ko": "에이전트 설정 닫기"
-  },
   "ui.agent": {
     "en": "Agent",
     "ko": "에이전트"
@@ -2624,17 +2476,9 @@
     "en": "Model vendor",
     "ko": "모델 제공사"
   },
-  "ui.model.candidate.add": { "en": "Add candidate model", "ko": "후보 모델 추가" },
   "ui.model.fallback": { "en": "Fallback model", "ko": "대체 모델" },
   "ui.model.fallback.none": { "en": "None available", "ko": "사용 가능 모델 없음" },
   "ui.model.fallback.hint": { "en": "Model used when the current provider reaches its usage limit", "ko": "현재 공급자의 사용 한도가 찼을 때 사용할 모델" },
-  "ui.model.candidate.remove": { "en": "Remove candidate", "ko": "후보 삭제" },
-  "ui.model.candidate.label": { "en": "Candidate {0}", "ko": "후보 {0}" },
-  "ui.model.candidate.selection": { "en": "Candidate choice", "ko": "후보 선택 방식" },
-  "ui.model.candidate.selection.conductor": { "en": "Conductor picks per task", "ko": "담당자가 작업에 맞게 선택" },
-  "ui.model.candidate.selection.fixed": { "en": "Always the first model", "ko": "첫 모델 고정" },
-  "ui.model.candidate.unavailable": { "en": "Not listed", "ko": "목록에 없음" },
-  "ui.model.candidate.unavailable.hint": { "en": "This model is not in the current model list.", "ko": "현재 모델 목록에 없는 모델입니다." },
   "ui.model.provider.fixed": {"en":"This conversation keeps its current model provider.","ko":"이 대화는 현재 모델 공급자를 유지합니다."},
   "ui.model.change.unavailable.active.chat": {
     "en": "The current CLI cannot change the model in this ongoing conversation.",
@@ -2666,21 +2510,12 @@
     "en": "Context compaction interrupted",
     "ko": "컨텍스트 압축 중단됨"
   },
-  "ui.main": {
-    "en": "Conductor",
-    "ko": "담당자"
-  },
+  "ui.main": {"en": "Owner", "ko": "담당자"},
   "ui.copy.answer": {"en":"Copy answer", "ko":"답변 복사"},
   "ui.copy.question": {
     "en": "Copy question",
     "ko": "질문 복사"
   },
-  "flow.open.work.session": { "en": "Open Helper · Fix session", "ko": "보조자 · 수정 세션 열기" },
-  "flow.open.expert.session": { "en": "Open Helper · Build session", "ko": "보조자 · 개발 세션 열기" },
-  "flow.open.explorer.session": { "en": "Open Helper · Explore session", "ko": "보조자 · 탐색 세션 열기" },
-  "flow.open.scribe.session": { "en": "Open Helper · Docs session", "ko": "보조자 · 문서 세션 열기" },
-  "flow.open.designer.session": { "en": "Open Helper · Image session", "ko": "보조자 · 이미지 세션 열기" },
-  "flow.open.verification.session": { "en": "Open Helper · Verify session", "ko": "보조자 · 검증 세션 열기" },
   "ui.work": {
     "en": "Work",
     "ko": "작업"
@@ -2689,9 +2524,8 @@
     "en": "Owner",
     "ko": "담당자"
   },
-  "ui.role.direct": { "en": "Single", "ko": "단독자" },
-  "ui.role.router": { "en": "Conductor", "ko": "지휘자" },
-  "ui.conductor.ownerModels": { "en": "Sets the Conductor's model only. Each owner keeps its own model; change it from that owner's model in the owner window.", "ko": "지휘자 모델만 정합니다. 담당자는 각자 자기 모델을 유지하며, 담당자 창에서 그 담당자의 모델을 눌러 바꿉니다." },
+  "ui.role.direct": {"en": "Owner", "ko": "담당자"},
+  "ui.role.router": {"en": "Owner", "ko": "담당자"},
   "ui.role.work": {
     "en": "Helper · Build",
     "ko": "보조자 · 개발"
@@ -2744,14 +2578,6 @@
   "ui.animate.bot": {
     "en": "Animate bot",
     "ko": "봇 애니메이션"
-  },
-  "ui.show.the.companion.above.the.message.box.this.only.changes.its.visibility": {
-    "en": "Show the companion above the message box. This only changes its visibility.",
-    "ko": "메시지 입력창 위에 봇을 표시합니다. 표시 여부만 변경합니다."
-  },
-  "ui.your.system.s.reduced.motion.preference.takes.priority.these.preferences.are.saved.for.this.chat": {
-    "en": "Your system’s reduced motion preference takes priority. These preferences are saved for this chat.",
-    "ko": "시스템의 동작 줄이기 설정을 우선합니다. 이 설정은 현재 채팅에 저장됩니다."
   },
   "ui.keyboard.controls.in.this.chat": {
     "en": "Keyboard controls in this chat",
@@ -2874,62 +2700,12 @@
     "ko": "남은 주간 사용량"
   },
   "ui.performer.view.only": {"en": "Helper chats are view-only. Ask the owner to change this work.", "ko": "보조자 채팅은 보기 전용입니다. 작업을 바꾸려면 담당자에게 말씀해 주십시오."},
-  "ui.domains.tab": {"en": "Domains", "ko": "도메인"},
-  "ui.domains.note": {"en": "Each performer belongs to one domain.", "ko": "보조자는 하나의 도메인에 속합니다."},
-  "ui.domains.saving": {"en": "Saving", "ko": "저장 중"},
-  "ui.domains.loading": {"en": "Loading domains.", "ko": "도메인을 불러오는 중입니다."},
-  "ui.domains.empty": {"en": "No domains yet.", "ko": "등록된 도메인이 없습니다."},
-  "ui.domains.failed": {"en": "Failed: {0}", "ko": "실패: {0}"},
-  "ui.domains.newName": {"en": "New domain name", "ko": "새 도메인 이름"},
-  "card.domainChange": {"en": "Domain label: move this task's performer to another domain", "ko": "도메인 라벨: 이 작업의 보조자를 다른 도메인으로 옮깁니다"},
+  "card.domainChange": {"en": "Domain label: move this task's helper to another domain", "ko": "도메인 라벨: 이 작업의 보조자를 다른 도메인으로 옮깁니다"},
   "card.domainNew": {"en": "New domain…", "ko": "새 도메인…"},
   "card.domainRecorded": {"en": "Recorded as {0}", "ko": "기록된 이름: {0}"},
-  "ui.domains.create": {"en": "Add", "ko": "추가"},
-  "ui.domains.members": {"en": "{0} performers", "ko": "보조자 {0}"},
-  "ui.domains.save": {"en": "Save", "ko": "저장"},
-  "ui.domains.cancel": {"en": "Cancel", "ko": "취소"},
-  "ui.domains.proposed": {"en": "Proposed", "ko": "제안"},
-  "ui.domains.proposedHint": {"en": "Main created this domain. Accept, rename, merge or archive it.", "ko": "담당자가 만든 도메인입니다. 승인·이름 변경·병합·보관 중에서 정해 주세요."},
-  "ui.domains.accept": {"en": "Accept", "ko": "승인"},
-  "ui.domains.renameLabel": {"en": "Domain name", "ko": "도메인 이름"},
-  "ui.domains.rename": {"en": "Rename", "ko": "이름 변경"},
-  "ui.domains.mergeTarget": {"en": "Merge into…", "ko": "병합할 도메인…"},
-  "ui.domains.merge": {"en": "Merge", "ko": "병합"},
-  "ui.domains.mergeHint": {"en": "Moves this domain's performers into the selected domain; this name stays as a former name.", "ko": "이 도메인의 보조자를 선택한 도메인으로 옮기고, 이 이름은 이전 이름으로 남깁니다."},
-  "ui.domains.archive": {"en": "Archive", "ko": "보관"},
-  "ui.domains.archiveHint": {"en": "Keeps its performers and records; no new work is placed here.", "ko": "보조자와 기록은 유지하고, 새 작업은 배치하지 않습니다."},
-  "ui.domains.restore": {"en": "Restore", "ko": "복원"},
-  "ui.domains.delete": {"en": "Delete", "ko": "삭제"},
-  "ui.domains.deleteBlocked": {"en": "Only a domain without performers can be deleted; merge or archive it instead.", "ko": "보조자가 없는 도메인만 삭제할 수 있습니다. 병합하거나 보관해 주세요."},
-  "ui.domains.archived": {"en": "Archived", "ko": "보관된 도메인"},
-  "ui.domains.aliases": {"en": "Former names: {0}", "ko": "이전 이름: {0}"},
   "ui.usage": {
     "en": "Usage",
     "ko": "사용량"
-  },
-  "ui.usage.five.hour": {
-    "en": "5-hour",
-    "ko": "5시간"
-  },
-  "ui.usage.weekly": {
-    "en": "Weekly",
-    "ko": "주간"
-  },
-  "ui.usage.left": {
-    "en": "Left ",
-    "ko": "잔여 "
-  },
-  "ui.usage.resets": {
-    "en": "Next reset · ",
-    "ko": "다음 갱신 · "
-  },
-  "ui.usage.reported": {
-    "en": "Last reported",
-    "ko": "최근 보고"
-  },
-  "ui.usage.not.reported": {
-    "en": "No usage has been reported yet. It appears after a run with this provider.",
-    "ko": "아직 보고된 사용량이 없습니다. 이 공급자로 실행하면 표시됩니다."
   },
   "ui.five.hour.reset": {
     "en": "5-hour reset",
@@ -2967,14 +2743,6 @@
     "en": "Goal token budget",
     "ko": "목표 토큰 예산"
   },
-  "ui.earlier.move": {
-    "en": "Earlier · Move",
-    "ko": "앞으로 이동"
-  },
-  "ui.later.move": {
-    "en": "Later · Move",
-    "ko": "뒤로 이동"
-  },
   "ui.fast.mode.on": {
     "en": "Fast mode on",
     "ko": "빠른 모드 켜짐"
@@ -2982,10 +2750,6 @@
   "ui.fast.mode.off": {
     "en": "Fast mode off",
     "ko": "빠른 모드 꺼짐"
-  },
-  "ui.attach.files": {
-    "en": "Attach files",
-    "ko": "파일 첨부"
   },
   "ui.stop": {
     "en": "Stop",
@@ -3019,39 +2783,12 @@
     "en": "NONE",
     "ko": "없음"
   },
-  "ui.orchestrate": {
-    "en": "Orchestrate",
-    "ko": "지휘자"
-  },
-  "ui.orchestrate.mode": {
-    "en": "Orchestrator",
-    "ko": "지휘자"
-  },
-  "ui.orchestrate.mode.on": {
-    "en": "Conductor mode · Delegates changes to performers with the performer settings · Click for single mode",
-    "ko": "지휘자 모드 · 변경 작업을 보조자 설정으로 보조자에게 맡김 · 클릭하면 단독자 모드"
-  },
-  "ui.orchestrate.mode.off": {
-    "en": "Single mode · This chat works directly with the Single settings · Click for conductor mode",
-    "ko": "단독자 모드 · 이 채팅이 단독자 설정으로 직접 작업 · 클릭하면 지휘자 모드"
-  },
-  "ui.performer.mode.provider": {
-    "en": "Single mode · The Single model runs on another provider than this chat, so the chat works directly with the Conductor settings · Click for conductor mode",
-    "ko": "단독자 모드 · 단독자 모델이 이 채팅과 다른 공급자라 지휘자 설정으로 직접 작업 · 클릭하면 지휘자 모드"
-  },
-  "ui.mode.conductor": { "en": "Conductor", "ko": "지휘자" },
-  "ui.mode.performer": { "en": "Performer", "ko": "보조자" },
-  "ui.mode.direct": { "en": "Single", "ko": "단독자" },
-  "ui.roleGroup.conductor": { "en": "Sessions", "ko": "세션" },
-  "ui.roleGroup.conductor.note": { "en": "The conductor distributes; owners and singles work", "ko": "지휘자가 나누고 담당자·단독자가 직접 작업" },
-  "ui.roleGroup.performer": { "en": "Helpers", "ko": "보조자" },
-  "ui.roleGroup.performer.note": { "en": "Helpers that owners and singles run", "ko": "담당자·단독자가 붙이는 보조" },
+  "ui.orchestrate": {"en": "Delegate", "ko": "위임"},
+  "ui.orchestrate.mode": {"en": "Delegation", "ko": "위임"},
+  "ui.mode.performer": {"en": "Helper", "ko": "보조자"},
+  "ui.mode.direct": {"en": "Owner", "ko": "담당자"},
   "ui.mode.conductor.note": { "en": "Talks with you and routes each message", "ko": "대화하고 메시지를 나눔" },
   "ui.mode.performer.note": { "en": "Carries out delegated work", "ko": "맡긴 작업을 실행" },
-  "ui.orchestrate.mode.unavailable": {
-    "en": "Conductor mode is unavailable with the installed runtime · This chat works directly in single mode",
-    "ko": "설치된 런타임은 지휘자 모드를 지원하지 않음 · 이 채팅이 단독자로 직접 작업"
-  },
   "ui.work.isolation": {
     "en": "Isolation",
     "ko": "작업 격리"
@@ -3076,18 +2813,11 @@
     "en": "Scroll",
     "ko": "스크롤"
   },
-  "ui.attach.files.or.folders": {
-    "en": "Attach files or folders",
-    "ko": "파일 또는 폴더 첨부"
-  },
   "ui.ask.agent.factory": {
     "en": "Describe a task or ask a question",
     "ko": "맡길 일이나 질문을 적어 주세요"
   },
-  "ui.message.to.main.agent": {
-    "en": "Message to Conductor",
-    "ko": "담당자에 보낼 메시지"
-  },
+  "ui.message.to.main.agent": {"en": "Message to owner", "ko": "담당자에 보낼 메시지"},
   "ui.send.enter": {
     "en": "Send (Enter)",
     "ko": "보내기 (Enter)"
@@ -3112,10 +2842,6 @@
     "en": "Auto-scroll ON · Click to turn off",
     "ko": "자동 스크롤 켜짐 · 클릭하여 끄기"
   },
-  "ui.auto.scroll.off.click.to.turn.on": {
-    "en": "Auto-scroll OFF · Click to turn on",
-    "ko": "자동 스크롤 꺼짐 · 클릭하여 켜기"
-  },
   "ui.migration": { "en": "Document migration", "ko": "문서 마이그레이션" },
   "ui.lessons": { "en": "Lessons learned to rules", "ko": "교훈 수집 및 규칙화" },
   "ui.contract": { "en": "Contract", "ko": "계약" },
@@ -3130,29 +2856,15 @@
   "preset.save.short": {"en": "Save", "ko": "저장"},
   "preset.saved": {"en": "Saved sets", "ko": "저장된 세트"},
   "preset.name": {"en": "New set name", "ko": "새 세트 이름"},
-  "preset.save": {"en": "Duplicate selected set", "ko": "선택한 세트 복제"},
   "preset.choose": {"en": "Choose a set", "ko": "세트 선택"},
   "ui.pipeline": { "en": "Create deployment pipeline", "ko": "배포 파이프라인 생성" },
-  "flow.empty": { "en": "No tasks", "ko": "작업 없음" },
   "ui.task.workflow": {
     "en": "Task workflow",
     "ko": "작업 흐름"
   },
-  "ui.goal.on.applies.to.the.next.message": {
-    "en": "Goal on · Applies to the next message",
-    "ko": "목표 켜짐 · 다음 메시지에 적용"
-  },
-  "ui.goal.off.enable.for.the.next.message": {
-    "en": "Goal off · Enable for the next message",
-    "ko": "목표 꺼짐 · 다음 메시지에 적용하려면 켜기"
-  },
   "ui.goal": {
     "en": "Goal",
     "ko": "목표"
-  },
-  "ui.submit.as.goal": {
-    "en": "Submit as Goal",
-    "ko": "목표로 전송"
   },
   "ui.interview": {
     "en": "Interview",
@@ -3186,14 +2898,7 @@
     "en": "Current running, queued, or decision status",
     "ko": "현재 실행·대기·결정 상태"
   },
-  "ui.number.of.main.agent.work.and.verification.agents": {
-    "en": "Number of Conductor work and verification agents",
-    "ko": "담당자의 작업·검증 에이전트 수"
-  },
-  "ui.current.vs.code.workspace.name": {
-    "en": "Current VS Code workspace name",
-    "ko": "현재 VS Code 작업 공간 이름"
-  },
+  "ui.number.of.main.agent.work.and.verification.agents": {"en": "Number of the owner's work and verification agents", "ko": "담당자의 작업·검증 에이전트 수"},
   "ui.current.project.branch.or.when.unknown": {
     "en": "Current project branch, or — when unknown",
     "ko": "현재 프로젝트 브랜치이며, 알 수 없으면 —로 표시합니다"
@@ -3210,10 +2915,7 @@
     "en": "Current chat tab name",
     "ko": "현재 채팅 탭 이름"
   },
-  "ui.main.work.or.verification.role": {
-    "en": "Conductor, work, or verification role",
-    "ko": "담당자·작업·검증 역할"
-  },
+  "ui.main.work.or.verification.role": {"en": "Owner, work, or verification role", "ko": "담당자·작업·검증 역할"},
   "ui.time.observed.for.the.current.run.in.this.view.shown.only.while.running": {
     "en": "Time observed for the current run in this view; shown only while running",
     "ko": "현재 화면에서 관찰한 실행 시간이며, 실행 중에만 표시합니다"
@@ -3234,10 +2936,7 @@
     "en": "Fast selection for the next message, subject to support",
     "ko": "지원되는 경우 다음 메시지에 빠른 모드를 적용합니다"
   },
-  "ui.task.mode.for.the.next.main.agent.message": {
-    "en": "Task mode for the next Conductor message",
-    "ko": "다음 담당자 메시지의 작업 모드"
-  },
+  "ui.task.mode.for.the.next.main.agent.message": {"en": "Task mode for the next owner message", "ko": "다음 담당자 메시지의 작업 모드"},
   "ui.permission.settings.reported.by.the.current.host": {
     "en": "Permission settings reported by the current host",
     "ko": "현재 호스트가 보고한 권한 설정"
@@ -3266,14 +2965,8 @@
     "en": "100% minus Weekly usage; an absolute token count is not provided",
     "ko": "100%에서 주간 사용량을 뺀 값이며, 절대 토큰 수는 제공되지 않습니다"
   },
-  "ui.number.of.work.and.verification.agents.called.by.main.agent": {
-    "en": "Number of work and verification agents called by Conductor",
-    "ko": "담당자가 호출한 작업·검증 에이전트 수"
-  },
-  "ui.main.agent.goal.setting.and.latest.reported.goal.status": {
-    "en": "Conductor Goal setting and latest reported goal status",
-    "ko": "담당자의 목표 설정과 최근 보고된 목표 상태"
-  },
+  "ui.number.of.work.and.verification.agents.called.by.main.agent": {"en": "Number of work and verification agents called by the owner", "ko": "담당자가 호출한 작업·검증 에이전트 수"},
+  "ui.main.agent.goal.setting.and.latest.reported.goal.status": {"en": "Owner Goal setting and latest reported goal status", "ko": "담당자의 목표 설정과 최근 보고된 목표 상태"},
   "ui.cumulative.tokens.used.as.reported.by.the.goal": {
     "en": "Cumulative tokens used as reported by the goal",
     "ko": "목표에서 보고된 누적 사용 토큰"
@@ -3290,14 +2983,8 @@
     "en": "Direct",
     "ko": "직접"
   },
-  "ui.main.agent": {
-    "en": "Conductor",
-    "ko": "담당자"
-  },
-  "ui.main.agent.chat": {
-    "en": "Conductor chat",
-    "ko": "지휘자 채팅"
-  },
+  "ui.main.agent": {"en": "Owner", "ko": "담당자"},
+  "ui.main.agent.chat": {"en": "Owner chat", "ko": "담당자 채팅"},
   "ui.conversation": {
     "en": "Conversation",
     "ko": "대화"
@@ -3308,10 +2995,6 @@
     "en": "Compose message",
     "ko": "메시지 작성"
   },
-  "ui.work.and.verification.details": {
-    "en": "Work and verification details",
-    "ko": "작업 및 검증 상세"
-  },
   "ui.drop.files.or.folders.to.attach": {
     "en": "Drop files or folders to attach",
     "ko": "파일 또는 폴더를 끌어 놓아 첨부하세요"
@@ -3320,18 +3003,7 @@
     "en": "Attachments",
     "ko": "첨부"
   },
-  "ui.main.agent.sessions": {
-    "en": "Conductor sessions",
-    "ko": "담당자 세션"
-  },
-  "ui.ongoing.goal": {
-    "en": "Ongoing goal",
-    "ko": "진행 중인 목표"
-  },
-  "ui.refresh.status": {
-    "en": "Refresh status",
-    "ko": "상태 새로고침"
-  },
+  "ui.main.agent.sessions": {"en": "Owner sessions", "ko": "담당자 세션"},
   "ui.pause": {
     "en": "Pause",
     "ko": "일시 중지"
@@ -3344,14 +3016,6 @@
     "en": "Cancel",
     "ko": "취소"
   },
-  "ui.cancel.goal": {
-    "en": "Cancel goal",
-    "ko": "목표 취소"
-  },
-  "ui.turn.off.goal": {
-    "en": "Turn off Goal",
-    "ko": "목표 끄기"
-  },
   "ui.called.work.and.verification.agents": {
     "en": "Called work and verification agents",
     "ko": "호출된 작업 및 검증 에이전트"
@@ -3360,14 +3024,8 @@
     "en": "Agent status",
     "ko": "에이전트 상태"
   },
-  "ui.starting.main.agent": {
-    "en": "Starting Conductor",
-    "ko": "담당자 시작 중"
-  },
-  "ui.main.agent.running": {
-    "en": "Conductor running",
-    "ko": "담당자 실행 중"
-  },
+  "ui.starting.main.agent": {"en": "Starting owner", "ko": "담당자 시작 중"},
+  "ui.main.agent.running": {"en": "Owner running", "ko": "담당자 실행 중"},
   "ui.attachments.c53076": {
     "en": "Attachments: ",
     "ko": "첨부: "
@@ -3375,10 +3033,6 @@
   "ui.enter.what.you.want.help.with.include.the.target.and.desired.result.for.example.fix.the.login.error.in.this.file": {
     "en": "Enter what you want help with. Include the target and desired result, for example: ‘Fix the login error in this file.’",
     "ko": "도움이 필요한 내용을 입력하세요. 대상과 원하는 결과를 포함해 주세요. 예: ‘이 파일의 로그인 오류를 수정해 주세요.’"
-  },
-  "ui.shorten.the.goal.to.4.000.characters": {
-    "en": "Shorten the goal to 4,000 characters.",
-    "ko": "목표를 4,000자 이하로 줄여 주세요."
   },
   "ui.describe.the.goal.you.want.to.achieve.for.example.make.the.attached.page.usable.on.mobile": {
     "en": "Describe the goal you want to achieve, for example: ‘Make the attached page usable on mobile.’",
@@ -3391,14 +3045,6 @@
   "ui.the.run.was.cancelled": {
     "en": "The run was cancelled.",
     "ko": "실행이 취소되었습니다."
-  },
-  "ui.attach.up.to.8.png.jpeg.gif.or.webp.images.with.a.maximum.of.10.mib.each.and.20.mib.total": {
-    "en": "Attach up to 8 PNG, JPEG, GIF, or WebP images, with a maximum of 10 MiB each and 20 MiB total.",
-    "ko": "PNG, JPEG, GIF, WebP 이미지를 최대 8개 첨부할 수 있습니다. 개별 10 MiB, 전체 20 MiB 이하여야 합니다."
-  },
-  "ui.unable.to.read.the.image": {
-    "en": "Unable to read the image.",
-    "ko": "이미지를 읽을 수 없습니다."
   },
   "ui.invalid.image": {
     "en": "invalid image",
@@ -3423,10 +3069,6 @@
   "ui.this.proposal.includes.irreversible.operations.reply.directly.naming.the.operations.to.approve": {
     "en": "This proposal includes irreversible operations. To proceed, reply and name the operations you approve.",
     "ko": "이 제안에는 되돌릴 수 없는 작업이 있습니다. 진행하려면 승인할 작업을 답변에 직접 적어 주세요."
-  },
-  "ui.reply.directly": {
-    "en": "Reply directly",
-    "ko": "직접 답변"
   },
   "ui.check.execution.environment": {
     "en": "Check execution environment",
@@ -3556,14 +3198,6 @@
     "en": "Submission method",
     "ko": "전송 방식"
   },
-  "ui.view.delivered.guidance": {
-    "en": "View delivered guidance",
-    "ko": "전달한 지침 보기"
-  },
-  "ui.application.added.guidance.for.this.request.this.is.not.the.full.provider.prompt": {
-    "en": "Application-added guidance for this request. This is not the full provider prompt.",
-    "ko": "이 요청에 앱이 추가한 지침입니다. 공급자 프롬프트 전체는 아닙니다."
-  },
   "ui.paused.jump.to.the.bottom.to.resume": {
     "en": "Paused · Jump to the bottom to resume",
     "ko": "일시 중지됨 · 맨 아래로 이동하여 재개"
@@ -3579,14 +3213,6 @@
   "ui.auto.scroll.off.click.to.jump.to.the.latest.content.and.turn.on": {
     "en": "Auto-scroll OFF · Click to jump to the latest content and turn on",
     "ko": "자동 스크롤 꺼짐 · 클릭하여 최신 내용으로 이동하고 켜기"
-  },
-  "ui.git.changes": {
-    "en": "Git changes",
-    "ko": "Git 변경 사항"
-  },
-  "ui.tool.execution": {
-    "en": "Tool execution",
-    "ko": "도구 실행"
   },
   "ui.succeeded": {
     "en": "Succeeded",
@@ -3632,10 +3258,6 @@
     "en": "View Git diff",
     "ko": "Git 변경 비교 보기"
   },
-  "ui.more.lines": {
-    "en": " more lines",
-    "ko": "줄 더 보기"
-  },
   "ui.composer.more": {
     "en": "More controls",
     "ko": "컨트롤 더 보기"
@@ -3672,14 +3294,6 @@
     "en": "Drag to reorder · Alt+Left/Right",
     "ko": "드래그로 순서 변경 · Alt+Left/Right"
   },
-  "ui.work.274b31": {
-    "en": "Work ",
-    "ko": "작업 "
-  },
-  "ui.verification.59257e": {
-    "en": " · Verification ",
-    "ko": " · 검증 "
-  },
   "ui.active": {
     "en": " active",
     "ko": "개 실행 중"
@@ -3696,18 +3310,6 @@
     "en": "No work or verification agents have been called yet.",
     "ko": "아직 호출된 작업 또는 검증 에이전트가 없습니다."
   },
-  "ui.open.session": {
-    "en": " · Open session",
-    "ko": " · 세션 열기"
-  },
-  "ui.open.original": {
-    "en": " · Open original",
-    "ko": " · 원본 열기"
-  },
-  "ui.remove.attachment": {
-    "en": " · Remove attachment",
-    "ko": " · 첨부 제거"
-  },
   "ui.no.user.questions.yet": {
     "en": "No sent messages yet.",
     "ko": "아직 보낸 메시지가 없습니다."
@@ -3720,14 +3322,7 @@
     "en": "Loading sessions…",
     "ko": "세션을 불러오는 중…"
   },
-  "ui.no.main.agent.sessions.to.load": {
-    "en": "No Conductor sessions to load.",
-    "ko": "불러올 담당자 세션이 없습니다."
-  },
-  "ui.user.questions.2eec27": {
-    "en": "Sent messages (",
-    "ko": "보낸 메시지 ("
-  },
+  "ui.no.main.agent.sessions.to.load": {"en": "No owner sessions to load.", "ko": "불러올 담당자 세션이 없습니다."},
   "ui.getting.sleepy": {
     "en": "Getting sleepy",
     "ko": "졸리는 중"
@@ -3755,10 +3350,6 @@
   "ui.resting.runtime.offline": {
     "en": "Resting · Runtime offline",
     "ko": "쉬는 중 · 런타임 오프라인"
-  },
-  "ui.factory.bot": {
-    "en": "Factory Bot · ",
-    "ko": "Factory Bot · "
   },
   "ui.factory.bot.ready": {
     "en": "Factory Bot · Ready",
@@ -3839,12 +3430,9 @@
     "en": "Status unknown",
     "ko": "상태를 알 수 없음"
   },
-  "ui.status.scope.conductor": { "en": "Conductor status bar", "ko": "지휘자 상태바" },
-  "ui.status.scope.performer": { "en": "Single and helper status bar", "ko": "단독자·보조자 상태바" },
+  "ui.status.shown": { "en": "Status bar", "ko": "상태바" },
   "ui.status.side.defaults": { "en": "Restore defaults", "ko": "기본값으로" },
   "ui.status.side.clear": { "en": "Clear all", "ko": "모두 해제" },
-  "ui.status.side.copy.performer": { "en": "Copy to single and helper bar", "ko": "단독자·보조자 상태바에 복사" },
-  "ui.status.side.copy.conductor": { "en": "Copy to conductor bar", "ko": "지휘자 상태바에 복사" },
   "ui.earlier": {
     "en": "Earlier",
     "ko": "앞으로"
@@ -3901,30 +3489,16 @@
     "en": "Verify",
     "ko": "검증"
   },
-  "ui.verify.57f501": {
-    "en": " · Verify ",
-    "ko": " · 검증 "
-  },
   "ui.agents": {
     "en": "Agents —",
     "ko": "에이전트 —"
   },
-  "ui.agents.main.only": {
-    "en": "Agents: Conductor only",
-    "ko": "에이전트: 지휘자 전용"
-  },
+  "ui.agents.main.only": {"en": "Agents: owner only", "ko": "에이전트: 담당자 전용"},
   "ui.calls": {
     "en": "Calls ",
     "ko": "호출 "
   },
-  "ui.calls.main.only": {
-    "en": "Calls: Conductor only",
-    "ko": "호출: 지휘자 전용"
-  },
-  "ui.project.f7d911": {
-    "en": "Project —",
-    "ko": "프로젝트 —"
-  },
+  "ui.calls.main.only": {"en": "Calls: owner only", "ko": "호출: 담당자 전용"},
   "ui.ctx.window": {
     "en": "Ctx window ",
     "ko": "컨텍스트 크기 "
@@ -4009,18 +3583,12 @@
     "en": "Task ",
     "ko": "작업 "
   },
-  "ui.task.main.only": {
-    "en": "Task: Conductor only",
-    "ko": "작업: 지휘자 전용"
-  },
+  "ui.task.main.only": {"en": "Task: owner only", "ko": "작업: 담당자 전용"},
   "ui.perms": {
     "en": "Perms ",
     "ko": "권한 "
   },
-  "ui.goal.main.only": {
-    "en": "Goal: Conductor only",
-    "ko": "목표: 지휘자 전용"
-  },
+  "ui.goal.main.only": {"en": "Goal: owner only", "ko": "목표: 담당자 전용"},
   "ui.goal.0c4444": {
     "en": "Goal —",
     "ko": "목표 —"
@@ -4028,10 +3596,6 @@
   "ui.goal.8c9d70": {
     "en": "Goal ",
     "ko": "목표 "
-  },
-  "ui.on.unknown": {
-    "en": "On · Unknown",
-    "ko": "켜짐 · 알 수 없음"
   },
   "ui.goal.used": {
     "en": "Goal used ",
@@ -4045,33 +3609,9 @@
     "en": "Goal time ",
     "ko": "목표 시간 "
   },
-  "ui.queued.ae6ff9": {
-    "en": "Queued ",
-    "ko": "대기 "
-  },
-  "ui.queued.0": {
-    "en": "Queued 0",
-    "ko": "대기 0"
-  },
-  "ui.queued.messages.691bc5": {
-    "en": "Queued messages ",
-    "ko": "대기 메시지 "
-  },
   "ui.items": {
     "en": " items",
     "ko": "개"
-  },
-  "ui.items.expand.collapse.list": {
-    "en": " items · Expand/collapse list",
-    "ko": "개 · 목록 펼치기/접기"
-  },
-  "ui.queued.messages.will.run.together.after.your.decision": {
-    "en": "Queued messages will run together after your decision",
-    "ko": "사용자 결정 후 대기 메시지를 함께 실행합니다"
-  },
-  "ui.queued.messages.retain.their.execution.action.only.matching.actions.run.together": {
-    "en": "Queued messages retain their execution action. Only matching actions run together.",
-    "ko": "대기 메시지는 각 실행 방식을 유지합니다. 같은 방식의 메시지만 함께 실행합니다."
   },
   "ui.send.queued.messages.as.the.answer.now": {
     "en": "Send queued messages as the answer now",
@@ -4085,18 +3625,6 @@
     "en": "A background report asked a question; the queued messages are sent as its answer.",
     "ko": "배경 보고가 질문으로 끝나 대기 메시지를 그 답변으로 보냅니다."
   },
-  "ui.check.run.status.and.resume.queue": {
-    "en": "Check run status and resume queue",
-    "ko": "실행 상태 확인 및 대기열 재개"
-  },
-  "ui.stop.current.run.and.send.queued.messages.now": {
-    "en": "Stop current run · Send queued now",
-    "ko": "현재 실행 중단 · 대기 메시지 지금 보내기"
-  },
-  "ui.submission.unconfirmed.restore.to.input": {
-    "en": "Submission unconfirmed · Restore to input",
-    "ko": "제출 미확인 · 입력창으로 복원"
-  },
   "ui.add.message.to.queue": {
     "en": "Add message to queue",
     "ko": "메시지를 대기열에 추가"
@@ -4109,33 +3637,13 @@
     "en": "Stop current run (Esc)",
     "ko": "현재 실행 중지 (Esc)"
   },
-  "ui.input.required": {
-    "en": "Input required",
-    "ko": "입력 필요"
-  },
-  "ui.goal.budget.limit": {
-    "en": "Goal budget limit",
-    "ko": "목표 예산 한도"
-  },
-  "ui.goal.completed": {
-    "en": "Goal completed",
-    "ko": "목표 완료"
-  },
   "ui.ultra.max.reasoning.effort": {
     "en": "Ultra · max reasoning effort",
     "ko": "Ultra · 최대 추론 수준"
   },
-  "ui.start.a.fresh.codex.thread.here.agent.settings.and.historical.run.records.are.retained": {
-    "en": "Start a fresh Codex thread here. Agent settings and historical run records are retained.",
-    "ko": "여기서 새 Codex 대화를 시작합니다. 에이전트 설정과 이전 실행 기록은 유지됩니다."
-  },
   "ui.clear.conversation": {
     "en": "Clear conversation",
     "ko": "대화 초기화"
-  },
-  "ui.send.draft": {
-    "en": "Send draft: ",
-    "ko": "작성한 메시지 전송: "
   },
   "ui.use.the.host.permission.policy": {
     "en": "Use the host permission policy.",
@@ -4156,26 +3664,6 @@
   "ui.ctx.left.tokens": {
     "en": "Ctx left — tokens",
     "ko": "컨텍스트 잔여 — 토큰"
-  },
-  "ui.none.71f8e7": {
-    "en": "none",
-    "ko": "없음"
-  },
-  "ui.low.36a883": {
-    "en": "low",
-    "ko": "낮음"
-  },
-  "ui.medium.20af41": {
-    "en": "medium",
-    "ko": "보통"
-  },
-  "ui.high.9235af": {
-    "en": "high",
-    "ko": "높음"
-  },
-  "ui.xhigh.dace18": {
-    "en": "xhigh",
-    "ko": "매우 높음"
   },
   "ui.max": {
     "en": "max",
@@ -4297,16 +3785,8 @@
     "en": "Animations appear still when reduced motion is enabled in your system settings.",
     "ko": "시스템에서 동작 줄이기를 켜면 애니메이션이 정지합니다."
   },
-  "ui.select.the.main.agent.chat.tab.to.rename.first": {
-    "en": "Select the Conductor chat tab to rename first.",
-    "ko": "먼저 이름을 변경할 지휘자 채팅 탭을 선택하세요."
-  },
-  "conductor.rename.fixed": {"en":"The conductor chat is always named \"{0}\".", "ko":"지휘자 채팅의 이름은 \"{0}\"(으)로 고정되어 있습니다."},
-  "conductor.rename.reserved": {"en":"\"{0}\" is reserved for the conductor chat. Choose another name.", "ko":"\"{0}\"은(는) 지휘자 채팅 전용 이름입니다. 다른 이름을 입력해 주세요."},
-  "ui.rename.main.agent": {
-    "en": "Rename Conductor",
-    "ko": "지휘자 이름 변경"
-  },
+  "ui.select.the.main.agent.chat.tab.to.rename.first": {"en": "Select the owner chat tab to rename first.", "ko": "먼저 이름을 변경할 담당자 채팅 탭을 선택하세요."},
+  "ui.rename.main.agent": {"en": "Rename owner", "ko": "담당자 이름 변경"},
   "ui.enter.the.name.to.display.on.this.chat.tab": {
     "en": "Enter the name to display on this chat tab.",
     "ko": "이 채팅 탭에 표시할 이름을 입력하세요."
@@ -4323,10 +3803,7 @@
     "en": "Enter no more than 80 characters.",
     "ko": "80자 이하로 입력하세요."
   },
-  "ui.select.the.main.agent.chat.tab.to.clear.first": {
-    "en": "Select the Conductor chat tab to clear first.",
-    "ko": "먼저 초기화할 지휘자 채팅 탭을 선택하세요."
-  },
+  "ui.select.the.main.agent.chat.tab.to.clear.first": {"en": "Select the owner chat tab to clear first.", "ko": "먼저 초기화할 담당자 채팅 탭을 선택하세요."},
   "ui.received.an.invalid.message.from.the.chat.view": {
     "en": "The chat screen request could not be processed. See the Extension Host log for details.",
     "ko": "채팅 화면의 동작 요청을 처리하지 못했습니다. 자세한 내용은 Extension Host 로그를 확인해 주세요."
@@ -4351,50 +3828,13 @@
     "en": "Unable to open the link: {0}",
     "ko": "링크를 열 수 없습니다: {0}"
   },
-  "ui.unable.to.find.the.work.or.verification.session.called.by.main.agent": {
-    "en": "Unable to find the work or verification session called by Conductor.",
-    "ko": "담당자가 호출한 작업 또는 검증 세션을 찾을 수 없습니다."
-  },
-  "ui.other.main.agent.sessions.can.only.be.loaded.from.a.main.agent.panel": {
-    "en": "Other Conductor sessions can only be loaded from a Conductor panel.",
-    "ko": "다른 담당자 세션은 담당자 패널에서만 불러올 수 있습니다."
-  },
+  "ui.unable.to.find.the.work.or.verification.session.called.by.main.agent": {"en": "Unable to find the work or verification session called by the owner.", "ko": "담당자가 호출한 작업 또는 검증 세션을 찾을 수 없습니다."},
+  "ui.other.main.agent.sessions.can.only.be.loaded.from.a.main.agent.panel": {"en": "Other owner sessions can only be loaded from an owner panel.", "ko": "다른 담당자 세션은 담당자 패널에서만 불러올 수 있습니다."},
   "ui.load.another.session.after.the.current.run.finishes": {
     "en": "Load another session after the current run finishes.",
     "ko": "현재 실행이 끝난 후 다른 세션을 불러오세요."
   },
-  "ui.the.selected.main.agent.session.was.not.found.in.the.current.project": {
-    "en": "The selected Conductor session was not found in the current project.",
-    "ko": "현재 프로젝트에서 선택한 담당자 세션을 찾을 수 없습니다."
-  },
-  "ui.only.main.agent.conversations.can.be.cleared": {
-    "en": "Only Conductor conversations can be cleared.",
-    "ko": "담당자 대화만 초기화할 수 있습니다."
-  },
-  "ui.wait.for.pending.messages.to.be.accepted.or.rejected.before.clearing.the.conversation": {
-    "en": "Wait for pending messages to be accepted or rejected before clearing the conversation.",
-    "ko": "대기 메시지의 접수 여부가 확정된 후 대화를 초기화하세요."
-  },
-  "ui.unable.to.confirm.child.agent.state.0": {
-    "en": "Unable to confirm child Agent state: {0}",
-    "ko": "하위 에이전트 상태를 확인할 수 없습니다: {0}"
-  },
-  "ui.wait.for.the.active.work.or.verification.agent.to.finish.before.clearing.the.conversation": {
-    "en": "Wait for the active Work or Verification Agent to finish before clearing the conversation.",
-    "ko": "실행 중인 작업 또는 검증 에이전트가 끝난 후 대화를 초기화하세요."
-  },
-  "ui.start.a.new.conversation.in.this.chat.the.main.agent.identity.settings.and.historical.run.records.will.be.retained": {
-    "en": "Start a new conversation in this chat? The Conductor identity, settings, and historical run records will be retained.",
-    "ko": "이 채팅에서 새 대화를 시작하시겠습니까? 담당자 식별자, 설정과 이전 실행 기록은 유지됩니다."
-  },
-  "ui.a.message.is.now.pending.wait.for.it.to.be.accepted.or.rejected.before.clearing.the.conversation": {
-    "en": "A message is now pending. Wait for it to be accepted or rejected before clearing the conversation.",
-    "ko": "현재 대기 메시지가 있습니다. 접수 여부가 확정된 후 대화를 초기화하세요."
-  },
-  "ui.the.conversation.is.busy": {
-    "en": "The conversation is busy.",
-    "ko": "대화가 처리 중입니다."
-  },
+  "ui.the.selected.main.agent.session.was.not.found.in.the.current.project": {"en": "The selected owner session was not found in the current project.", "ko": "현재 프로젝트에서 선택한 담당자 세션을 찾을 수 없습니다."},
   "ui.started.a.new.conversation.historical.run.records.were.retained": {
     "en": "Started a new conversation. Historical run records were retained.",
     "ko": "새 대화를 시작했습니다. 이전 실행 기록은 유지되었습니다."
@@ -4406,10 +3846,6 @@
   "chat.session.missing.0": {
     "en": "This chat's session {0} is no longer in the runtime records, so its history cannot be restored. The conversation still shown here is kept; your next message starts a new session.",
     "ko": "이 채팅의 세션 {0}이(가) 런타임 기록에 없어 기록을 복원할 수 없습니다. 화면에 남은 대화는 그대로 두었고, 다음 메시지는 새 세션에서 시작합니다."
-  },
-  "ui.enter.a.chat.message.of.1.4.000.characters.or.turn.off.goal": {
-    "en": "Enter a chat message of 1–4,000 characters or turn off Goal.",
-    "ko": "1~4,000자의 채팅 메시지를 입력하거나 목표를 끄세요."
   },
   "ui.unable.to.connect.to.the.runtime.queued.messages.have.been.preserved": {
     "en": "Unable to connect to the runtime. Queued messages have been preserved.",
@@ -4514,10 +3950,6 @@
   "ui.wait.for.the.goal.control.request.to.finish": {
     "en": "Wait for the Goal control request to finish.",
     "ko": "목표 제어 요청이 완료될 때까지 기다려 주세요."
-  },
-  "ui.send.a.message.before.clearing.this.conversation": {
-    "en": "Send a message before clearing this conversation.",
-    "ko": "메시지를 보낸 후 대화를 초기화하세요."
   },
   "ui.reconnected.to.the.active.run": {
     "en": "Reconnected to the active run.",
@@ -4763,10 +4195,6 @@
     "en": "{0} is not a JSON object.",
     "ko": "{0}이(가) JSON 객체가 아닙니다."
   },
-  "ui.local.development.plugin.must.match.extension.version.0.1": {
-    "en": "Local development plugin must match extension version {0}: {1}",
-    "ko": "로컬 개발 플러그인은 익스텐션 {0} 버전과 일치해야 합니다: {1}"
-  },
   "ui.missing.local.development.plugin.file.0": {
     "en": "Missing local development plugin file: {0}",
     "ko": "로컬 개발 플러그인 파일이 없습니다: {0}"
@@ -4887,10 +4315,6 @@
     "en": "Unable to run Agent Factory exec.py.",
     "ko": "Agent Factory exec.py를 실행할 수 없습니다."
   },
-  "ui.you.can.attach.up.to.8.images": {
-    "en": "You can attach up to 8 images.",
-    "ko": "이미지는 최대 8개 첨부할 수 있습니다."
-  },
   "ui.image.file.size.is.outside.the.allowed.range": {
     "en": "Image file size is outside the allowed range.",
     "ko": "이미지 파일 크기가 허용 범위를 벗어났습니다."
@@ -4899,34 +4323,16 @@
     "en": "The image file changed while being read.",
     "ko": "이미지 파일을 읽는 동안 변경되었습니다."
   },
-  "ui.total.image.size.must.not.exceed.20.mib": {
-    "en": "Total image size must not exceed 20 MiB.",
-    "ko": "전체 이미지 크기는 20 MiB 이하여야 합니다."
-  },
   "ui.invalid.agent.factory.progress.event.request": {
     "en": "Invalid Agent Factory progress event request.",
     "ko": "Agent Factory 진행 이벤트 요청이 유효하지 않습니다."
-  },
-  "ui.the.agent.factory.event.file.is.missing.or.exceeds.the.size.limit": {
-    "en": "The Agent Factory event file is missing or exceeds the size limit.",
-    "ko": "Agent Factory 이벤트 파일이 없거나 크기 한도를 초과했습니다."
-  },
-  "ui.the.agent.factory.event.file.exceeds.the.size.limit": {
-    "en": "The Agent Factory event file exceeds the size limit.",
-    "ko": "Agent Factory 이벤트 파일이 크기 한도를 초과했습니다."
   },
   "ui.invalid.agent.factory.session.list.response": {
     "en": "Invalid Agent Factory session list response.",
     "ko": "Agent Factory 세션 목록 응답이 유효하지 않습니다."
   },
-  "ui.invalid.main.agent.identifier": {
-    "en": "Invalid Conductor identifier.",
-    "ko": "담당자 식별자가 유효하지 않습니다."
-  },
-  "ui.invalid.main.agent.run.identifier": {
-    "en": "Invalid Conductor run identifier.",
-    "ko": "담당자 실행 식별자가 유효하지 않습니다."
-  },
+  "ui.invalid.main.agent.identifier": {"en": "Invalid owner identifier.", "ko": "담당자 식별자가 유효하지 않습니다."},
+  "ui.invalid.main.agent.run.identifier": {"en": "Invalid owner run identifier.", "ko": "담당자 실행 식별자가 유효하지 않습니다."},
   "ui.the.current.agent.factory.runtime.does.not.support.execution.permission.selection.update.the.plugin.and.try.again": {
     "en": "The current Agent Factory runtime does not support execution permission selection. Update the plugin and try again.",
     "ko": "현재 Agent Factory 런타임은 실행 권한 선택을 지원하지 않습니다. 플러그인을 업데이트한 후 다시 시도하세요."
@@ -4963,14 +4369,8 @@
     "en": "The goal is active. Codex will continue with the next turn.",
     "ko": "목표가 활성화되어 있습니다. Codex가 다음 턴을 계속 진행합니다."
   },
-  "ui.main.agent.connected": {
-    "en": "Conductor connected",
-    "ko": "담당자 연결됨"
-  },
-  "ui.main.agent.is.analyzing.the.request": {
-    "en": "Conductor is analyzing the request",
-    "ko": "담당자가 요청 분석 중"
-  },
+  "ui.main.agent.connected": {"en": "Owner connected", "ko": "담당자 연결됨"},
+  "ui.main.agent.is.analyzing.the.request": {"en": "Owner is analyzing the request", "ko": "담당자가 요청 분석 중"},
   "ui.finalizing.response": {
     "en": "Finalizing response",
     "ko": "응답 마무리 중"
@@ -5033,18 +4433,6 @@
     "en": "Invalid native Goal state.",
     "ko": "기본 목표 상태가 유효하지 않습니다."
   },
-  "ui.read.skill.0": {
-    "en": "Read Skill · {0}",
-    "ko": "스킬 읽기 · {0}"
-  },
-  "ui.read.run.request": {
-    "en": "Read run request",
-    "ko": "실행 요청 읽기"
-  },
-  "ui.read.run.result": {
-    "en": "Read run result",
-    "ko": "실행 결과 읽기"
-  },
   "ui.agent.factory.runtime.output.exceeded.the.size.limit": {
     "en": "Agent Factory runtime output exceeded the size limit.",
     "ko": "Agent Factory 런타임 출력이 크기 한도를 초과했습니다."
@@ -5089,14 +4477,6 @@
     "en": "Work {0} · Verification {1} in progress",
     "ko": "작업 {0} · 검증 {1} 진행 중"
   },
-  "status.activeCount": {
-    "en": "{0} active",
-    "ko": "{0}개 실행 중"
-  },
-  "status.calledCount": {
-    "en": "{0} called",
-    "ko": "{0}개 호출됨"
-  },
   "queue.count": {
     "en": "{0} queued",
     "ko": "대기 {0}건"
@@ -5116,10 +4496,6 @@
   "attachment.remove": {
     "en": "{0} · Remove attachment",
     "ko": "{0} · 첨부 제거"
-  },
-  "diff.more": {
-    "en": "… {0} more lines",
-    "ko": "… {0}줄 더 보기"
   },
   "duration.seconds": {
     "en": "{0}s",
@@ -5229,10 +4605,7 @@
     "en": "Image",
     "ko": "이미지"
   },
-  "host.workspace.required": {
-    "en": "Open a VS Code workspace to run Conductor.",
-    "ko": "담당자를 실행하려면 VS Code 작업 공간을 여세요."
-  },
+  "host.workspace.required": {"en": "Open a VS Code workspace to run an owner.", "ko": "담당자를 실행하려면 VS Code 작업 공간을 여세요."},
   "host.setting.model": {
     "en": "model changes",
     "ko": "모델 변경"

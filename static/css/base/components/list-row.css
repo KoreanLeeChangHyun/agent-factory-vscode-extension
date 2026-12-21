@@ -15,6 +15,11 @@
 .af-list-row:focus-visible { outline: 1px solid var(--af-focus-color, var(--vscode-focusBorder)); outline-offset: -1px; }
 .af-list-row-label { flex: none; color: var(--af-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .af-list-row-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A quiet note after the title (a helper's step now): it gives way before the title does. */
+.af-list-row-note {
+  flex: 0 100 auto; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--af-muted); font-size: .92em;
+}
 .af-list-row-meta { flex: none; color: var(--af-muted); white-space: nowrap; font-size: .92em; font-variant-numeric: tabular-nums; }
 .af-list-row[data-unread="true"] .af-list-row-title { font-weight: 600; }
 .af-list-row-unread { margin-inline-start: calc(var(--af-space-1) - var(--af-status-gap)); }

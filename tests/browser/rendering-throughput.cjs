@@ -81,7 +81,7 @@ async function checkRenderingThroughput(page) {
   const settingsPage = await page.context().browser().newPage();
   await settingsPage.addInitScript(() => { window.saved = {}; window.sentMessages = []; window.acquireVsCodeApi = () => ({ getState: () => window.saved, setState: value => { window.saved = value; }, postMessage: message => window.sentMessages.push(message) }); });
   await settingsPage.goto(new URL('/center?view=home', page.url()).href);
-  await settingsPage.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'host.initialize', panelId: 'status-performance', role: 'work', runtimeAvailable: true, statusItems: ['contextUsed'], performerStatusItems: ['contextUsed'] } })));
+  await settingsPage.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'host.initialize', panelId: 'status-performance', role: 'work', runtimeAvailable: true, performerStatusItems: ['contextUsed'] } })));
   await settingsPage.locator('#settings-tab-status').click();
   await settingsPage.locator('#settings-tab-general').click();
   await settingsPage.evaluate(() => {
@@ -92,7 +92,7 @@ async function checkRenderingThroughput(page) {
   report.closedPreviewWrites = await settingsPage.evaluate(() => window.previewWrites);
   await settingsPage.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'settings.open', section: 'status' } })));
   const previews = await settingsPage.locator('[data-preview-id="contextUsed"]').allTextContents();
-  assert.equal(previews.length, 2, 'Both status scopes retain their preview');
+  assert.equal(previews.length, 1, 'The one status list retains its preview');
   for (const text of previews) assert.match(text, /119/, 'Reopening settings displays the latest usage');
   await settingsPage.close();
   await page.waitForTimeout(200);

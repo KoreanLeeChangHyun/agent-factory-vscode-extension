@@ -900,15 +900,14 @@ test('notes center reuses stored notes, preserves revisions and binds insertion 
   f.windows.dispose();
 });
 
-test('the work tab receives a flow snapshot only when the records changed, and owner marks and requests only when they changed', async () => {
+test('the work tab receives a flow snapshot only when the records changed, and requests only when they changed', async () => {
   // Route events arrive per routing step and again when a chat replays its routes; each used to post the whole snapshot,
-  // the owner marks and the requests, three full repaints of the owner window (measured 2026-11-15).
+  // the owner marks and the requests, three full repaints of the owner window (measured 2026-11-15). Owner marks went with the conductor (2026-12-20).
   const f = editorFixture(); const root = '/projects/A';
-  f.windows.ownerMarks = () => [{ chatId: 'chat-a', primaryAgentId: 'main-1', mentioned: [], reservations: [] }];
   await f.windows.open(root, undefined, 'flow'); const panel = f.panels[0]; panel.send({ type: 'client.ready' }); await settle(); await settle();
-  const counts = () => Object.fromEntries(['control.flow.snapshot', 'control.flow.owners', 'requests.state'].map(type => [type, panel.messages.filter(message => message.type === type).length]));
+  const counts = () => Object.fromEntries(['control.flow.snapshot', 'requests.state'].map(type => [type, panel.messages.filter(message => message.type === type).length]));
   const opened = counts();
-  assert.deepEqual(Object.values(opened).map(Boolean), [true, true, true], 'A screen that loads receives the snapshot, the owner marks and the requests: ' + JSON.stringify(opened));
+  assert.deepEqual(Object.values(opened).map(Boolean), [true, true], 'A screen that loads receives the snapshot and the requests: ' + JSON.stringify(opened));
   for (let query = 0; query < 10; query++) {
     const route = { messageId: 'q' + query, producer: 'host', revision: 1, status: 'running', agentId: 'main-' + (query % 6 + 1), request: 'Query ' + query };
     f.windows.recordFlow(root, 'chat-a', 'Conductor', { route }, 'conductor'); await settle();
@@ -919,7 +918,6 @@ test('the work tab receives a flow snapshot only when the records changed, and o
   const after = counts(), sent = Object.fromEntries(Object.entries(after).map(([type, count]) => [type, count - opened[type]]));
   console.log('owner-window delivery', JSON.stringify({ routeEvents: 30, changed: 20, sent }));
   assert.equal(sent['control.flow.snapshot'], 20, 'One snapshot per changed record; a replayed route posts nothing');
-  assert.equal(sent['control.flow.owners'], 0, 'Unchanged owner marks are not posted again');
   assert.ok(sent['requests.state'] <= 20, 'Requests are posted only when they changed: ' + sent['requests.state']);
   const last = panel.messages.filter(message => message.type === 'control.flow.snapshot').at(-1);
   assert.equal(last.chats[0].routes.length, 10, 'The last snapshot holds every query');
@@ -927,7 +925,7 @@ test('the work tab receives a flow snapshot only when the records changed, and o
   // A screen that loads again receives everything, changed or not.
   panel.send({ type: 'client.ready' }); await settle(); await settle();
   const reloaded = counts();
-  assert.deepEqual(['control.flow.snapshot', 'control.flow.owners', 'requests.state'].map(type => reloaded[type] - after[type]), [1, 1, 1], 'Reloading the screen posts all three again');
+  assert.deepEqual(['control.flow.snapshot', 'requests.state'].map(type => reloaded[type] - after[type]), [1, 1], 'Reloading the screen posts both again');
   f.windows.dispose();
 });
 

@@ -21,7 +21,7 @@ test('shim path scanning preserves paths and handles long malformed tokens witho
     assert.deepEqual(Array.from(paths(text)), Array.from(text.matchAll(old), match => match[1]), text);
   }
   for (const input of ['$basedir/' + '/'.repeat(200_000) + '!', '.js' + '$basedir/'.repeat(30_000), '$basedir/' + '/'.repeat(200_000) + 'file.js']) {
-    const context = { input };
+    const context = { input, result: undefined }; // TypeScript 6 emits "use strict": the result binding must exist.
     runInNewContext(code + ';result = [...shimScriptPaths(input)]', context, { timeout: 1000 });
     assert.equal(context.result.length, input.endsWith('file.js') ? 1 : 0);
   }
