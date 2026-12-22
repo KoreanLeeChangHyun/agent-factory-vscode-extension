@@ -16,13 +16,13 @@ async function checkFinishedHelpers(page) {
   const queries = [
     { request: '담당자 창 화면을 고쳐 주세요', status: 'completed', minutes: 40 },
     { request: '보조자 요청서와 보고서를 바로 열 수 있게 해 주세요', status: 'running', minutes: 14 }];
-  const chat = { chatId: 'chat-a04', title: 'A04 작업', sessionRole: 'conductor', sessionNumbers: { 'main-a04': 'A04' },
+  const chat = { chatId: 'chat-a04', title: 'A04 작업', sessionRole: 'owner', sessionNumbers: { 'main-a04': 'A04' },
     routes: queries.map((query, index) => ({ messageId: 'm' + index, producer: 'host', revision: 1, request: query.request, agentId: 'main-a04', status: 'completed', observedAt: at(query.minutes) })),
     outputs: [{ id: 'out', producer: 'host', revision: 1, runs: queries.map((query, index) => ({ agentId: 'main-a04', runId: 'run-q' + index, messageIds: ['m' + index], request: query.request,
       status: query.status, final: query.status !== 'running', text: query.status === 'running' ? '' : '답변', startedAt: at(query.minutes), model: 'claude-opus-5-5', reasoningEffort: 'high' })) }] };
   const helper = (agentId, runId, parentRunId, workProfile, status, started, finished) => ({ agentId, runId, parentRunId, role: 'work', workProfile, status, model: 'claude-opus-5-5', startedAt: at(started),
     ...(finished === undefined ? {} : { finishedAt: at(finished), result: { availability: 'recorded', summary: '끝났습니다' } }) });
-  // A04-1 ended before the screen opened, A04-2 and A04-3 work now, A04-4 failed.
+  // 보조자 1 ended before the screen opened, 보조자 2 and 보조자 3 work now, 보조자 4 failed.
   const tasks = (docs, notes) => ({ type: 'project.tasks', modelAliases: { 'claude-opus-5-5': 'opus-5.5' },
     helperNumbers: { 'main-a04': { 'work-a04-screen': 1, 'work-a04-docs': 2, 'explore-a04-notes': 3, 'work-a04-check': 4 } },
     entries: [{ id: 'wf-a04', mainAgentId: 'main-a04', status: 'active', tasks: [
@@ -47,21 +47,21 @@ async function checkFinishedHelpers(page) {
     if (media) fs.copyFileSync(path.join(out, name + '.png'), path.join(media, name + '__v1.png'));
   };
 
-  // 1. On opening, the column holds the failed helper first (live audit L3), then the helpers at work; A04-1, ended
+  // 1. On opening, the column holds the failed helper first (live audit L3), then the helpers at work; 보조자 1, ended
   // before, is not there.
   await open();
   await emit(tasks('running', 'running'));
   await column.locator('[data-kind="helper"]').first().waitFor();
   assert.deepEqual(await progress(), [
-    ['A04-4 · 개발 · 화면 검사 · 실패 · 2분', 'failed', true],
-    ['A04-2 · 개발 · 보조자 요청서·보고서 바로 보기 · 진행 중 · 13분', 'running', false],
-    ['A04-3 · 탐색 · 이전 변경 조사 · 진행 중 · 12분', 'running', false]], JSON.stringify(await progress()));
+    ['보조자 4 · 개발 · 화면 검사 · 실패 · 2분', 'failed', true],
+    ['보조자 2 · 개발 · 보조자 요청서·보고서 바로 보기 · 진행 중 · 13분', 'running', false],
+    ['보조자 3 · 탐색 · 이전 변경 조사 · 진행 중 · 12분', 'running', false]], JSON.stringify(await progress()));
 
   // 2. × closes the failed helper; the closing is saved with the folds and holds through a repaint and a reopened screen.
   const failed = column.locator('[data-kind="helper"][data-state-tone="failed"]');
   await capture('finished-helpers-failed');
   const dismiss = failed.locator('.work-helper-dismiss');
-  assert.equal(await dismiss.getAttribute('aria-label'), 'A04-4 닫기');
+  assert.equal(await dismiss.getAttribute('aria-label'), '보조자 4 닫기');
   let before = (await sent()).length;
   await dismiss.click();
   await page.waitForFunction(() => !document.querySelector('.work-owner-helpers [data-state-tone="failed"]'));
@@ -69,7 +69,7 @@ async function checkFinishedHelpers(page) {
   assert.ok(saved.includes(JSON.stringify(['helper-dismissed-v1', 'work-a04-check', 'run-check-1'])), 'The closing is saved: ' + JSON.stringify(saved));
   assert.equal((await sent()).slice(before).some(message => message.type === 'requests.reveal'), false, '× reveals nothing');
   await emit(tasks('running', 'running'));
-  assert.deepEqual((await progress()).map(([text]) => text.slice(0, 5)), ['A04-2', 'A04-3'], 'A repaint keeps it closed');
+  assert.deepEqual((await progress()).map(([text]) => text.slice(0, 5)), ['보조자 2', '보조자 3'], 'A repaint keeps it closed');
   await capture('finished-helpers-progress');
 
   // 3. A helper seen ending stays as "✓ 완료" for about five seconds, then leaves; the others stay.
@@ -77,7 +77,7 @@ async function checkFinishedHelpers(page) {
   const ended = column.locator('[data-kind="helper"][data-state-tone="completed"]');
   await ended.waitFor();
   const endedAt = Date.now();
-  assert.match(await ended.locator('.work-helper-text').textContent(), /^A04-2 · 개발 · .* · 완료/);
+  assert.match(await ended.locator('.work-helper-text').textContent(), /^보조자 2 · 개발 · .* · 완료/);
   assert.equal(await ended.locator('.af-state-mark').getAttribute('data-kind'), 'done', 'It carries the shared done mark (shared/components/state-mark.js)');
   await page.waitForTimeout(4000);
   assert.equal(await ended.count(), 1, 'Still there after four seconds');
@@ -88,7 +88,7 @@ async function checkFinishedHelpers(page) {
   await page.waitForFunction(() => !document.querySelector('.work-owner-helpers [data-state-tone="completed"]'), null, { timeout: 3000 });
   const goneAt = Date.now() - endedAt;
   assert.ok(fadeAt >= 4500 && fadeAt <= 6000 && goneAt <= 6500, `Fades at about five seconds (${fadeAt} ms) and is gone soon after (${goneAt} ms)`);
-  assert.deepEqual((await progress()).map(([text]) => text.slice(0, 5)), ['A04-3']);
+  assert.deepEqual((await progress()).map(([text]) => text.slice(0, 5)), ['보조자 3']);
 
   // 4. With reduced motion it leaves at five seconds without a fade; then the empty column takes no room.
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -115,7 +115,7 @@ async function checkFinishedHelpers(page) {
   await open();
   await emit(tasks('completed', 'completed'));
   await column.locator('[data-kind="helper"]').first().waitFor();
-  assert.deepEqual((await progress()).map(([text, tone, close]) => [text.slice(0, 5), tone, close]), [['A04-4', 'failed', true]]);
+  assert.deepEqual((await progress()).map(([text, tone, close]) => [text.slice(0, 5), tone, close]), [['보조자 4', 'failed', true]]);
   await column.locator('[data-kind="helper"]').focus();
   await page.keyboard.press('Delete');
   await page.waitForFunction(() => !document.querySelector('.work-owner-helpers [data-kind="helper"]'));

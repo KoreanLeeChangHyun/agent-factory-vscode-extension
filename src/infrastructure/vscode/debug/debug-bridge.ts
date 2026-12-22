@@ -1,6 +1,6 @@
 /**
  * Development-host test bridge for a designated chat, by default the owner chat "디버그센터" (Human request 2026-10-17,
- * message 1e9561e3; the conductor's fixed chat was removed 2026-12-20). An agent drops a request file; the bridge makes that chat submit messages through its
+ * message 1e9561e3). An agent drops a request file; the bridge makes that chat submit messages through its
  * own composer, exactly as typed, records every host↔webview message and the related diagnostics in a
  * per-request trace, and keeps a result file with each message's routing, runs and answer.
  * The extension creates it only in ExtensionMode.Development; installed releases never read requests.

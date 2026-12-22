@@ -20,9 +20,9 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   const chats = [{ chatId: 'chat-main', title: 'UI 통합', routes: [{ messageId: 'm1', producer: 'host', revision: 1, request: '작업 화면 통합', agentId: 'main-a', status: 'completed' }],
     outputs: [{ id: 'o1', producer: 'host', revision: 1, runs: [{ agentId: 'main-a', runId: 'main-run', messageIds: ['m1'], request: '작업 화면 통합', status: 'completed', final: true, text: '배정 완료' }] }] }];
   chats[0].routes[0].request += '\n아주 긴 사용자 질의의 원문입니다. '.repeat(100);
-  chats[0].sessionRole = 'conductor'; chats[0].outputs[0].runs[0].taskMode = 'direct';
+  chats[0].sessionRole = 'owner'; chats[0].outputs[0].runs[0].taskMode = 'direct';
   Object.assign(chats[0].outputs[0].runs[0], { model: 'gpt-6-astra', reasoningEffort: 'high' });
-  chats.push({ chatId: 'solo-chat', title: 'UI 통합', sessionRole: 'soloist', routes: [{ messageId: 'solo-message', producer: 'host', revision: 1, request: '단독자 요청', agentId: 'solo-agent', status: 'completed' }], outputs: [] });
+  chats.push({ chatId: 'solo-chat', title: 'UI 통합', sessionRole: 'owner', routes: [{ messageId: 'solo-message', producer: 'host', revision: 1, request: '단독자 요청', agentId: 'solo-agent', status: 'completed' }], outputs: [] });
   await emit({ type: 'control.flow.snapshot', chats });
   const tasks = { type: 'project.tasks', domains: {domains:[{id:'ui',name:'화면'},{id:'docs',name:'문서'},{id:'empty',name:'빈 도메인'}],assignments:{'worker-a':{domainId:'ui'},'worker-b':{domainId:'docs'}}}, entries: [{ id: 'wf', mainAgentId: 'main-a', status: 'active', tasks: [{ id: 't1', title: '목록과 대화 연결', workStatus: 'running', runs: [
     { agentId: 'worker-a', runId: 'attempt-0', parentRunId: 'main-run', role: 'work', status: 'failed' },
@@ -38,9 +38,9 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   await emit(tasks);
   const graph = page.locator('.flow-graph');
   assert.equal(await page.locator('.flow-grouping, [data-flow-grouping]').count(), 0, 'Grouping switches are removed');
-  const labelRow = graph.locator('[data-kind="conductor"][data-session-id="main-a"]');
+  const labelRow = graph.locator('[data-kind="owner"][data-session-id="main-a"]');
   const labelButton = labelRow.locator('.work-session-label');
-  // A conductor session's label is a plain name the Human gives it; work-area domains were removed (2026-11-05).
+  // An owner session's label is a plain name the Human gives it; work-area domains were removed (2026-11-05).
   await labelButton.click();
   const labelInput = labelRow.locator('.work-label-editor input');
   assert.equal(await labelRow.locator('.work-label-editor select').count(), 0, 'no domain choice remains');
@@ -97,26 +97,26 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
     await emit({ type: 'control.center.project', view: 'flow' });
     await emit({ type: 'control.flow.snapshot', chats });
     assert.equal(await page.locator('.flow-grouping, [data-kind="domain"]').count(), 0, 'Old grouping preferences cannot restore the removed view');
-    assert.deepEqual(await graph.locator('[data-kind="conductor"] .work-session-label').allTextContents(), ['화면 담당', '런타임 담당']);
+    assert.deepEqual(await graph.locator('[data-kind="owner"] .work-session-label').allTextContents(), ['화면 담당', '런타임 담당']);
     await page.locator('[data-flow-focus="graph-search"]').fill('런타임 담당');
-    assert.deepEqual(await graph.locator('[data-kind="conductor"]').evaluateAll(rows => rows.map(row => row.dataset.sessionId)), ['main-a-c1']);
+    assert.deepEqual(await graph.locator('[data-kind="owner"]').evaluateAll(rows => rows.map(row => row.dataset.sessionId)), ['main-a-c1']);
     await page.locator('[data-flow-focus="graph-search"]').fill('');
     await graph.locator('[data-session-id="main-a-c1"] .work-session-label').click();
-    const internal = graph.locator('[data-kind="conductor"][data-session-id="main-a-c1"]');
+    const internal = graph.locator('[data-kind="owner"][data-session-id="main-a-c1"]');
     await internal.locator('select').selectOption('new'); await internal.locator('input').fill('화면 담당'); await internal.locator('input').press('Enter');
     assert.equal((await sentLabels()).at(-1).agentId, 'main-a-c1', 'Editing an internal session cannot target the primary');
     chats[0].sessionLabels['main-a-c1'] = '화면 담당';
     await emit({ type: 'control.flow.snapshot', chats });
     await emit({ type: 'work.session.label.result', chatId: 'chat-main', agentId: 'main-a-c1', label: '화면 담당' });
-    assert.equal(await graph.locator('[data-kind="conductor"]').count(), 2, 'Duplicate labels never merge session identities');
-    assert.deepEqual(await graph.locator('[data-kind="conductor"] .work-session-name').allTextContents(), ['UI 통합', 'UI 통합'], 'Session names do not include internal identifiers');
+    assert.equal(await graph.locator('[data-kind="owner"]').count(), 2, 'Duplicate labels never merge session identities');
+    assert.deepEqual(await graph.locator('[data-kind="owner"] .work-session-name').allTextContents(), ['UI 통합', 'UI 통합'], 'Session names do not include internal identifiers');
     assert.ok((await internal.locator('.work-session-name').getAttribute('title')).includes('main-a-c1'), 'The full identity remains available on hover');
     await internal.locator('.work-session-name').click();
     assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'requests.reveal').at(-1)), { type: 'requests.reveal', chatId: 'chat-main', messageId: 'label-internal', runIds: [] }, 'Matching names still open the correct session query');
     chats[0].title = '지휘자';
     await emit({ type: 'control.flow.snapshot', chats });
-    assert.deepEqual(await graph.locator('[data-kind="conductor"] .work-session-name').allTextContents(), ['지휘자', '지휘자'], 'Unnamed sessions show their role without a number');
-    assert.equal(await graph.locator('[data-kind="conductor"] .work-session-kind').count(), 0, 'The fallback role is not repeated');
+    assert.deepEqual(await graph.locator('[data-kind="owner"] .work-session-name').allTextContents(), ['지휘자', '지휘자'], 'Unnamed sessions show their role without a number');
+    assert.equal(await graph.locator('[data-kind="owner"] .work-session-kind').count(), 0, 'The fallback role is not repeated');
     for (const theme of ['light', 'dark']) {
       await page.evaluate(theme => {
         const light = theme === 'light', root = document.documentElement;
@@ -135,33 +135,33 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
     return;
   }
   assert.equal(await graph.getAttribute('role'), 'tree');
-  assert.equal(await graph.locator('[data-kind="conductor"]').count(), 1, 'Requests share their recorded conductor session');
-  assert.equal(await graph.locator('[data-kind="user"]').count(), 0, 'The overview starts with conductor sessions');
-  assert.equal(await graph.locator('[data-session-id="solo-agent"]').count(), 0, 'Soloist chats do not create a separate layer');
-  assert.ok(!(await graph.locator('[data-kind="conductor"] .work-session-head').textContent()).includes('단독자'), 'A conductor’s direct reply does not relabel its session');
+  assert.equal(await graph.locator('[data-kind="owner"]').count(), 1, 'Requests share their recorded owner session');
+  assert.equal(await graph.locator('[data-kind="user"]').count(), 0, 'The overview starts with owner sessions');
+  assert.equal(await graph.locator('[data-session-id="solo-agent"]').count(), 0, 'Owner chats do not create a separate layer');
+  assert.ok(!(await graph.locator('[data-kind="owner"] .work-session-head').textContent()).includes('단독자'), 'An owner’s direct reply does not relabel its session');
   assert.equal(await graph.locator('[data-kind="request"]').count(), 1, 'Each query is immediately visible under its owning session');
-  // Under the queries, the performers this conductor called, one row each with its live run first (Human request
-  // 2026-11-07); a roster record with no task of this conductor is not one of them.
+  // Under the queries, the performers this owner called, one row each with its live run first (Human request
+  // 2026-11-07); a roster record with no task of this owner is not one of them.
   assert.deepEqual(await graph.locator('[role="treeitem"]').evaluateAll(rows => rows.map(row => row.dataset.kind)),
-    ['conductor', 'request', 'performer-group', 'performer', 'performer', 'performer'], 'Performers are listed once each, under their conductor');
+    ['owner', 'request', 'performer-group', 'performer', 'performer', 'performer'], 'Performers are listed once each, under their owner');
   assert.deepEqual(await graph.locator('[data-kind="performer-group"] ~ [data-kind="performer"][data-performer-link]').evaluateAll(rows => rows.map(row => row.dataset.runId)),
     ['attempt-2', 'attempt-1', 'legacy-run'], 'The running performer leads; each row shows its latest run');
-  assert.equal(await graph.locator('[data-session-id="unlinked"]').count(), 0, 'A roster record outside this conductor adds no row');
+  assert.equal(await graph.locator('[data-session-id="unlinked"]').count(), 0, 'A roster record outside this owner adds no row');
   assert.match(await graph.locator('[data-kind="performer-group"]').innerText(), /수행자 3/);
-  const confirmed = { chatId: 'confirmed-chat', title: '확인한 세션', sessionRole: 'conductor', acknowledged: { 'confirmed-message': '2026-10-24T01:00:00Z' },
+  const confirmed = { chatId: 'confirmed-chat', title: '확인한 세션', sessionRole: 'owner', acknowledged: { 'confirmed-message': '2026-10-24T01:00:00Z' },
     routes: [{ messageId: 'confirmed-message', producer: 'host', revision: 1, request: '확인한 질의', agentId: 'confirmed-agent', status: 'completed' }],
     outputs: [{ id: 'confirmed-output', producer: 'host', revision: 1, runs: [{ agentId: 'confirmed-agent', runId: 'confirmed-run', messageIds: ['confirmed-message'], request: '확인한 질의', status: 'completed', final: true, text: '확인한 답변' }] }] };
   await emit({ type: 'control.flow.snapshot', chats: [...chats, confirmed] });
   assert.equal(await graph.locator('[data-session-id="confirmed-agent"]').count(), 0, 'Snapshot confirmation metadata hides reviewed history even without a ledger refresh');
   await emit({ type: 'control.flow.snapshot', chats });
-  assert.equal(await graph.locator('[data-kind="router"]').count(), 0, 'The tree includes only the user query, conductor and performers');
+  assert.equal(await graph.locator('[data-kind="router"]').count(), 0, 'The tree includes only the user query, owner and performers');
   const footer = page.locator('.work-pending'), pendingRows = footer.locator('.work-pending-row');
   assert.equal(await footer.isVisible(), false, 'An empty routing footer consumes no work-screen space');
   assert.equal(await page.locator('.work-status-footer').textContent(), '미분배 0', 'The status bar remains available with no pending queries');
   const pending = { chatId: 'unassigned-chat', title: '미배정 질의', routes: ['waiting', 'running', 'failed', 'cancelled'].map(status =>
     ({ messageId: status, request: '분배 상태 ' + status, status, producer: 'host', revision: 1 })), outputs: [] };
   await emit({ type: 'control.flow.snapshot', chats: [...chats, pending] });
-  assert.equal(await graph.locator('[data-kind="unassigned"]').count(), 0, 'Before-assignment rows leave the conductor tree');
+  assert.equal(await graph.locator('[data-kind="unassigned"]').count(), 0, 'Before-assignment rows leave the owner tree');
   assert.deepEqual(await pendingRows.evaluateAll(rows => rows.map(row => row.dataset.status)), ['waiting', 'running', 'failed', 'cancelled'], 'Routing states share one chronological footer without relabeling failures as waiting');
   assert.equal(await footer.getByLabel('미분배 표시 수', { exact: true }).inputValue(), '5');
   const failedQuery = pendingRows.filter({ has: page.getByRole('button', { name: '분배 상태 failed', exact: true }) });
@@ -188,7 +188,7 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   await failedQuery.locator('.work-query-title').click();
   assert.ok(await page.evaluate(() => window.sentMessages.some(item => item.type === 'requests.reveal' && item.chatId === 'unassigned-chat' && item.messageId === 'failed')), 'A pending query opens its exact original conversation');
   await page.setViewportSize({ width: 850, height: 650 });
-  const footerBox = await footer.boundingBox(), surfaceBox = await page.locator('.conductor-flow').boundingBox(), statusBox = await page.locator('.work-status-footer').boundingBox();
+  const footerBox = await footer.boundingBox(), surfaceBox = await page.locator('.owner-flow').boundingBox(), statusBox = await page.locator('.work-status-footer').boundingBox();
   assert.equal(statusBox.height, 22, 'The work status bar shares the chat status bar height');
   assert.ok(Math.abs(statusBox.y + statusBox.height - surfaceBox.y - surfaceBox.height) < 2, 'The status bar sits at the screen bottom, outside the tree scroll area');
   assert.equal(statusBox.y - footerBox.y - footerBox.height, 12, 'The pending panel keeps the same bottom gap as the chat composer');
@@ -255,21 +255,21 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   manyPending.routes[7].agentId = 'main-assigned'; manyPending.routes[7].status = 'completed'; manyPending.routes[7].revision = 2;
   await emit({ type: 'control.flow.snapshot', chats: [...chats, manyPending] });
   assert.ok(!(await pendingIds()).includes('p7'), 'An assigned query leaves the footer');
-  assert.equal(await graph.locator('[data-kind="conductor"][data-session-id="main-assigned"]').count(), 1);
-  assert.ok(await graph.locator('[data-kind="request"]').evaluateAll(rows => rows.some(row => row._item.messageId === 'p7')), 'It appears under its actual assigned conductor');
+  assert.equal(await graph.locator('[data-kind="owner"][data-session-id="main-assigned"]').count(), 1);
+  assert.ok(await graph.locator('[data-kind="request"]').evaluateAll(rows => rows.some(row => row._item.messageId === 'p7')), 'It appears under its actual assigned owner');
   manyPending.routes = manyPending.routes.map(route => ({ ...route, agentId: 'main-assigned', status: 'completed', revision: 3 }));
   await emit({ type: 'control.flow.snapshot', chats: [...chats, manyPending] });
   assert.equal(await footer.isVisible(), false, 'The footer disappears once all remaining queries are assigned');
   await emit({ type: 'control.flow.snapshot', chats });
   await page.setViewportSize({ width: 1400, height: 950 });
-  assert.equal(await graph.locator('[data-kind="conductor"]').getAttribute('aria-level'), '1');
+  assert.equal(await graph.locator('[data-kind="owner"]').getAttribute('aria-level'), '1');
   assert.equal(await graph.locator('[data-kind="request"]').getAttribute('aria-level'), '2');
   assert.equal(await page.getByLabel('세션당 질의 수', { exact: true }).inputValue(), '5');
-  const conductor = graph.locator('[data-kind="conductor"]');
+  const owner = graph.locator('[data-kind="owner"]');
   const queryRow = graph.locator('[data-kind="request"]');
-  assert.equal(await conductor.locator('.work-run-model').evaluate(el => el.firstChild.textContent), '6-astra');
-  assert.match(await conductor.locator('.work-run-model').getAttribute('title'), /gpt-6-astra\n추론 수준: 높음/);
-  assert.equal(await conductor.locator('.work-session-head > .work-row-menu').count(), 0, 'Conductor rows show no conversation/execution/result buttons');
+  assert.equal(await owner.locator('.work-run-model').evaluate(el => el.firstChild.textContent), '6-astra');
+  assert.match(await owner.locator('.work-run-model').getAttribute('title'), /gpt-6-astra\n추론 수준: 높음/);
+  assert.equal(await owner.locator('.work-session-head > .work-row-menu').count(), 0, 'Owner rows show no conversation/execution/result buttons');
   assert.match(await queryRow.locator('.work-query-title').getAttribute('title'), /모델: gpt-6-astra\n추론 수준: 높음/);
   assert.equal(Math.round((await queryRow.boundingBox()).height), 22, 'A long query has exactly the same one-line height');
   assert.equal(await queryRow.locator('.work-query-title').evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap');
@@ -291,8 +291,8 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   await requestCell.locator('.work-cell-menu > button').click();
   await requestCell.getByRole('button', { name: '탐색자 · 1회차 · worker-b', exact: true }).click();
   assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(item => item.type === 'team.run.open').at(-1)), { type: 'team.run.open', agentId: 'worker-b', runId: 'attempt-2', document: 'request' });
-  assert.equal(await reportCell.locator('button').count(), 1, 'Only the performer with a report is listed; the conductor response is excluded');
-  assert.equal(await reportCell.textContent(), '보고 1', 'A conductor response cannot create a spurious +1 report');
+  assert.equal(await reportCell.locator('button').count(), 1, 'Only the performer with a report is listed; the owner response is excluded');
+  assert.equal(await reportCell.textContent(), '보고 1', 'An owner response cannot create a spurious +1 report');
   await reportCell.getByRole('button', { name: '보고 1', exact: true }).click();
   const reportModal = page.locator('dialog.work-report-view[open]');
   await page.screenshot({ path: path.join(artifactDirectory('unified-work'), 'report-click.png') });
@@ -328,7 +328,7 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   assert.equal(await reportModal.count(), 0, 'A late response cannot reopen the report');
   await page.setViewportSize({ width: 1400, height: 950 });
 
-  await conductor.focus(); await page.keyboard.press('ArrowLeft');
+  await owner.focus(); await page.keyboard.press('ArrowLeft');
   assert.equal(await graph.locator('[data-kind="request"]').count(), 0, 'Collapsing the parent hides its query children');
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowDown');
@@ -357,10 +357,10 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   for (const run of tasks.entries[0].tasks[0].runs) delete run.parentRunId;
   await emit(tasks);
   assert.equal(await queryRow.locator('.work-query-performers').textContent(), '직접 처리', 'The query uses its recorded direct mode when no performer is linked');
-  assert.deepEqual(await queryRow.locator('.work-query-doc').allTextContents(), ['-', '-'], 'Unlinked performers cannot fall back to conductor documents');
-  // They stay in their conductor's performer list, which records who the conductor called, never under the query.
+  assert.deepEqual(await queryRow.locator('.work-query-doc').allTextContents(), ['-', '-'], 'Unlinked performers cannot fall back to owner documents');
+  // They stay in their owner's performer list, which records who the owner called, never under the query.
   assert.deepEqual(await graph.locator('[role="treeitem"]').evaluateAll(rows => rows.map(row => row.dataset.kind)),
-    ['conductor', 'request', 'performer-group', 'performer', 'performer', 'performer']);
+    ['owner', 'request', 'performer-group', 'performer', 'performer', 'performer']);
   for (const run of tasks.entries[0].tasks[0].runs) run.parentRunId = 'main-run';
   await emit(tasks);
   // A performer link asks the host for that exact run; the host answers with a work selection.
@@ -380,7 +380,7 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   await page.getByRole('button', { name: '접기', exact: true }).click();
   await page.setViewportSize({ width: 1400, height: 950 });
   assert.equal(await queryRow.locator('[data-performer-link]').count(), 2, 'Both assigned performers stay inside the same query row');
-  // Performer rows exist only in their conductor's performer list; no roster or unlinked layer is rendered.
+  // Performer rows exist only in their owner's performer list; no roster or unlinked layer is rendered.
   assert.equal(await graph.locator('[data-kind="unlinked"]').count(), 0, 'No independent roster layer is rendered');
   const groupKey = await graph.locator('[data-kind="performer-group"]').getAttribute('data-tree-key');
   assert.deepEqual(await graph.locator('[data-kind="performer"], [data-kind="verification"]').evaluateAll(rows => [...new Set(rows.map(row => row.dataset.parentKey))]), [groupKey]);
@@ -397,7 +397,7 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   await page.getByRole('tab', { name: '실행', exact: true }).click();
   assert.ok(await page.evaluate(() => window.sentMessages.some(x => x.type === 'logs.read.request' && x.query?.agentId === 'worker-a' && x.query?.runId === 'attempt-0')), 'A historical selection still opens its exact run without adding overview rows');
   await openControls('worker-a');
-  assert.equal(await graph.locator('[role="treeitem"]').count(), 6, 'The conductor, its query, and its performer list with three performers');
+  assert.equal(await graph.locator('[role="treeitem"]').count(), 6, 'The owner, its query, and its performer list with three performers');
   const listGeometry = await graph.boundingBox(), rowGeometry = await queryRow.boundingBox(), detailGeometry = await page.locator('.work-detail').boundingBox();
   assert.ok(Math.abs(detailGeometry.width - listGeometry.width) < 2 && Math.abs(detailGeometry.y - rowGeometry.y - rowGeometry.height) < 2, 'Detail fills the list width immediately below the selected row');
   assert.equal(rowGeometry.height, 22, 'Wide work rows stay compact');
@@ -477,12 +477,12 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   assert.ok((await page.locator('.flow-observed').textContent()).includes('roster unavailable'));
   await emit({type:'control.flow.snapshot',chats:[{chatId:'direct-chat',title:'직접 요청',routes:[{messageId:'direct-message',producer:'host',revision:1,request:'직접 처리 요청',agentId:'main-direct',status:'completed'}],outputs:[{id:'direct-output',producer:'host',revision:1,runs:[{agentId:'main-direct',runId:'archived-run',messageIds:['direct-message'],request:'직접 처리 요청',status:'completed',final:true,text:'이전에 저장된 답변 원문'}]}]}]});
   assert.equal(await graph.locator('[data-kind="request"]').locator('.work-query-performers').textContent(), '배정된 수행자 없음', 'Missing mode metadata cannot invent a direct-mode assignment');
-  assert.deepEqual(await graph.locator('[data-kind="request"] .work-query-doc').allTextContents(), ['-', '-'], 'A direct conductor answer marks absent performer documents');
+  assert.deepEqual(await graph.locator('[data-kind="request"] .work-query-doc').allTextContents(), ['-', '-'], 'A direct owner answer marks absent performer documents');
   assert.equal(await graph.locator('[data-kind="request"]').getAttribute('data-status'), 'completed', 'A completed answer with no performer stays completed');
-  await graph.locator('[data-kind="conductor"]').locator('.work-session-name').click();
-  assert.equal(await page.locator('.work-detail:not([hidden])').count(), 0, 'Clicking a conductor row opens no inline session detail');
-  assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(x => x.type === 'worker.chat.open').at(-1)), { type: 'worker.chat.open', agentId: 'main-direct', runId: 'archived-run' }, 'Clicking a conductor row opens that session in its own tab');
-  assert.equal(await graph.locator('[data-kind="conductor"]').getAttribute('aria-expanded'), 'true', 'Opening the session leaves the query fold unchanged');
+  await graph.locator('[data-kind="owner"]').locator('.work-session-name').click();
+  assert.equal(await page.locator('.work-detail:not([hidden])').count(), 0, 'Clicking an owner row opens no inline session detail');
+  assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(x => x.type === 'worker.chat.open').at(-1)), { type: 'worker.chat.open', agentId: 'main-direct', runId: 'archived-run' }, 'Clicking an owner row opens that session in its own tab');
+  assert.equal(await graph.locator('[data-kind="owner"]').getAttribute('aria-expanded'), 'true', 'Opening the session leaves the query fold unchanged');
   await emit({ type: 'work.selection', agentId: 'main-direct', runId: 'archived-run', tab: 'result' });
   await page.getByRole('tab', { name: '결과', exact: true }).click();
   assert.equal(await page.getByRole('tab',{name:'제어',exact:true}).count(),0,'Direct requests do not expose an empty management tab');
@@ -496,16 +496,16 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   await emit({ type: 'requests.state', requests: [confirmation] });
   await graph.getByRole('button', { name: '확인 완료', exact: true }).click();
   assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(x => x.type === 'requests.acknowledge').at(-1)), { type: 'requests.acknowledge', chatId: 'direct-chat', messageId: 'direct-message' });
-  assert.equal(await graph.locator('[data-session-id="main-direct"][data-kind="conductor"]').count(), 1, 'Confirmation waits for the host observation');
+  assert.equal(await graph.locator('[data-session-id="main-direct"][data-kind="owner"]').count(), 1, 'Confirmation waits for the host observation');
   await emit({ type: 'requests.state', requests: [{ ...confirmation, stage: 'completed', next: 'none' }] });
-  assert.equal(await graph.locator('[data-session-id="main-direct"][data-kind="conductor"]').count(), 0, 'Confirmed history leaves the default tree');
+  assert.equal(await graph.locator('[data-session-id="main-direct"][data-kind="owner"]').count(), 0, 'Confirmed history leaves the default tree');
   assert.equal(await page.locator('.work-detail').isVisible(), false, 'Confirming the last result also closes its inspected detail');
   await page.getByLabel('작업 메뉴', { exact: true }).click();
   await page.getByLabel('확인한 기록 표시', { exact: true }).check();
-  assert.equal(await graph.locator('[data-session-id="main-direct"][data-kind="conductor"]').count(), 1, 'History remains available by explicit choice');
+  assert.equal(await graph.locator('[data-session-id="main-direct"][data-kind="owner"]').count(), 1, 'History remains available by explicit choice');
   await page.getByLabel('확인한 기록 표시', { exact: true }).uncheck();
   await page.getByLabel('작업 메뉴', { exact: true }).click();
-  const followupChat = { chatId: 'followup-chat', title: '후속 요청', sessionRole: 'conductor',
+  const followupChat = { chatId: 'followup-chat', title: '후속 요청', sessionRole: 'owner',
     routes: ['first', 'next'].map(messageId => ({ messageId, producer: 'host', revision: 1, request: '같은 내용의 요청', agentId: 'followup-main', status: 'completed' })),
     outputs: ['first', 'next'].map(messageId => ({ id: messageId, producer: 'host', revision: 1, runs: [{ agentId: 'followup-main', runId: 'main-' + messageId,
       messageIds: [messageId], request: '같은 내용의 요청', status: 'completed', final: true, text: '지휘자 응답',
@@ -523,7 +523,7 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   await graph.locator('[data-kind="query-group"] .work-fold').click();
   assert.equal(await followupRows.count(), 2);
   assert.deepEqual(await followupRows.locator('.work-query-title').allTextContents(), ['같은 내용의 요청', '같은 내용의 요청']);
-  assert.equal(await graph.locator('[data-kind="conductor"] .work-run-model').evaluate(el => el.firstChild.textContent), 'opus-5.5');
+  assert.equal(await graph.locator('[data-kind="owner"] .work-run-model').evaluate(el => el.firstChild.textContent), 'opus-5.5');
   assert.deepEqual(await followupRows.locator('.work-performer-name').allTextContents(), ['전문가', '탐색자'], 'Each query uses the profile of its own performer execution');
   await checkColumns(followupRows, 8);
   assert.deepEqual(await followupRows.locator('.work-run-model').allTextContents(), ['opus-5.5', '6-sol'], 'Each query uses the model of its own performer run');
@@ -573,19 +573,19 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   }, modelTheme);
   await emit({ type: 'project.tasks', entries: [], team: { status: 'ok', workers: [] } });
   const primary = 'main-d8e4d06a-0000-4000-8000-000000000000';
-  const manyChats = [{ chatId: 'shared-chat', title: '같은 세션 이름', sessionRole: 'conductor',
+  const manyChats = [{ chatId: 'shared-chat', title: '같은 세션 이름', sessionRole: 'owner',
     routes: ['one', 'two'].flatMap((owner, lane) => Array.from({ length: 250 }, (_, index) => ({
       messageId: owner + '-' + index, producer: 'host', revision: 1,
       request: owner + ' 질의 ' + index + ' 긴 원문 '.repeat(100), agentId: primary + (lane ? '-c1' : ''), status: 'completed' }))) }];
   await emit({ type: 'control.flow.snapshot', chats: manyChats });
-  assert.equal(await graph.locator('.work-session').count(), 12, 'The default shows the latest five queries below each conductor');
-  const manySessions = graph.locator('[data-kind="conductor"]');
+  assert.equal(await graph.locator('.work-session').count(), 12, 'The default shows the latest five queries below each owner');
+  const manySessions = graph.locator('[data-kind="owner"]');
   assert.deepEqual(await manySessions.locator('.work-run-model').allTextContents(), ['-', '-'], 'No recorded model uses a dash, never a routing or current setting');
   assert.deepEqual(await manySessions.locator('.work-session-name').allTextContents(), ['같은 세션 이름', '같은 세션 이름'], 'Session names omit internal identifiers');
-  assert.deepEqual(await manySessions.evaluateAll(rows => rows.map(row => row.dataset.sessionId)), [primary, primary + '-c1'], 'The same chat keeps a separate branch for each actual conductor session');
+  assert.deepEqual(await manySessions.evaluateAll(rows => rows.map(row => row.dataset.sessionId)), [primary, primary + '-c1'], 'The same chat keeps a separate branch for each actual owner session');
   assert.ok((await manySessions.last().locator('.work-session-name').getAttribute('title')).includes(primary + '-c1'), 'The exact session identity remains available in the tooltip');
   const manyQueries = graph.locator('[data-kind="request"]');
-  assert.deepEqual(await manyQueries.evaluateAll(rows => rows.map(row => row._item.messageId)), ['one-245', 'one-246', 'one-247', 'one-248', 'one-249', 'two-245', 'two-246', 'two-247', 'two-248', 'two-249'], 'The most recent query is the bottom child of each conductor');
+  assert.deepEqual(await manyQueries.evaluateAll(rows => rows.map(row => row._item.messageId)), ['one-245', 'one-246', 'one-247', 'one-248', 'one-249', 'two-245', 'two-246', 'two-247', 'two-248', 'two-249'], 'The most recent query is the bottom child of each owner');
   await page.getByLabel('세션당 질의 수', { exact: true }).fill('10');
   assert.equal(await manyQueries.count(), 20);
   assert.equal(await page.evaluate(() => window.saved.flowPerSession), 10, 'The selected count is persisted');
@@ -593,9 +593,9 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   assert.equal(await manyQueries.count(), 500, 'Changing the display limit exposes the retained query history');
   assert.ok(await manyQueries.evaluateAll(rows => rows.every(row => Math.round(row.getBoundingClientRect().height) === 22)), 'Even expanded long queries cannot grow their row height');
   await manyQueries.last().locator('.work-query-title').click();
-  assert.ok(await page.evaluate(() => window.sentMessages.some(item => item.type === 'requests.reveal' && item.chatId === 'shared-chat' && item.messageId === 'two-249')), 'An expanded assignment reveals that conductor’s exact original query');
+  assert.ok(await page.evaluate(() => window.sentMessages.some(item => item.type === 'requests.reveal' && item.chatId === 'shared-chat' && item.messageId === 'two-249')), 'An expanded assignment reveals that owner’s exact original query');
   await page.getByLabel('세션당 질의 수', { exact: true }).fill('5');
-  await page.screenshot({path:path.join(artifactDirectory('unified-work'),'individual-conductor-sessions.png')});
+  await page.screenshot({path:path.join(artifactDirectory('unified-work'),'individual-owner-sessions.png')});
   // A real VS Code webview resource worker resolves the caller by its document URL's id.
   // Exercise the identified-document path too; srcdoc's successful local loads masked host 404s.
   const centerHtml = await (await page.request.get(new URL('/center?lang=ko&view=flow', page.url()).href)).text();
@@ -723,12 +723,12 @@ async function checkSessionModels(page) {
     { id: 'known', runs: [{ agentId, runId: 'run-20261025T080000000000Z-known', messageIds: ['known'], request: '모델이 기록된 질의', model: 'gpt-6-astra', reasoningEffort: 'high', status: 'completed', final: true }] },
     { id: 'unknown', runs: [{ agentId, runId: 'run-20261025T081000000000Z-unknown', messageIds: ['unknown'], request: '모델 정보 없는 후속 실행', status: 'completed', final: true }] }
   ];
-  const chat = { chatId: 'model-chat', title: '담당자', sessionRole: 'soloist', sessionLabels: { [agentId]: '화면 담당' }, routes: [], outputs };
+  const chat = { chatId: 'model-chat', title: '담당자', sessionRole: 'owner', sessionLabels: { [agentId]: '화면 담당' }, routes: [], outputs };
   const snapshot = () => emit({ type: 'control.flow.snapshot', chats: [chat] });
   await emit({ type: 'control.center.project', view: 'flow' });
   await emit({ type: 'project.tasks', entries: [], modelAliases: { 'gpt-6-astra': '6-astra', 'claude-opus-5-5': 'opus-5.5' } });
   await snapshot();
-  const row = page.locator('[data-kind="conductor"]');
+  const row = page.locator('[data-kind="owner"]');
   const model = row.locator('.work-run-model');
   assert.equal(await model.evaluate(el => el.firstChild.textContent), '6-astra', 'A later execution without metadata keeps the session model visible');
   assert.match(await model.getAttribute('title'), /gpt-6-astra\n추론 수준: 높음/);
@@ -758,7 +758,7 @@ async function checkWorkQueueBar(page) {
   await page.goto(new URL('/center?lang=ko&view=flow', page.url()).href);
   const emit = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
   await emit({ type: 'control.center.project', view: 'flow' });
-  const chats = [{ chatId: 'queue-chat', title: '대기 질문', sessionRole: 'soloist', sessionNumbers: { 'owner-a': 'A01' }, routes: [
+  const chats = [{ chatId: 'queue-chat', title: '대기 질문', sessionRole: 'owner', sessionNumbers: { 'owner-a': 'A01' }, routes: [
     { messageId: 'first', producer: 'host', revision: 1, request: '첫 번째 대기 질문', status: 'queued' },
     { messageId: 'second', producer: 'host', revision: 1, request: '긴 대기 질문 '.repeat(40), status: 'completed', agentId: 'owner-a' }
   ] }];
@@ -836,13 +836,13 @@ async function checkSessionDisplaySync(page) {
   const base = new URL(page.url());
   const emit = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
   const sessions = Array.from({ length: 17 }, (_, i) => ({ agentId: 'sync-owner-' + (i + 1), number: 'A' + String(i + 1).padStart(2, '0') }));
-  const chats = ownerChats([{ chatId: 'sync-chat', title: '담당자', sessionRole: 'conductor',
+  const chats = ownerChats([{ chatId: 'sync-chat', title: '담당자', sessionRole: 'owner',
     sessionNumbers: Object.fromEntries(sessions.map(s => [s.agentId, s.number])), routes: [] }]);
   await page.setViewportSize({ width: 1000, height: 700 });
   await page.goto(new URL('/center?lang=ko&view=flow', base).href);
   await emit({ type: 'control.center.project', view: 'flow' });
   await emit({ type: 'control.flow.snapshot', chats });
-  const ids = () => page.locator('.flow-graph [data-kind="conductor"]').evaluateAll(rows => rows.map(row => JSON.parse(JSON.parse(row.dataset.treeKey)[1])[1]));
+  const ids = () => page.locator('.flow-graph [data-kind="owner"]').evaluateAll(rows => rows.map(row => JSON.parse(JSON.parse(row.dataset.treeKey)[1])[1]));
   assert.deepEqual(await ids(), sessions.slice(0, 5).map(s => s.agentId), 'Owners without loaded queries are listed up to the owner count (5 by default)');
   // The owner count is the window's own filter; it asks the host for nothing.
   await page.getByRole('spinbutton', { name: '담당자 세션 수', exact: true }).fill('17');

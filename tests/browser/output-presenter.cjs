@@ -159,7 +159,7 @@ async function checkMessageFlow(page) {
   await emit({ type: 'control.flow.snapshot', chats });
   await emit({ type: 'control.flow.selection', chatId: 'chat', messageId: 'flow-message' });
   assert.equal(await board.isVisible(), true);
-  assert.equal(await board.locator('.flow-message, .flow-records').count(), 0, 'The conductor tab has no appended processing records');
+  assert.equal(await board.locator('.flow-message, .flow-records').count(), 0, 'The owner tab has no appended processing records');
   assert.equal(await board.locator('.flow-node[data-kind="request"]').count(), 1, 'External selection isolates the recorded request path');
   assert.match(await board.locator('.flow-node-detail dl').innerText(), /main-input-queue/);
   assert.equal(await board.locator('script').count(), 0);
@@ -194,12 +194,12 @@ async function checkMessageFlow(page) {
   await emit({ type: 'control.flow.snapshot', chats: [{ chatId: 'chat', title: '복원', routes: [{ ...route, status: 'running', restored: true }],
     outputs: [{ ...output, restored: true }] }] });
   await openControlView(page, 'flow');
-  assert.equal(await board.locator('.flow-node[data-kind="conductor"]').getAttribute('data-status'), 'unknown');
+  assert.equal(await board.locator('.flow-node[data-kind="owner"]').getAttribute('data-status'), 'unknown');
   assert.equal(await board.locator('.flow-node[data-kind="request"]').getAttribute('data-status'), 'unknown');
   await emit({ type: 'control.flow.snapshot', chats: [{ chatId: 'chat', title: '복원', routes: [route], outputs: [output] }] });
-  assert.equal(await board.locator('.flow-node[data-kind="conductor"]').getAttribute('data-status'), 'running');
+  assert.equal(await board.locator('.flow-node[data-kind="owner"]').getAttribute('data-status'), 'running');
   assert.equal(await board.locator('.flow-node[data-kind="request"]').getAttribute('data-status'), 'running');
-  await emit({ type: 'requests.state', requests: [{ id: JSON.stringify(['message', 'chat', 'flow-message']), stage: 'running', next: 'conductor', reason: 'conductor-running' }] });
+  await emit({ type: 'requests.state', requests: [{ id: JSON.stringify(['message', 'chat', 'flow-message']), stage: 'running', next: 'owner', reason: 'owner-running' }] });
   const liveChats = [{ chatId: 'chat', title: '현재 활동', routes: [route], outputs: [{ ...output, revision: 2,
     runs: [{ ...run, commentary: '레이아웃을 확인하고 있습니다.', activity: { id: 'read', phase: 'started', text: 'timeline.css 읽는 중 <script>bad()</script>' } }] }] }];
   await emit({ type: 'control.flow.snapshot', chats: liveChats });
@@ -440,20 +440,20 @@ async function checkDirectSessionOutput(page) {
   assert.equal(await page.locator('[data-id="legacy-output"] .output-request').count(), 0, 'restoring direct output adds no task heading');
   assert.equal(await page.locator('[data-id="direct-output"]').innerText(), '도구 실행 결과를 확인했습니다.');
 
-  // Conductor mode: a single answer under its message repeats neither "요청 1 · 실행 중" nor the request text.
+  // Orchestrate route: a single answer under its message repeats neither "요청 1 · 실행 중" nor the request text.
   const hire = '도메인별로 수행자 고용 해보셈';
-  const conducted = { ...run, runId: 'conductor-run', taskMode: 'orchestrate', request: hire, messageIds: ['conductor-message'] };
-  await emit({ type: 'chat.started', id: 'conductor-message', text: hire, attachments: [], submission: { taskMode: 'orchestrate', runId: conducted.runId } });
-  const conductor = value => emit({ type: 'chat.output', output: { id: 'conductor-output', producer: 'conductor-host', revision: ++revision, runs: [value] } });
-  await conductor(conducted);
-  const answer = page.locator('[data-id="conductor-output"]');
-  assert.equal(await answer.isVisible(), false, 'an empty conductor answer has no visible request placeholder');
-  await conductor({ ...conducted, commentary: '기존 도메인마다 수행자 한 명씩 준비하는 범위로 진행하겠습니다.' });
+  const conducted = { ...run, runId: 'owner-run', taskMode: 'orchestrate', request: hire, messageIds: ['owner-message'] };
+  await emit({ type: 'chat.started', id: 'owner-message', text: hire, attachments: [], submission: { taskMode: 'orchestrate', runId: conducted.runId } });
+  const owner = value => emit({ type: 'chat.output', output: { id: 'owner-output', producer: 'owner-host', revision: ++revision, runs: [value] } });
+  await owner(conducted);
+  const answer = page.locator('[data-id="owner-output"]');
+  assert.equal(await answer.isVisible(), false, 'an empty owner answer has no visible request placeholder');
+  await owner({ ...conducted, commentary: '기존 도메인마다 수행자 한 명씩 준비하는 범위로 진행하겠습니다.' });
   assert.equal(await answer.locator('.output-request, .output-request-title, .output-session-status').count(), 0);
   assert.equal(await answer.innerText(), '기존 도메인마다 수행자 한 명씩 준비하는 범위로 진행하겠습니다.');
-  await shot('conductor-running.png');
-  await conductor({ ...conducted, status: 'failed', final: true, text: '' });
-  assert.equal(await answer.locator('.output-session-status').isVisible(), true, 'a failed conductor answer keeps its status');
+  await shot('owner-running.png');
+  await owner({ ...conducted, status: 'failed', final: true, text: '' });
+  assert.equal(await answer.locator('.output-session-status').isVisible(), true, 'a failed owner answer keeps its status');
 }
 
 async function checkHistoricalEmptySessions(page) {
@@ -466,7 +466,7 @@ async function checkHistoricalEmptySessions(page) {
   const chats = Array.from({ length: 30 }, (_, i) => ({ chatId: 'internal-chat-' + i, title: '지휘자', routes: [],
     outputs: [{ id: 'internal-output-' + i, producer: 'old', revision: 1, runs: [{ agentId: 'main-internal-' + i,
       runId: 'internal-run-' + i, request: '', messageIds: [], status: 'running', text: '', final: false, conflicts: [] }] }] }));
-  const own = id => ({ chatId: 'chat-' + id, title: '담당자', sessionRole: 'soloist', agentId: 'main-' + id,
+  const own = id => ({ chatId: 'chat-' + id, title: '담당자', sessionRole: 'owner', agentId: 'main-' + id,
     routes: [{ messageId: id, agentId: 'main-' + id, status: 'completed', request: '원문 질문 ' + id }],
     outputs: [{ id: 'output-' + id, producer: 'host', revision: 1, editor: { status: 'running' }, delivery: 'pending',
       synthesis: { status: 'ready', text: 'Changed answer' }, runs: [{ agentId: 'main-' + id, runId: 'run-' + id,
@@ -474,7 +474,7 @@ async function checkHistoricalEmptySessions(page) {
   chats.push(own('a'), own('b'), own('c'));
   await emit({ type: 'control.flow.snapshot', chats });
   await emit({ type: 'project.tasks', entries: [], team: { status: 'ok', workers: [] } });
-  const rows = page.locator('.flow-graph .work-session[data-kind="conductor"]');
+  const rows = page.locator('.flow-graph .work-session[data-kind="owner"]');
   // Internal records never create rows; each owner chat with a user query is one owner row.
   assert.equal(await rows.count(), 3, 'Only owner sessions with a user query appear; internal records do not create waiting rows');
   assert.equal(await page.locator('.flow-graph [data-session-id^="main-internal-"]').count(), 0);
@@ -482,8 +482,8 @@ async function checkHistoricalEmptySessions(page) {
   // Every session remains distinct even though their saved names match.
   assert.equal(new Set(titles).size, 3);
   const recorded = await page.evaluate(chats => {
-    const model = window.AgentFactoryConductorFlowModel({ chats });
-    return { sessions: model.nodes.filter(item => item.kind === 'conductor').length,
+    const model = window.AgentFactoryOwnerFlowModel({ chats });
+    return { sessions: model.nodes.filter(item => item.kind === 'owner').length,
       source: model.nodes.find(item => item.kind === 'output' && item.runId === 'run-a')?.resultText };
   }, chats);
   assert.equal(recorded.sessions, 33, 'All historical records remain available in the underlying projection');

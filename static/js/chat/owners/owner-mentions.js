@@ -1,7 +1,8 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
-// Owner mentions (사용자님 2026-12-20, messages 480306c6 and e613610a, answer "3"): typing "@" at the start of a word lists
-// the project's other owner chats by name; choosing one replaces only that "@query" with "@이름 ". A message that mentions
-// exactly one owner goes to that owner (`owner.mention`, the plugin's `messages.py mention`) and shows in both chats.
+// Owner mentions (사용자님 2026-12-20, messages 480306c6 and e613610a; by number since 2026-12-22): typing "@" at the start
+// of a word lists the project's other open owners by their number (S003) and first question; choosing one replaces only
+// that "@query" with "@S003 ". A message that mentions exactly one number goes to that owner (`owner.mention`, the
+// plugin's `messages.py mention`) and shows in both chats; the host refuses an unknown or closed number.
 // The text stays as written, and mentions show in their own colour like keywords. Files are referenced only by the
 // attach button and drag-and-drop, never by "@".
 globalThis.AgentFactoryChat.ownerMentions = function (host) {
@@ -11,17 +12,18 @@ globalThis.AgentFactoryChat.ownerMentions = function (host) {
   let open = false, query = "", trigger = null, active = 0, owners = [], requested = false;
   const TRIGGER = /(^|\s)@([^\s@]*)$/u;
 
+  /** A mention: "@S003" at the start of a word, in either case; a Korean particle may follow it ("@S003에게"). */
+  const MENTION = /(^|\s)@(S\d+)(?![a-z0-9_-])/giu;
+
   const known = () => enabled() ? owners : [];
-  /** Longest names first, so "@디버그 센터" is not read as "@디버그". */
-  const byLength = () => known().slice().sort((a, b) => b.name.length - a.name.length);
   function matches() {
     const wanted = query.toLocaleLowerCase();
-    return known().filter(owner => owner.name.toLocaleLowerCase().includes(wanted) || owner.agentId.toLocaleLowerCase().includes(wanted));
+    return known().filter(owner => owner.number.toLowerCase().includes(wanted) || owner.question.toLocaleLowerCase().includes(wanted));
   }
-  /** The host's list of the other owner chats (`owners.list`). */
+  /** The host's list of the other open owners (`owners.list`). */
   function receive(list) {
-    owners = Array.isArray(list) ? list.filter(item => item && typeof item.agentId === "string" && item.agentId && typeof item.name === "string" && item.name.trim())
-      .map(item => ({ agentId: item.agentId, name: item.name.trim() })) : [];
+    owners = Array.isArray(list) ? list.filter(item => item && /^S\d+$/.test(item.number))
+      .map(item => ({ number: item.number, question: typeof item.question === "string" ? item.question.trim() : "" })) : [];
     if (open) render();
     paint();
   }
@@ -60,7 +62,7 @@ globalThis.AgentFactoryChat.ownerMentions = function (host) {
     if (!span || prompt.value.slice(span.start, span.end) !== "@" + query) { close(); return; }
     prompt.focus();
     prompt.setSelectionRange(span.start, span.end);
-    const text = "@" + owner.name + " ";
+    const text = "@" + owner.number + " ";
     if (!document.execCommand("insertText", false, text)) {
       prompt.setRangeText(text, span.start, span.end, "end");
       prompt.dispatchEvent(new Event("input", { bubbles: true }));
@@ -84,13 +86,13 @@ globalThis.AgentFactoryChat.ownerMentions = function (host) {
     active = Math.min(active, Math.max(0, list.length - 1));
     list.forEach((owner, index) => {
       const row = el("li", undefined, "prompt-shortcut-option session-mention-option");
-      row.id = "owner-mention-" + owner.agentId;
+      row.id = "owner-mention-" + owner.number;
       row.setAttribute("role", "option");
       row.setAttribute("aria-selected", String(index === active));
       const choose = el("span", undefined, "prompt-shortcut-choose");
       const title = el("span", undefined, "prompt-shortcut-title");
-      title.append(el("strong", "@" + owner.name));
-      choose.append(title, el("span", owner.agentId, "prompt-shortcut-preview"));
+      title.append(el("strong", "@" + owner.number));
+      choose.append(title, el("span", owner.question, "prompt-shortcut-preview"));
       row.append(choose);
       row.addEventListener("mousedown", event => event.preventDefault());
       row.addEventListener("click", () => insert(owner));
@@ -98,7 +100,7 @@ globalThis.AgentFactoryChat.ownerMentions = function (host) {
     });
     menu.append(heading, listbox);
     const selected = list[active];
-    if (selected) prompt.setAttribute("aria-activedescendant", "owner-mention-" + selected.agentId);
+    if (selected) prompt.setAttribute("aria-activedescendant", "owner-mention-" + selected.number);
     else prompt.removeAttribute("aria-activedescendant");
     menu.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
   }
@@ -111,23 +113,14 @@ globalThis.AgentFactoryChat.ownerMentions = function (host) {
     if ((event.key === "Enter" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) || (event.key === "Tab" && !event.shiftKey)) { insert(list[active]); return true; }
     return false;
   }
-  /** Each "@이름" of a known owner in the text: its start, end and owner, in the order written. */
-  function tokens(text) {
-    const value = String(text || ""), found = [], names = byLength();
-    for (let index = value.indexOf("@"); index >= 0; index = value.indexOf("@", index + 1)) {
-      if (index > 0 && !/\s/u.test(value[index - 1])) continue;
-      const owner = names.find(item => value.startsWith(item.name, index + 1) && (index + 1 + item.name.length === value.length || /[\s.,!?:;)]/u.test(value[index + 1 + item.name.length])));
-      if (owner) found.push({ start: index, end: index + 1 + owner.name.length, owner });
-    }
-    return found;
-  }
-  /** The owners the text mentions, each once, in the order written. */
-  function targets(text) {
-    const found = new Map();
-    for (const token of tokens(text)) if (!found.has(token.owner.agentId)) found.set(token.owner.agentId, token.owner);
-    return [...found.values()];
-  }
-  /** Appends the text to the node with each mention of a known owner in its own span. */
+  /** Each "@S003" in the text: its start, its end and the number, in the order written. */
+  const tokens = text => [...String(text || "").matchAll(MENTION)].map(match => {
+    const start = match.index + match[1].length;
+    return { start, end: start + 1 + match[2].length, number: match[2].toUpperCase() };
+  });
+  /** The numbers the text mentions, each once, in the order written. */
+  const targets = text => [...new Set(tokens(text).map(token => token.number))];
+  /** Appends the text to the node with each mention in its own span. */
   function appendHighlighted(node, text) {
     let last = 0;
     for (const token of tokens(text)) {

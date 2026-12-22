@@ -31,8 +31,8 @@ function deleteRefusal(error: unknown): string {
 const DRAG_MIME = "application/vnd.code.tree.agentfactory.agents";
 /** How often the "N minutes ago" lines are shown again while the view is visible (no runtime read). */
 const CLOCK_INTERVAL = 60_000;
-/** Each kind of chat's icon: an owner (담당자) chat, and a former conductor chat kept as read-only history. */
-const KIND_ICONS = { formerConductor: "history", owner: "comment-discussion" } as const;
+/** Each kind of chat's icon: an owner (담당자) chat, and an archived chat kept as read-only history. */
+const KIND_ICONS = { archived: "history", owner: "comment-discussion" } as const;
 
 export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeDragAndDropController<Node>, vscode.Disposable {
   public readonly dragMimeTypes = [DRAG_MIME];
@@ -245,7 +245,7 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
     }
     const { state, running, waiting } = node.agent;
     const title = sidebarTitle(node.agent);
-    const formerConductor = this.panels.isFormerConductorChat(state);
+    const archived = this.panels.isArchivedChat(state);
     const item = new vscode.TreeItem(title, vscode.TreeItemCollapsibleState.None);
     item.id = `agent:${state.panelId}`;
     item.contextValue = "agentFactoryAgent";
@@ -254,7 +254,7 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
     // State shows on the icon only: a spinner while working, a question mark in the theme's warning colour while waiting.
     item.iconPath = waiting ? new vscode.ThemeIcon("question", new vscode.ThemeColor("notificationsWarningIcon.foreground"))
       : running ? new vscode.ThemeIcon("loading~spin")
-      : new vscode.ThemeIcon(KIND_ICONS[formerConductor ? "formerConductor" : "owner"]);
+      : new vscode.ThemeIcon(KIND_ICONS[archived ? "archived" : "owner"]);
     item.command = { command: "agentFactory.sidebar.open", title: localize("ui.open.agent"), arguments: [node] };
     return item;
   }

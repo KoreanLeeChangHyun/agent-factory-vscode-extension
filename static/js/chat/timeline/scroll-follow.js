@@ -11,7 +11,7 @@ globalThis.AgentFactoryChat.scrollFollow = function (host) {
   let timelineViewportHeight;
   let timelineScrollTop = 0;
   let timelineScrollHeight = 0;
-  // A former conductor chat, read as history, leaves the transcript's position to the reader and the browser's own scroll
+  // An archived chat, read as history, leaves the transcript's position to the reader and the browser's own scroll
   // anchoring (Human 2026-11-15): no following and no anchor correction. Only the reader's own actions move it there.
   function readerOwnsScroll() { return state.role === "main" && state.readOnly === true; }
   function followingLatest() { return state.autoScroll && host.followLatest && !readerOwnsScroll(); }
@@ -85,7 +85,7 @@ globalThis.AgentFactoryChat.scrollFollow = function (host) {
   let unseenMessages = 0;
   // Re-rendering moves existing entries; only an entry never seen before counts as new.
   const seenMessages = new WeakSet();
-  // A streamed or changed message is re-rendered as a new element; the conductor count goes by message id.
+  // A streamed or changed message is re-rendered as a new element; the unseen count goes by message id.
   const seenMessageIds = new Set();
   function countNewMessages(value) {
     if (!value) for (const node of timeline.querySelectorAll(":scope > .message")) { seenMessages.add(node); if (node.dataset.id) seenMessageIds.add(node.dataset.id); }
@@ -100,7 +100,7 @@ globalThis.AgentFactoryChat.scrollFollow = function (host) {
     cancelAnimationFrame(host.autoScrollFrame);
     host.followLatest = false;
     updateAutoScrollControl();
-    // Count only what arrives after the reader starts reading upward. Without following (the conductor chat), messages
+    // Count only what arrives after the reader starts reading upward. Without following (an archived chat), messages
     // already counted below the reader are still unread.
     if (!readerOwnsScroll()) countNewMessages(0);
   }
@@ -131,7 +131,7 @@ globalThis.AgentFactoryChat.scrollFollow = function (host) {
   }
   let jumpToBottomFrame;
   function updateAutoScrollControl() {
-    // The conductor chat has no automatic scrolling to switch, so its toggle is not shown; its transcript uses browser anchoring.
+    // An archived chat has no automatic scrolling to switch, so its toggle is not shown; its transcript uses browser anchoring.
     const readerOwned = readerOwnsScroll();
     if (autoScrollButton.hidden !== readerOwned) autoScrollButton.hidden = readerOwned;
     if (timeline.classList.contains("reader-scroll") !== readerOwned) timeline.classList.toggle("reader-scroll", readerOwned);
@@ -158,7 +158,7 @@ globalThis.AgentFactoryChat.scrollFollow = function (host) {
   function start() {
     new MutationObserver(function (records) {
       // Entries that arrive while the timeline still follows the latest one are read in place, not unseen.
-      // Without following (the conductor chat), entries placed below the visible area are unseen even when the reader was at
+      // Without following (an archived chat), entries placed below the visible area are unseen even when the reader was at
       // the bottom.
       if (readerOwnsScroll()) {
         const bottom = timeline.getBoundingClientRect().bottom;

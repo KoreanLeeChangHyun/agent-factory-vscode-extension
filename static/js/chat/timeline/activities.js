@@ -159,7 +159,7 @@ globalThis.AgentFactoryChat.activities = function (host) {
     const verificationLabel = task => {
       const verification = task?.verification?.card?.verification;
       if (verification && task.work?.runId && verification.verifiedWorkRunId === task.work.runId) {
-        return t("maestro.verification" + (verification.decision === "pass" ? "Pass" : "Fail"));
+        return t("helperBoard.verification" + (verification.decision === "pass" ? "Pass" : "Fail"));
       }
       return info.humanSkip && task?.verification?.status !== "completed" ? t("card.skipped") :
         ["work", "plan-work", "plan"].includes(view.taskMode) ? t("card.notRequested") : t("card.verificationUnknown");
@@ -178,8 +178,8 @@ globalThis.AgentFactoryChat.activities = function (host) {
       row(summary, "card.verification", verificationLabel(selected));
     }
     const checksReceipt = selected?.work?.card?.receipt || (!selected ? evidence?.receipt : undefined);
-    row(summary, "card.checks", checksReceipt?.checksRun === true ? t("maestro.checksPerformed") :
-      checksReceipt?.checksRun === false ? t("maestro.checksNotRun") : t("card.unrecorded"));
+    row(summary, "card.checks", checksReceipt?.checksRun === true ? t("helperBoard.checksPerformed") :
+      checksReceipt?.checksRun === false ? t("helperBoard.checksNotRun") : t("card.unrecorded"));
     const date = value => Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString(uiLocale()) : undefined;
     const phaseKey = "card.phase." + info.phase;
     if (info.phase && t(phaseKey) !== phaseKey) row(summary, "card.stage", t(phaseKey));
@@ -227,7 +227,7 @@ globalThis.AgentFactoryChat.activities = function (host) {
     if (!tasks.length && evidence?.result) markdownRow(metadata, "card.result", evidence.result.summary || t("card.result." + evidence.result.availability));
     if (!tasks.length && evidence?.receipt?.changedPaths?.length) row(metadata, "card.files", evidence.receipt.changedPaths.join("\n"));
     detail.append(metadata);
-    // The work request and work report are documents of the conductor–performer exchange: an opened task shows each as a
+    // The work request and work report are documents of the owner–helper exchange: an opened task shows each as a
     // card of its own (Human request 2026-10-18, message 6c7de5cf); the card never folds inside this one fold.
     const documents = globalThis.AgentFactoryWorkDocuments;
     const render = markdown => { const body = element("div", undefined, "work-doc-markdown"); host.chatMarkdown.renderAssistantMarkdown(body, markdown); return body; };
@@ -243,7 +243,7 @@ globalThis.AgentFactoryChat.activities = function (host) {
         const body = [];
         if (result?.summary) body.push(render(result.summary));
         else if (result) body.push(element("p", t("card.result." + result.availability)));
-        const checks = receipt ? [receipt.checksRun === true ? t("maestro.checksPerformed") : receipt.checksRun === false ? t("maestro.checksNotRun") : "", receipt.checks].filter(Boolean).join(" · ") : "";
+        const checks = receipt ? [receipt.checksRun === true ? t("helperBoard.checksPerformed") : receipt.checksRun === false ? t("helperBoard.checksNotRun") : "", receipt.checks].filter(Boolean).join(" · ") : "";
         body.push(documents.facts([[t("card.checks"), checks], [t("card.files"), receipt?.changedPaths?.length ? receipt.changedPaths.join("\n") : receipt ? t("card.noFiles") : ""]]));
         cards.append(documents.card({ kind: "report", status: statusLabel(work?.status), meta: [performer(work)],
           onOpen: result?.availability === "recorded" ? open("result") : undefined, body }));
@@ -269,9 +269,9 @@ globalThis.AgentFactoryChat.activities = function (host) {
           run.card.result.summary || t("card.result." + run.card.result.availability));
       }
       const receipt = task.work?.card?.receipt;
-      if (receipt && !shown) row(facts, "card.checks", [receipt.checksRun === true ? t("maestro.checksPerformed") : receipt.checksRun === false ? t("maestro.checksNotRun") : "", receipt.checks].filter(Boolean).join(" · "));
+      if (receipt && !shown) row(facts, "card.checks", [receipt.checksRun === true ? t("helperBoard.checksPerformed") : receipt.checksRun === false ? t("helperBoard.checksNotRun") : "", receipt.checks].filter(Boolean).join(" · "));
       if (receipt?.changedPaths?.length && !shown) row(facts, "card.files", receipt.changedPaths.join("\n"));
-      if (verified) for (const finding of verification.findings || []) row(facts, "maestro.finding", [finding.path, finding.problem, finding.evidence, finding.correction].filter(Boolean).join("\n"));
+      if (verified) for (const finding of verification.findings || []) row(facts, "helperBoard.finding", [finding.path, finding.problem, finding.evidence, finding.correction].filter(Boolean).join("\n"));
       section.append(facts);
       const actions = element("div", undefined, "managed-agent-links");
       const action = (label, send) => {
@@ -292,9 +292,9 @@ globalThis.AgentFactoryChat.activities = function (host) {
       if (info.workflowId && task.id) action(t("card.records"), () => vscode.postMessage({ type: "project.task.open", workflowId: info.workflowId, taskId: task.id, target: "records" }));
       section.append(actions); detail.append(section);
     }
-    // No runtime field certifies a separate conductor assessment; do not manufacture one.
+    // No runtime field certifies a separate owner assessment; do not manufacture one.
     const verdict = element("dl", undefined, "managed-agent-facts");
-    row(verdict, "card.conductor", t("card.unrecorded"));
+    row(verdict, "card.owner", t("card.unrecorded"));
     detail.append(verdict); container.append(detail);
   }
 
@@ -346,7 +346,7 @@ globalThis.AgentFactoryChat.activities = function (host) {
     const rows = globalThis.agentFactoryActivityRows, phases = globalThis.AgentFactoryRunStatus.eventPhases;
     if (!Array.isArray(recent) || !rows?.headline) return undefined;
     const marks = { started: running ? "working" : "stopped", completed: "done", failed: "failed" };
-    const labels = { working: "conductorFlow.status.running", stopped: "conductorFlow.status.unknown", done: "conductorFlow.status.completed", failed: "conductorFlow.status.failed" };
+    const labels = { working: "ownerFlow.status.running", stopped: "ownerFlow.status.unknown", done: "ownerFlow.status.completed", failed: "ownerFlow.status.failed" };
     const list = element("ol", undefined, "helper-steps");
     list.setAttribute("aria-label", t("helper.steps"));
     for (const step of recent) {

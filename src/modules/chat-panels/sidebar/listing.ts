@@ -20,7 +20,7 @@ function chatSummary(agentId: string, summaries: Summaries, internal: (agentId: 
     summary.agentId.startsWith(agentId + "-c"));
   if (!own || !members.length) return own;
   const latest = [own.lastActivity, ...members.map(member => member.lastActivity)].filter((value): value is string => Boolean(value)).sort().at(-1);
-  // A former conductor chat's own session ran nothing; its internal sessions' runs keep it listed (conductor removed 2026-12-20).
+  // An archived chat's own session ran nothing; its internal sessions' runs keep it listed.
   return { ...own, runCount: own.runCount + members.reduce((total, member) => total + member.runCount, 0),
     active: own.active || members.some(member => member.active), waiting: own.waiting || members.some(member => member.waiting),
     workingHelpers: own.workingHelpers + members.reduce((total, member) => total + member.workingHelpers, 0), ...(latest ? { lastActivity: latest } : {}) };

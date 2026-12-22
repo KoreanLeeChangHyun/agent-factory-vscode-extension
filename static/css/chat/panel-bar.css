@@ -1,0 +1,15 @@
+/* A queue entry an earlier version left in a saved chat timeline: read-only. */
+.former-entry-label { margin-bottom: 2px; color: var(--af-muted); font-size: 11px; overflow-wrap: anywhere; }
+.former-entry[data-kind="status"] .former-entry-body { color: var(--af-muted); }
+/* The screens and settings row above a Main chat's conversation; a hidden row takes no grid track. */
+.chat-shell:has(> .panel-bar:not([hidden])) { grid-template-rows: auto minmax(0, 1fr) auto 22px; }
+.panel-bar { container-type: inline-size; display: flex; align-items: center; gap: 4px; min-width: 0; height: 33px; padding: 0 8px; border-bottom: 1px solid var(--af-border); }
+.panel-bar[hidden] { display: none; }
+.panel-bar-links { display: flex; align-items: center; gap: 2px; flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.panel-bar-link, .panel-bar-settings { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; height: 26px; padding: 0 7px; font: inherit; font-size: 12px; color: var(--af-foreground); background: transparent; border: 0; border-radius: var(--af-control-radius); cursor: pointer; white-space: nowrap; }
+.panel-bar-settings { margin-inline-start: auto; width: 26px; padding: 0; justify-content: center; }
+.panel-bar-link:hover, .panel-bar-settings:hover { background: var(--af-hover-background); }
+.panel-bar-link:focus-visible, .panel-bar-settings:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.panel-bar svg { flex: 0 0 16px; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+/* Narrow chats keep every entry as an icon; the title and accessible name still carry the screen name. */
+@container (max-width: 500px) { .panel-bar-link > span { display: none; } .panel-bar-link { padding: 0 5px; } }

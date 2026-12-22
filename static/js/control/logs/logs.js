@@ -7,12 +7,12 @@
     let query = { ...(saved || {}), offset: 0 }, signature = "";
     const node = (tag, text, className) => { const element = document.createElement(tag); if (text !== undefined) element.textContent = text; if (className) element.className = className; return element; };
     const toolbar = node("div", undefined, "logs-toolbar");
-    // People look up one request; reading the records in depth is left to the conductor.
+    // People look up one request; reading the records in depth is left to the owner.
     const requestLabel = node("label", t("logs.request"));
     const requestInput = node("input"); requestInput.type = "search"; requestInput.dataset.logField = "request";
     requestInput.placeholder = t("logs.request.placeholder"); requestInput.title = t("logs.request.hint"); requestInput.spellcheck = false;
     requestLabel.append(requestInput); toolbar.append(requestLabel);
-    const refresh = node("button", undefined, "maestro-icon-button"); refresh.type = "button";
+    const refresh = node("button", undefined, "board-icon-button"); refresh.type = "button";
     refresh.setAttribute("aria-label", t("logs.refresh")); refresh.title = t("logs.refresh");
     const refreshIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg"); refreshIcon.setAttribute("viewBox", "0 0 16 16"); refreshIcon.setAttribute("aria-hidden", "true"); refreshIcon.setAttribute("focusable", "false");
     const refreshPath = document.createElementNS("http://www.w3.org/2000/svg", "path"); refreshPath.setAttribute("d", "M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3");
@@ -21,9 +21,9 @@
     const issues = node("details", undefined, "logs-issues");
     const list = node("div", undefined, "logs-list");
     const pager = node("div", undefined, "logs-pager");
-    const previous = node("button", t("logs.previous"), "maestro-button"), more = node("button", t("logs.next"), "maestro-button");
+    const previous = node("button", t("logs.previous"), "board-button"), more = node("button", t("logs.next"), "board-button");
     previous.type = more.type = "button"; pager.append(previous, more); previous.disabled = more.disabled = true;
-    const scopeBar = node("div", undefined, "logs-selection-scope"), scopeText = node("span"), clearScope = node("button", t("logs.scope.clear"), "maestro-button");
+    const scopeBar = node("div", undefined, "logs-selection-scope"), scopeText = node("span"), clearScope = node("button", t("logs.scope.clear"), "board-button");
     clearScope.type = "button"; clearScope.addEventListener("click", () => { query = { offset: 0 }; sync(); read(true); }); scopeBar.append(scopeText, clearScope);
     container.append(toolbar, scopeBar, status, issues, list, pager);
     function syncScope() {

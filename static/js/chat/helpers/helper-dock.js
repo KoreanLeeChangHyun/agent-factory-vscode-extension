@@ -1,6 +1,6 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 // The helper dock (Human 2026-12-05: "클로드 코드 처럼 인터뷰 위치에 있는게 맞을거 같음"; it replaces the right-hand helper column
-// of single-uiux L). A soloist chat that started helpers shows them directly above the composer, where the interview dock is,
+// of single-uiux L). An owner chat that started helpers shows them directly above the composer, where the interview dock is,
 // at every width: one bounded box whose list scrolls (Orca pattern 1: a question, then a failure, then an unread end, then
 // work in progress, then the rest). Choosing a row shows that helper's detail in the same box in place of the list; the back
 // button or Esc returns to the list and to that row. Every row shows its state by shape and tone with a tip (pattern 2); a
@@ -66,7 +66,7 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
       const identity = host.helperIdentity(managed, view);
       let facts = host.chatActivities.helperFacts(managed, view, identity);
       // A working helper with an open approval, plan or question waits for 사용자님: its row asks (design 26.6).
-      if (facts.running && requests?.count(flow.workAgentId)) facts = { ...facts, kind: "question", attention: true, asking: true, label: t("conductorFlow.phase.input") };
+      if (facts.running && requests?.count(flow.workAgentId)) facts = { ...facts, kind: "question", attention: true, asking: true, label: t("ownerFlow.phase.input") };
       const ended = Date.parse(facts.current?.finishedAt || flow.updatedAt);
       const unread = facts.kind === "done" && !seen.has(facts.rowKey) && Number.isFinite(since) && Number.isFinite(ended) && ended > since;
       return { key: facts.rowKey, flow, managed, view, identity, facts, unread, ended };
@@ -149,7 +149,7 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
     const work = facts.running && !facts.starting && !facts.asking ? rowFacts.workNote({ todos: helperTodos(entry), steps, activity: facts.activity },
       globalThis.agentFactoryActivityRows.headline, t) : undefined;
     const changes = facts.phase === "started" ? undefined : changeOf(entry);
-    // The helper's name ("보조자 15", "A01-15") tells rows apart; its profile is the same on most rows, so it is in the tip
+    // The helper's name ("보조자 15") tells rows apart; its profile is the same on most rows, so it is in the tip
     // and the detail (helper-ux HC, L11).
     return { kind: facts.kind, state: facts.label, label: identity.name, title: title || facts.title || facts.name, meta: rowMeta(entry),
       ...(work?.text ? { work: work.text } : {}), ...(changes ? { changes } : {}),

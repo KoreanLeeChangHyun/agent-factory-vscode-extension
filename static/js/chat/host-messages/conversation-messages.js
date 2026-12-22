@@ -257,7 +257,7 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
           state.workflows = [...snapshots.values()].slice(-100);
           if (message.workflowsComplete) state.taskFlows = (state.taskFlows || []).filter(flow => !flow.engine);
         }
-        // Each owner's helpers numbered by first dispatch, read from the same loops as the work tab (A04-1, A04-2).
+        // Each owner's helpers numbered by first dispatch, read from the same loops as the owner window (보조자 1, 2).
         if (message.helperNumbers && typeof message.helperNumbers === "object") state.helperNumbers = message.helperNumbers;
         state.childAgents = Array.isArray(message.agents) ? message.agents.filter(chatAgents.isChildAgent) : [];
         state.workUnits = chatAgents.summarizeChildAgents(state.childAgents);
@@ -279,14 +279,12 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
       case "owner.mention.result": {
         // The plugin recorded the mention in both owners' one-to-one conversation and queued it for the named owner;
         // this chat shows it as sent. A refused mention goes back to the composer with its reason.
-        const pending = message.messageId ? state.pendingMentions?.[message.messageId] : undefined;
-        if (message.messageId) delete state.pendingMentions?.[message.messageId];
         if (message.error) {
           if (!prompt.value.trim()) { prompt.value = message.text; state.draft = prompt.value; resizePrompt(); updateSendButton(); }
           host.inputFeedback.textContent = message.error; host.inputFeedback.hidden = false;
         } else {
           state.timeline.push({ type: "user", id: message.messageId || ("mention-" + Date.now()), text: message.text,
-            mention: { to: message.to, name: pending?.name }, submittedAt: new Date().toISOString() });
+            mention: { to: message.to }, submittedAt: new Date().toISOString() });
           chatTimeline.scheduleTimelineRender();
         }
         persist(false);

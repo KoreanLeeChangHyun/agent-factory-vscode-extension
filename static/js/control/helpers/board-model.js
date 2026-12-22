@@ -1,10 +1,10 @@
-// Conductor center projections (refactoring unit E8 split of maestro.js): statuses, worker index, purpose and result
-// lines, relative times and worker order, from recorded state only. maestro.js draws them.
+// Helper board projections: statuses, worker index, purpose and result
+// lines, relative times and worker order, from recorded state only. board.js draws them.
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 // The request dialog and worker history share the same inert Markdown rendering.
 globalThis.AgentFactoryChat.requestMarkdown = function (text, tableLabel) {
-  const body = document.createElement("div"); body.className = "maestro-request-markdown";
-  if (!globalThis.markdownit) { body.textContent = text; body.classList.add("maestro-request-text"); return body; }
+  const body = document.createElement("div"); body.className = "board-request-markdown";
+  if (!globalThis.markdownit) { body.textContent = text; body.classList.add("board-request-text"); return body; }
   const md = globalThis.markdownit({ html: false, linkify: false });
   md.renderer.rules.link_open = (tokens, index) => '<span class="document-link" title="' + md.utils.escapeHtml(tokens[index].attrGet("href") || "") + '">';
   md.renderer.rules.link_close = () => "</span>";
@@ -25,14 +25,14 @@ globalThis.AgentFactoryChat.requestMarkdown = function (text, tableLabel) {
     }
   }
   for (const table of body.querySelectorAll("table")) {
-    const scroll = document.createElement("div"); scroll.className = "maestro-request-table";
+    const scroll = document.createElement("div"); scroll.className = "board-request-table";
     scroll.tabIndex = 0; scroll.setAttribute("role", "region"); scroll.setAttribute("aria-label", tableLabel);
     table.before(scroll); scroll.append(table);
   }
   return body;
 };
 // Display is a projection of recorded state. Opening a view never drives a loop.
-globalThis.AgentFactoryChat.maestroStatus = function (entry, task) {
+globalThis.AgentFactoryChat.boardStatus = function (entry, task) {
   const run = task.runs?.find(value => value.role === "work");
   if (entry.status === "completed" || task.workStatus === "completed") {
     // A verification that was not requested (or skipped) keeps its initial "pending" record; it is not running.
@@ -57,7 +57,7 @@ globalThis.AgentFactoryChat.maestroStatus = function (entry, task) {
   return "unknown";
 };
 // Worker relationships are keyed by recorded agent IDs, never by model or task title.
-globalThis.AgentFactoryChat.maestroWorkers = function (entries) {
+globalThis.AgentFactoryChat.boardWorkers = function (entries) {
   return entries.flatMap(entry => entry.tasks.flatMap(task => {
     const agents = new Set([task.workAgentId, task.verificationAgentId,
       ...(task.runs || []).map(run => run.agentId)].filter(Boolean));
@@ -66,7 +66,7 @@ globalThis.AgentFactoryChat.maestroWorkers = function (entries) {
   }));
 };
 // One entry per worker from its assignment rows: newest task first, its most urgent open task as the worker's state.
-globalThis.AgentFactoryChat.maestroWorkerIndex = function (assignments) {
+globalThis.AgentFactoryChat.boardWorkerIndex = function (assignments) {
   const byAgent = new Map();
   for (const value of assignments) byAgent.set(value.agentId, [...(byAgent.get(value.agentId) || []), value]);
   return [...byAgent].map(([agentId, rows]) => {
@@ -89,18 +89,18 @@ globalThis.AgentFactoryChat.maestroWorkerIndex = function (assignments) {
     // The row's task: its most urgent open task, else its newest one. The title, the state, the result line under the row
     // and the time all describe this one task; the first assignment stays the detail's "assigned for".
     const primary = current[0] || latest;
-    return { agentId, rows, latest, primary, primaryTitle: primary.task.title || "", primaryShort: globalThis.AgentFactoryChat.maestroPurpose(primary.task.title),
+    return { agentId, rows, latest, primary, primaryTitle: primary.task.title || "", primaryShort: globalThis.AgentFactoryChat.boardPurpose(primary.task.title),
       run: latest.run, status: primary.status, latestStatus: latest.status, at: latest.at,
-      model: modelRun?.run.model || "", provider: modelRun?.run.provider || "", origin, purpose: origin.task.title || "", purposeShort: globalThis.AgentFactoryChat.maestroPurpose(origin.task.title), purposeReason: typeof reason === "string" ? reason.trim() : "",
+      model: modelRun?.run.model || "", provider: modelRun?.run.provider || "", origin, purpose: origin.task.title || "", purposeShort: globalThis.AgentFactoryChat.boardPurpose(origin.task.title), purposeReason: typeof reason === "string" ? reason.trim() : "",
       current, ended, active };
   });
 };
-// The worker index of a task list, computed again only where the list changed (it took about 5 ms of every conductor
+// The worker index of a task list, computed again only where the list changed (it took about 5 ms of every board
 // repaint over 454 briefs, measured 2026-12-08). A refresh keeps the object of every unchanged brief (control-center.js
 // heldAfter), so a brief's assignment rows are kept by its object, and a worker whose rows are all the same objects keeps
-// its entry. The result's rows equal maestroWorkers(entries).map(assignmentRow) and its index maestroWorkerIndex over them;
+// its entry. The result's rows equal boardWorkers(entries).map(assignmentRow) and its index boardWorkerIndex over them;
 // assignmentRow must depend on its assignment alone.
-globalThis.AgentFactoryChat.maestroWorkerIndexer = function (assignmentRow) {
+globalThis.AgentFactoryChat.boardWorkerIndexer = function (assignmentRow) {
   const rowsByEntry = new WeakMap();
   let workers = new Map(), last;
   return function (entries) {
@@ -108,7 +108,7 @@ globalThis.AgentFactoryChat.maestroWorkerIndexer = function (assignmentRow) {
     const all = [], byAgent = new Map();
     for (const entry of entries) {
       let rows = rowsByEntry.get(entry);
-      if (!rows) { rows = globalThis.AgentFactoryChat.maestroWorkers([entry]).map(assignmentRow); rowsByEntry.set(entry, rows); }
+      if (!rows) { rows = globalThis.AgentFactoryChat.boardWorkers([entry]).map(assignmentRow); rowsByEntry.set(entry, rows); }
       for (const row of rows) {
         all.push(row);
         const group = byAgent.get(row.agentId);
@@ -119,7 +119,7 @@ globalThis.AgentFactoryChat.maestroWorkerIndexer = function (assignmentRow) {
     const index = [...byAgent].map(([agentId, rows]) => {
       const kept = workers.get(agentId);
       const worker = kept && kept.rows.length === rows.length && kept.rows.every((row, at) => row === rows[at])
-        ? kept.worker : globalThis.AgentFactoryChat.maestroWorkerIndex(rows)[0];
+        ? kept.worker : globalThis.AgentFactoryChat.boardWorkerIndex(rows)[0];
       next.set(agentId, { rows, worker });
       return worker;
     });
@@ -130,7 +130,7 @@ globalThis.AgentFactoryChat.maestroWorkerIndexer = function (assignmentRow) {
 // Short assignment purpose from a recorded task title, by rule only: nothing is added, guessed or counted.
 // Briefs often open with who asked ("사용자님이 … 승인하셨습니다.") and end as an instruction ("…을 구현하십시오.");
 // the list shows the task's own first clause as a headline. The full title stays in the tooltip and the detail.
-globalThis.AgentFactoryChat.maestroPurpose = function (title) {
+globalThis.AgentFactoryChat.boardPurpose = function (title) {
   const text = String(title || "").replace(/\s+/g, " ").trim();
   if (!text) return "";
   // "작업 조율 재시험 A: 독립 계산을 실행하고 …" names a series item; the task name is its object plus the item label
@@ -156,7 +156,7 @@ globalThis.AgentFactoryChat.maestroPurpose = function (title) {
 };
 // One-line result from a recorded result summary: its first sentence without markup or the opening address.
 // Facts are only shortened, never rewritten; an empty input stays empty so the caller can say nothing was recorded.
-globalThis.AgentFactoryChat.maestroResultLine = function (summary) {
+globalThis.AgentFactoryChat.boardResultLine = function (summary) {
   // Scan each bracket run once. Retrying the link regexp at every unmatched '[' is quadratic.
   const raw = String(summary || ""), parts = [];
   let cursor = 0, kept = 0;
@@ -180,23 +180,23 @@ globalThis.AgentFactoryChat.maestroResultLine = function (summary) {
   // A bare acknowledgement ("네.") carries no result; it keeps the next sentence with it.
   return sentences[0].length < 8 && sentences[1] ? sentences[0] + " " + sentences[1] : sentences[0];
 };
-globalThis.AgentFactoryChat.maestroActivity = function (run) {
+globalThis.AgentFactoryChat.boardActivity = function (run) {
   if (!run) return "unknown";
-  return globalThis.AgentFactoryRunStatus.maestro.aliases[run.status]
-    || (globalThis.AgentFactoryRunStatus.maestro.shown.includes(run.status) ? run.status : "unknown");
+  return globalThis.AgentFactoryRunStatus.helperBoard.aliases[run.status]
+    || (globalThis.AgentFactoryRunStatus.helperBoard.shown.includes(run.status) ? run.status : "unknown");
 };
 // A run still recorded as waiting for a decision or running cannot outlive its task: once the task's own
 // record is terminal (for example cancelled by a later loop), that recorded task state is what the row shows.
-globalThis.AgentFactoryChat.maestroAssignment = function (task, run) {
+globalThis.AgentFactoryChat.boardAssignment = function (task, run) {
   // Without a run record the task's own recorded state is the only evidence.
   const recordedOnly = { pending: "waiting", queued: "waiting", running: "running", verifying: "running", blocked: "blocked" }[task.workStatus];
-  const activity = run ? globalThis.AgentFactoryChat.maestroActivity(run) : recordedOnly || "unknown";
+  const activity = run ? globalThis.AgentFactoryChat.boardActivity(run) : recordedOnly || "unknown";
   const recorded = run?.role === "verification" ? task.verificationStatus : task.workStatus;
   const terminal = { completed: "completed", cancelled: "cancelled", failed: "failed" }[recorded];
   return ["decision", "running", "waiting", "blocked"].includes(activity) && terminal ? terminal : activity;
 };
 // Rows are grouped by what the reader must do next: act, watch, review recent results, or browse history.
-globalThis.AgentFactoryChat.maestroSection = function (status, activityAt, now) {
+globalThis.AgentFactoryChat.boardSection = function (status, activityAt, now) {
   if (status === "decision" || status === "blocked") return "attention";
   if (status === "running" || status === "verifying" || status === "waiting") return "active";
   const time = Date.parse(activityAt);
@@ -205,7 +205,7 @@ globalThis.AgentFactoryChat.maestroSection = function (status, activityAt, now) 
 // Recorded instants only; an unparsable or missing time stays empty rather than guessed.
 // One formatter per language: constructing Intl.RelativeTimeFormat per call took most of a task list repaint (measured
 // 2026-12-08: 412 ms of 1.7 s over eleven 443-brief refreshes).
-globalThis.AgentFactoryChat.maestroRelative = (function () {
+globalThis.AgentFactoryChat.boardRelative = (function () {
   const relativeFormats = new Map();
   return function (value, now, language) {
     const time = Date.parse(value);
@@ -226,7 +226,7 @@ globalThis.AgentFactoryChat.maestroRelative = (function () {
 })();
 // Display order of a group's workers from the Human's saved order, by agent ID only (never by model or title).
 // Workers without a saved place (new ones) lead in their usual order; the others follow the saved order.
-globalThis.AgentFactoryChat.maestroArrange = function (workers, order) {
+globalThis.AgentFactoryChat.boardArrange = function (workers, order) {
   const place = new Map((Array.isArray(order) ? order : []).map((id, index) => [id, index]));
   return [...workers.filter(worker => !place.has(worker.agentId)),
     ...workers.filter(worker => place.has(worker.agentId)).sort((left, right) => place.get(left.agentId) - place.get(right.agentId))];
@@ -234,7 +234,7 @@ globalThis.AgentFactoryChat.maestroArrange = function (workers, order) {
 // Saved order after moving one worker before or after another worker of the same group. The group's whole shown order is
 // kept so it stays fixed; other saved IDs follow, and IDs of workers no longer recorded are dropped. Nothing moving
 // (dropped on itself or into its own place) returns undefined so nothing is saved.
-globalThis.AgentFactoryChat.maestroReorder = function (group, order, agentId, targetId, after, known) {
+globalThis.AgentFactoryChat.boardReorder = function (group, order, agentId, targetId, after, known) {
   if (agentId === targetId || !group.includes(agentId) || !group.includes(targetId)) return undefined;
   const ids = group.filter(id => id !== agentId);
   ids.splice(ids.indexOf(targetId) + (after ? 1 : 0), 0, agentId);

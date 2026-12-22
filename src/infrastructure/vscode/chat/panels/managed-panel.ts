@@ -79,6 +79,8 @@ export interface ManagedPanel {
   branchRefreshTimer?: NodeJS.Timeout;
   branchRefreshStarted?: boolean;
   runningTitle?: RunningTitle;
+  /** The session whose number the tab title shows already. */
+  numberedAgent?: string;
   lunaBot?: LunaBot;
   botContext?: BotContext;
 }

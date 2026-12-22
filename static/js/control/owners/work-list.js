@@ -122,7 +122,7 @@ globalThis.AgentFactoryWorkList = function (host) {
     const fold = node("button", "", "work-fold"); fold.type = "button"; fold.tabIndex = -1; fold.addEventListener("click", toggle);
     fold.append(svg(folded ? "M6 3l5 5-5 5" : "M3 6l5 5 5-5"));
     fold.dataset.folded = String(folded); fold.setAttribute("aria-expanded", String(!folded));
-    fold.setAttribute("aria-label", t(folded ? "conductorFlow.unfold" : "conductorFlow.fold", name)); return fold;
+    fold.setAttribute("aria-label", t(folded ? "ownerFlow.unfold" : "ownerFlow.fold", name)); return fold;
   }
   // The state-mark kind of a tone that no run state named (a task assigned to a helper that has not started).
   const MARK_KINDS = { running: "working", waiting: "waiting", input: "question", failed: "failed", completed: "done", cancelled: "stopped", unknown: "unknown" };
@@ -186,11 +186,10 @@ globalThis.AgentFactoryWorkList = function (host) {
   }
   // A helper row opens its owner's message and unfolds that helper's line in the chat (Human 2026-11-10, "보조자 호출 표시").
   const reveal = (query, helper) => vscode.postMessage({ type: "requests.reveal", chatId: query.chatId, messageId: query.messageId,
-    runIds: query.tracked?.runs?.filter(run => ["conductor", "report"].includes(run.kind)).map(run => run.runId) || (query.runId ? [query.runId] : []),
+    runIds: query.tracked?.runs?.filter(run => ["owner", "report"].includes(run.kind)).map(run => run.runId) || (query.runId ? [query.runId] : []),
     ...(helper ? { helper } : {}) });
-  // Helpers are named after the owner session that called them: A04-1, A04-2 (Human 2026-11-10, proposal "보조자 호출 표시").
-  // The name every helper screen gives it (shared/components/state-mark.js helperName, live audit L5).
-  const helperIdentity = (owner, helper) => globalThis.AgentFactoryComponents.helperName({ number: helper.helperNumber, ownerNumber: owner.sessionNumber,
+  // The name every helper screen gives a helper, "보조자 1" (shared/components/state-mark.js helperName, live audit L5).
+  const helperIdentity = (owner, helper) => globalThis.AgentFactoryComponents.helperName({ number: helper.helperNumber,
     profile: helper.workProfile, role: helper.kind }, t);
   const helperName = (owner, helper) => helperIdentity(owner, helper).name;
   function helperEntry(owner, helper) {
@@ -230,7 +229,7 @@ globalThis.AgentFactoryWorkList = function (host) {
     });
     return button;
   }
-  // One helper line, at work on the right or listed under its query: "A04-1 · 개발 · 작업 제목 · 진행 중 · 3분", then its
+  // One helper line, at work on the right or listed under its query: "보조자 1 · 개발 · 작업 제목 · 진행 중 · 3분", then its
   // request and report. The state mark and the dots already running stay; the passing time is written in by the caller.
   function helperLine(el, entry, task, timing, dismiss) {
     let head = el.firstElementChild;
@@ -336,7 +335,7 @@ globalThis.AgentFactoryWorkList = function (host) {
         entry = { element, body, queries, helpers, more, scroller, stick: true }; boxes.set(key, entry);
         scroller.addEventListener("scroll", () => { entry.stick = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - (scroller.firstElementChild?.offsetHeight || 0) / 2 - 2; }, { passive: true });
       }
-      setAttr(entry.element, "data-kind", kind); entry.children = []; entry.lines = []; entry.nested = new Map(); entry.helperLines = undefined; entry.open = undefined;
+      setAttr(entry.element, "data-area", kind); entry.children = []; entry.lines = []; entry.nested = new Map(); entry.helperLines = undefined; entry.open = undefined;
       layout.push([key, entry]); return entry;
     }
     // A row is rebuilt only when its signature changed. A row with moving marks passes `keep`: its content is updated in
@@ -355,9 +354,9 @@ globalThis.AgentFactoryWorkList = function (host) {
       }
       ordered.push(el); return el;
     }
-    // Only Main sessions (the work tree's "conductor" kind) that hold at least one of the Human's own messages; internal
+    // Only Main sessions (the work tree's "owner" kind) that hold at least one of the Human's own messages; internal
     // reports are never queries.
-    const branches = globalThis.AgentFactoryWorkTree(view).filter(branch => branch.item.kind === "conductor" && (branch.queries?.length || branch.item.registeredSession));
+    const branches = globalThis.AgentFactoryWorkTree(view).filter(branch => branch.item.kind === "owner" && (branch.queries?.length || branch.item.registeredSession));
     // Owner sessions in number order; the count picks the ones shown (activity.js).
     const visible = visibleSessions(branches, sessionCount);
     for (const { item, queries } of visible) {
@@ -434,7 +433,7 @@ globalThis.AgentFactoryWorkList = function (host) {
       else if (bound && providerOf(item) && !COMPACTING_PROVIDERS.includes(providerOf(item))) compactState = "unsupported";
       else if (bound) compactState = ownerState === "working" ? "working" : "ready";
       const session = place(key, "", 1, [ownerState, name, folded, item.model, item.modelLabel, item.provider, item.reasoningEffort, item.context?.used, item.context?.window, shown.length, queries.length, item.chatTitle, item.sessionId, item.sessionLabel, Boolean(edit), compactState, stoppable, stopping.has(roleKey(item))], el => {
-        el.className = "flow-node work-row work-session work-group"; el.dataset.kind = "conductor";
+        el.className = "flow-node work-row work-session work-group"; el.dataset.kind = "owner";
         const head = node("div", "", "work-session-head"), fold = foldButton(folded, toggle, name); head.append(fold, ownerStateMark(ownerState));
         // Every header is an owner, so the word "담당자" is not repeated before its number (Human 2026-11-25, message 1e56f39c).
         const title = node("span", name, "work-session-name");
@@ -476,7 +475,7 @@ globalThis.AgentFactoryWorkList = function (host) {
         return state.tone === "input" && superseded.has(query.id) ? { ...state, tone: "completed", outcome: "answered", label: t("work.outcome.answered") } : state; };
       queries.forEach(query => {
         const queryState = queryOutcome(query, ownState(query)), date = new Date(query.queryAt || ""), known = Number.isFinite(date.getTime()), linked = Boolean(query.chatId && query.messageId);
-        // Only the owner's own work spins: a query waiting for helpers keeps a still mark and ends with "→ A02-8" (Human
+        // Only the owner's own work spins: a query waiting for helpers keeps a still mark and ends with "→ 보조자 8" (Human
         // 2026-11-15, "화면 이상하다"). The spinning mark stays on the query the owner works on now.
         const waitsFor = helperWait(query, queryState, waitingOn), shownState = waitsFor ? { ...queryState, tone: "waiting" } : queryState;
         // No per-query helper list to open (Human 2026-11-18, message 42fe1523: "보조자 남기지 말고 접었다 폈다 하는것도 삭제").
@@ -526,7 +525,7 @@ globalThis.AgentFactoryWorkList = function (host) {
         row._close = canCancel ? () => cancelQuery(query) : undefined;
         owner.lines.push(row);
       });
-      // Each helper at work (running, waiting or asking) on its own line: "A02-1 · 개발 · 작업 제목 · 진행 중 · 3분". Ended
+      // Each helper at work (running, waiting or asking) on its own line: "보조자 1 · 개발 · 작업 제목 · 진행 중 · 3분". Ended
       // helpers are read in the chat. The list keeps to the query lines' height: a last "+N명" line counts the rest, and an
       // owner without working helpers has no helper column at all. Choosing a helper opens its box in the owner's message, as the
       // header's helper count did; pointing at it shows the same details.
@@ -689,7 +688,7 @@ globalThis.AgentFactoryWorkList = function (host) {
     columnsChanged = false;
     const widths = Object.entries(columns).map(([column, selector]) => {
       let width = 0;
-      for (const el of root.querySelectorAll('[data-kind="conductor"] > .work-session-head > ' + selector)) {
+      for (const el of root.querySelectorAll('[data-kind="owner"] > .work-session-head > ' + selector)) {
         const range = document.createRange(); range.selectNodeContents(el); width = Math.max(width, Math.ceil(range.getBoundingClientRect().width));
       }
       return [column, width ? width + "px" : ""];

@@ -117,7 +117,7 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
   /** The runtime's queue ledger, for the inputs routed to the chat's other sessions (unit E8). */
   protected queueLedger(): QueueLedger | undefined { return this.ledger(); }
 
-  /** The runtime's queue ledger: given, or reached through its `conductor_queue.py` command. */
+  /** The runtime's queue ledger: given, or reached through its `chat_queue.py` command. */
   private ledger(): QueueLedger | undefined {
     const given = this.runtime.queueLedger, command = this.runtime.queueCommand;
     if (typeof given?.take === "function") return given;
@@ -396,7 +396,7 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
     const index = this.queuedSends.findIndex(item => (item as Waiting<TItem>).ledger?.id === entry.id);
     if (index >= 0) return this.queuedSends.splice(index, 1)[0]!;
     log.info("queue.ledger.adopted", { agentId: this.agentId, id: entry.id, messageId: entry.messageId, deliveryId: entry.execution.deliveryId });
-    return { text: entry.text, attachments: entry.attachments, execution: { ...entry.execution, ...this.collectExecution },
+    return { text: entry.text, attachments: entry.attachments, execution: { ...(entry.messageId ? { messageId: entry.messageId } : {}), ...entry.execution, ...this.collectExecution },
       ledger: { id: entry.id, recorded: Promise.resolve(true) } } as unknown as TItem;
   }
 

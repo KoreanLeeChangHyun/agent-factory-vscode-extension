@@ -1,5 +1,5 @@
 /* The helper dock (Human 2026-12-05: "클로드 코드 처럼 인터뷰 위치에 있는게 맞을거 같음"; it replaces the right-hand helper column of
-   single-uiux L). At every width a soloist chat with helpers shows them in one box directly above the composer and above an
+   single-uiux L). At every width an owner chat with helpers shows them in one box directly above the composer and above an
    open interview question, drawn like the interview dock. Its height is bounded so the conversation keeps its room: the
    list scrolls inside it, and a helper's detail takes the list's place with a back button.
    JS: static/js/chat/helpers/helper-dock.js; rows and marks are the common list-row and state-mark. */

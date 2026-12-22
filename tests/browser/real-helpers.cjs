@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { artifactDirectory } = require('../support/artifact-output.cjs');
 
-// Renders a soloist chat and its helpers from real records (the helper dock above the composer, Human 2026-12-05), so the
+// Renders a owner chat and its helpers from real records (the helper dock above the composer, Human 2026-12-05), so the
 // layout is judged on what the user's own sessions show. Not a check: it needs input and writes captures to look at.
 //   AF_REAL_HELPERS  JSON { agentId, history: { conversationId?, messages }, agents, workflows, helperNumbers }, the chat's
 //                    history page and the host's `agents.list` body as the extension client reads them
@@ -15,7 +15,7 @@ const { artifactDirectory } = require('../support/artifact-output.cjs');
 //   AF_REAL_SAVED (JSON merged into the saved chat state), AF_REAL_CLICK (a selector to press before the capture),
 //   AF_REAL_SCROLL_TO (a selector to bring into view before the capture), AF_REAL_CHANGES (a JSON array of `changes.result`
 //   messages to give after the list), AF_REAL_INIT (JSON merged into `host.initialize`, e.g. `{"readOnly":true}` for a former
-//   conductor chat), AF_REAL_TYPE (text typed into the composer before the capture, e.g. `@` for the owner list) and
+//   archived chat), AF_REAL_TYPE (text typed into the composer before the capture, e.g. `@` for the owner list) and
 //   AF_REAL_MESSAGES (a JSON array of host messages given after typing, e.g. the host's `owners.list`)
 // The question, failed and starting scenes change one real helper's state the way the runtime records it (a question with its
 // id, hash and time as tasks/decisions.py writes them), because the
@@ -248,7 +248,7 @@ async function renderRealHelpers(page) {
   await page.waitForTimeout(500);
   fs.mkdirSync(path.dirname(out), { recursive: true });
   await page.screenshot({ path: out });
-  if (process.env.AF_REAL_DEBUG) console.log(JSON.stringify(await page.evaluate(() => Object.fromEntries(['html', 'body', '.chat-shell', '#conductor-panel-bar', '.timeline-region', '#helper-dock', '#interview-dock', '.composer-region', '.status-footer']
+  if (process.env.AF_REAL_DEBUG) console.log(JSON.stringify(await page.evaluate(() => Object.fromEntries(['html', 'body', '.chat-shell', '#panel-bar', '.timeline-region', '#helper-dock', '#interview-dock', '.composer-region', '.status-footer']
     .map(selector => { const node = document.querySelector(selector), rect = node?.getBoundingClientRect(); return [selector, rect ? [Math.round(rect.top), Math.round(rect.height), Math.round(rect.left), Math.round(rect.width), node.style.gridArea || getComputedStyle(node).gridRow] : null]; })))));
   const summary = await page.evaluate(() => ({ helperBoxes: document.querySelectorAll('#timeline .helper-row').length,
     columnRows: document.querySelectorAll('#helper-dock-list [data-helper-key]').length, interviewShown: !document.getElementById('interview-dock').hidden }));

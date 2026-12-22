@@ -11,12 +11,10 @@
 })(globalThis, function () {
   "use strict";
   const paths = Object.freeze({
-    // A figure raising a baton (Human 2026-11-09, message 9fd8dcee).
-    conductor: "M7 5.5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M4 21v-5a5.5 5.5 0 0 1 9-4.2M13 11.8 20 4M2.5 21h12",
-    // The owner's baton and note (Human 2026-11-09, message 5ff6439d).
-    owner: "M4 20 13.5 10.5M3.5 17.5l3 3M19 17.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm0 0V4l3 1.5",
-    // One performer in the spotlight: the soloist works on its own.
-    soloist: "M8 9a3.5 3.5 0 1 0 7 0 3.5 3.5 0 1 0-7 0M4.5 20.5a7 7 0 0 1 14 0M19 1.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8Z",
+    // The owner window: a baton and a note (Human 2026-11-09, message 5ff6439d).
+    owners: "M4 20 13.5 10.5M3.5 17.5l3 3M19 17.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm0 0V4l3 1.5",
+    // An owner (담당자) chat: one figure in the spotlight.
+    owner: "M8 9a3.5 3.5 0 1 0 7 0 3.5 3.5 0 1 0-7 0M4.5 20.5a7 7 0 0 1 14 0M19 1.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8Z",
     performers: "M6 8a3 3 0 1 0 6 0 3 3 0 1 0-6 0M3 20v-1a6 6 0 0 1 12 0v1M15.5 5.2a3 3 0 0 1 0 5.6M18 14.2a6 6 0 0 1 3 5.2v.6",
     explore: "M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13Zm4.7 11.2L20 20",
     fix: "M15.5 4.5l4 4L9 19H5v-4L15.5 4.5ZM13 7l4 4",
@@ -26,7 +24,7 @@
     verify: "M12 3 4 6.5V12c0 4.5 3.5 7.6 8 9 4.5-1.4 8-4.5 8-9V6.5L12 3ZM8.5 12l2.5 2.5 4.5-5",
     handoff: "M14 4H4v16h10M9 12h12m-4-4 4 4-4 4",
     settings: "M4 6h8M16 6h4M4 12h2M10 12h10M4 18h10M18 18h2M14 4v4M8 10v4M16 16v4",
-    // The settings tab as a whole: the gear at the end of the conductor's screen row (Human 2026-11-30). "settings" stays the
+    // The settings tab as a whole: the gear at the end of the chat's screen row (Human 2026-11-30). "settings" stays the
     // General section inside it.
     gear: "M10.3 5V2.6h3.4V5A7.2 7.2 0 0 1 15.7 5.8l1.7-1.6 2.4 2.4-1.6 1.7A7.2 7.2 0 0 1 19 10.3h2.4v3.4H19a7.2 7.2 0 0 1-.8 2l1.6 1.7-2.4 2.4-1.7-1.6a7.2 7.2 0 0 1-2 .8v2.4h-3.4V19a7.2 7.2 0 0 1-2-.8l-1.7 1.6-2.4-2.4 1.6-1.7a7.2 7.2 0 0 1-.8-2H2.6v-3.4H5a7.2 7.2 0 0 1 .8-2L4.2 6.6l2.4-2.4 1.7 1.6A7.2 7.2 0 0 1 10.3 5ZM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
     dashboard: "M4 18a8 8 0 1 1 16 0M12 18l3.5-4.5M4 21h16M11 18a1 1 0 1 0 2 0 1 1 0 1 0-2 0",
@@ -43,7 +41,7 @@
   });
   /** Agent roles and setting groups to their icons. */
   const roles = Object.freeze({
-    conductorGroup: "conductor", router: "conductor", performerGroup: "performers", main: "owner", direct: "soloist",
+    direct: "owner",
     editor: "handoff", work: "build", workLight: "fix", explore: "explore", scribe: "docs", designer: "image",
     verification: "verify", resolver: "tools"
   });
@@ -80,7 +78,7 @@
   });
   /**
    * One glyph per kind of recorded action (read, search, run, …), shared by every view that shows an activity row: the chat
-   * timeline, the conductor board and the owner window (activity-model.js names the kinds). Drawn on the same 24-unit grid
+   * timeline, the helper board and the owner window (activity-model.js names the kinds). Drawn on the same 24-unit grid
    * as the rest of the set (they were 16-unit glyphs, scaled by 1.5 with the same shapes, 2026-12-08).
    */
   const activity = Object.freeze({
@@ -110,7 +108,7 @@
   }
   /** The SVG element for one icon; colour and stroke come from CSS (currentColor). */
   function svg(name, className) {
-    return draw(paths[name] || paths.conductor, className);
+    return draw(paths[name] || paths.owner, className);
   }
   /** The SVG element for one action glyph, with the shared icon line (.af-icon). */
   function action(name, className) {

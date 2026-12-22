@@ -86,36 +86,36 @@ test("desktop visibility and animation follow the visible chat, including settin
   assert.equal(hub.summary().state, "working");
 });
 
-test("desktop settings control native window visibility without overriding an explicit hide", async function () {
-  // Exercise the app entry point with Electron window APIs simulated: no display or user data needed.
-  const messages = [], summaries = [], broadcasts = [];
-  let bridge, window;
+/** Runs the app's entry point (desktop-bot/main.js) with Electron's window APIs simulated: no display or user data needed. */
+async function startApp({ locked = true, saved } = {}) {
+  const run = { messages: [], summaries: [], broadcasts: [], opened: [], logs: [], quits: 0, saved, windows: [] };
   const app = Object.assign(new EventEmitter(), {
-    requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(), getLocale: () => "ko",
+    requestSingleInstanceLock: () => locked, whenReady: () => Promise.resolve(), getLocale: () => "ko", quit: () => { run.quits++; },
     getPath: () => "/unused-desktop-bot-test", commandLine: { hasSwitch: () => false, getSwitchValue: () => "" }
   });
   class Window extends EventEmitter {
-    constructor() {
-      super(); window = this; this.visible = false;
+    constructor(options) {
+      super(); run.window = this; run.windows.push(this); this.options = options; this.visible = false; this.position = [options.x ?? 0, options.y ?? 0];
       this.webContents = Object.assign(new EventEmitter(), {
-        send: (channel, value) => { if (channel === "bot:summary") summaries.push(value); },
+        send: (channel, value) => { if (channel === "bot:summary") run.summaries.push(value); },
         setWindowOpenHandler() {}
       });
     }
     isDestroyed() { return false; }
     showInactive() { this.visible = true; }
     hide() { this.visible = false; }
-    setAlwaysOnTop() {}
+    setAlwaysOnTop(value) { this.onTop = value; }
     setVisibleOnAllWorkspaces() {}
-    getPosition() { return [0, 0]; }
+    getPosition() { return [...this.position]; }
+    setPosition(x, y) { this.position = [x, y]; }
     loadFile() { queueMicrotask(() => { this.webContents.emit("did-finish-load"); this.emit("ready-to-show"); }); }
   }
   class Bridge extends EventEmitter {
-    constructor() { super(); bridge = this; }
+    constructor() { super(); run.bridge = this; }
     async start() {}
     async stop() {}
-    send(id, message) { messages.push([id, message]); return true; }
-    broadcast(message) { broadcasts.push(message); }
+    send(id, message) { run.messages.push([id, message]); return true; }
+    broadcast(message) { run.broadcasts.push(message); }
   }
   class Tray extends EventEmitter {
     setToolTip() {}
@@ -123,28 +123,37 @@ test("desktop settings control native window visibility without overriding an ex
   }
   const display = { id: 1, primary: true, bounds: { x: 0, y: 0, width: 1920, height: 1080 },
     workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
+  const ipcMain = new EventEmitter();
   const electron = {
-    app, BrowserWindow: Window, Tray, ipcMain: new EventEmitter(),
-    screen: Object.assign(new EventEmitter(), { getAllDisplays: () => [display], getPrimaryDisplay: () => display }),
+    app, BrowserWindow: Window, Tray, ipcMain,
+    screen: Object.assign(new EventEmitter(), { getAllDisplays: () => [display], getPrimaryDisplay: () => display, getDisplayMatching: () => display }),
     session: { defaultSession: { setPermissionRequestHandler() {} } },
-    shell: { openExternal: async () => {} }, nativeImage: { createFromPath: () => ({ resize: () => ({}) }) },
+    shell: { openExternal: async uri => { run.opened.push(uri); } }, nativeImage: { createFromPath: () => ({ resize: () => ({}) }) },
     Menu: { buildFromTemplate: () => ({ popup() {} }) }
   };
   const source = await readFile(new URL("../../desktop-bot/main.js", import.meta.url), "utf8");
   runInNewContext(source, {
     __dirname: new URL("../../desktop-bot", import.meta.url).pathname, process: { env: {}, argv: [], platform: "linux" },
-    console: { log() {} }, setTimeout, clearTimeout, queueMicrotask,
+    console: { log: line => run.logs.push(JSON.parse(line).event) }, setTimeout, clearTimeout, queueMicrotask,
     require: name => {
       if (name === "electron") return electron;
       if (name === "./bridge-server") return { BridgeServer: Bridge };
-      if (name === "./placement") return { ...require("../../desktop-bot/placement.js"), readState: () => undefined, writeState() {} };
+      if (name === "./placement") return { ...require("../../desktop-bot/placement.js"), readState: () => run.saved, writeState: (_path, state) => { run.saved = state; } };
       return name.startsWith("./") ? require("../../desktop-bot/" + name.slice(2)) : require(name);
     }
   });
   await new Promise(resolve => setImmediate(resolve));
+  run.app = app;
+  run.chat = (id, message) => run.bridge.emit("message", id, protocol.parseClientMessage(message));
+  run.pointer = (channel, ...args) => ipcMain.emit(channel, { sender: run.window.webContents }, ...args);
+  return run;
+}
+
+test("desktop settings control native window visibility without overriding an explicit hide", async function () {
+  const { window, messages, summaries, broadcasts, bridge, chat } = await startApp();
   assert.equal(window.visible, true, "standalone offline bot stays available");
-  const update = preferences => bridge.emit("message", "c1", protocol.parseClientMessage({ type: "state", state: "idle", preferences }));
-  bridge.emit("message", "c1", protocol.parseClientMessage(hello("window-a-chat")));
+  const update = preferences => chat("c1", { type: "state", state: "idle", preferences });
+  chat("c1", hello("window-a-chat"));
   assert.equal(messages.at(-1)[1].visible, true);
   update({ visible: false, animations: false });
   assert.equal(window.visible, false);
@@ -158,6 +167,59 @@ test("desktop settings control native window visibility without overriding an ex
   assert.equal(window.visible, false, "an explicit hide survives later preference updates");
   bridge.emit("message", "c1", { type: "show" });
   assert.equal(window.visible, true);
+});
+
+test("dragging moves the one always-on-top window and a restart restores its place", async function () {
+  const first = await startApp({ saved: { x: 400, y: 300 } });
+  assert.deepEqual(first.window.getPosition(), [400, 300]);
+  assert.equal(first.window.onTop, true);
+  first.pointer("bot:drag-move", 50, 50);
+  assert.deepEqual(first.window.getPosition(), [400, 300], "a move without a drag start does nothing");
+  first.pointer("bot:drag-start");
+  first.pointer("bot:drag-move", 90, 48);
+  first.pointer("bot:drag-move", 180, 96);
+  first.pointer("bot:drag-move", Number.NaN, 96);
+  first.pointer("bot:drag-end");
+  assert.deepEqual(first.window.getPosition(), [580, 396], "the window follows the pointer from where the drag began");
+  first.app.emit("before-quit");
+  // Values made inside the app's own context have another Object prototype.
+  assert.deepEqual({ ...first.saved }, { x: 580, y: 396 });
+  const second = await startApp({ saved: first.saved });
+  assert.deepEqual(second.window.getPosition(), [580, 396]);
+  second.app.emit("before-quit");
+});
+
+test("a click opens the most urgent chat through its own VS Code window, and done stays until it is opened", async function () {
+  const callbackUri = "vscode://agent-factory.agent-factory-main-chat/desktop-bot/open?client=window-b-chat-1&windowId=7";
+  const { chat, pointer, messages, opened, summaries } = await startApp();
+  chat("a", hello("window-a-chat-1", "working"));
+  chat("b", hello("window-b-chat-1", "waiting", { callbackUri }));
+  assert.equal(summaries.at(-1).state, "waiting");
+  messages.length = 0;
+  pointer("bot:click");
+  assert.deepEqual(messages.map(([id, message]) => [id, message.type]), [["b", "open-chat"]]);
+  assert.deepEqual(opened, [callbackUri]);
+  chat("b", { type: "state", state: "idle" });
+  chat("a", { type: "state", state: "complete" });
+  chat("a", { type: "state", state: "idle" });
+  assert.equal(summaries.at(-1).state, "complete", "done stays after the chat's celebration");
+  messages.length = 0;
+  pointer("bot:click");
+  assert.deepEqual(messages.map(([id, message]) => [id, message.type]), [["a", "open-chat"]]);
+  assert.equal(summaries.at(-1).state, "idle", "opening the finished chat clears done");
+});
+
+test("a second launch exits and shows the hidden bot of the first one", async function () {
+  const duplicate = await startApp({ locked: false });
+  assert.equal(duplicate.quits, 1);
+  assert.equal(duplicate.windows.length, 0, "the second launch never opens a window");
+  assert.ok(duplicate.logs.includes("duplicate-instance"));
+  const first = await startApp();
+  first.bridge.emit("message", "c1", { type: "hide" });
+  assert.equal(first.window.visible, false);
+  first.app.emit("second-instance");
+  assert.equal(first.window.visible, true);
+  assert.equal(first.windows.length, 1);
 });
 
 test("a reconnecting chat replaces its stale connection instead of adding a bot", function () {

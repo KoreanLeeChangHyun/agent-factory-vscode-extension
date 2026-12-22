@@ -38,10 +38,10 @@ async function checkDomainCenter(page) {
   assert.equal(await page.locator('#domain-center .af-skeleton[aria-label="도메인 상태를 불러오는 중입니다."]').count(), 1, 'the domain list starts as a labelled skeleton');
   await post(fixture());
   await page.evaluate(() => document.fonts.ready);
-  assert.equal(await page.locator('#maestro-workers-view, #maestro-tasks-view').count(), 0, 'no separate worker/task tabs');
-  await shot(page.locator('.maestro-header'), 'domain-header-800');
-  assert.equal(await page.locator('.maestro-views').count(), 0, 'The performer editor has no feature tabs');
-  const toolsBox = await page.locator('#control-tools').boundingBox(), headerBox = await page.locator('.maestro-header').boundingBox();
+  assert.equal(await page.locator('#board-workers-view, #board-tasks-view').count(), 0, 'no separate worker/task tabs');
+  await shot(page.locator('.board-header'), 'domain-header-800');
+  assert.equal(await page.locator('.board-views').count(), 0, 'The performer editor has no feature tabs');
+  const toolsBox = await page.locator('#control-tools').boundingBox(), headerBox = await page.locator('.board-header').boundingBox();
   assert.ok(toolsBox.x >= headerBox.x && toolsBox.x + toolsBox.width <= headerBox.x + headerBox.width, 'Tools stay within their screen header');
   assert.equal(await page.locator('#domain-tools').isVisible(), true);
   await page.locator('#domain-search').fill('문서');
@@ -60,7 +60,7 @@ async function checkDomainCenter(page) {
   await page.locator('#domain-search').fill('문서');
   assert.deepEqual(await shownStatuses(), ['running'], 'search combines with the selected status union');
   await page.locator('#domain-search').fill('');
-  await shot(page.locator('.maestro-header'), 'status-multiselect-800');
+  await shot(page.locator('.board-header'), 'status-multiselect-800');
   await page.setViewportSize({ width: 360, height: 556 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'multiple status selections fit the narrow screen');
   await shot(page, 'status-multiselect-360');
@@ -85,7 +85,7 @@ async function checkDomainCenter(page) {
   await openControlView(page, 'logs');
   assert.equal(await page.locator('#domain-tools').isVisible(), false, 'performer tools leave with their tab');
   assert.equal(await page.locator('#control-tools [data-log-field="request"]').isVisible(), true, 'the log request field moves into the header tools');
-  await shot(page.locator('.maestro-header'), 'logs-header-800');
+  await shot(page.locator('.board-header'), 'logs-header-800');
   await openControlView(page, 'performers');
   const rows = page.locator('#domain-center .domain-row');
   assert.equal(await page.locator('#domain-center .domain-columns').count(), 0, 'the column heading row is removed');
@@ -196,7 +196,7 @@ async function checkDomainCenter(page) {
   });
   assert.equal(await detail.evaluate(n => getComputedStyle(n).backgroundColor), 'rgb(30, 30, 30)', 'detail uses the control-center surface even when the editor background differs');
   assert.equal(await detail.evaluate(n => getComputedStyle(n).backgroundColor), await page.locator('#domain-center').evaluate(n => getComputedStyle(n).backgroundColor));
-  assert.equal(await detail.locator('.maestro-button').first().evaluate(n => getComputedStyle(n).borderTopColor), 'rgb(69, 69, 69)', 'detail buttons use a neutral border even when theme button borders are blue');
+  assert.equal(await detail.locator('.board-button').first().evaluate(n => getComputedStyle(n).borderTopColor), 'rgb(69, 69, 69)', 'detail buttons use a neutral border even when theme button borders are blue');
   const startWidth = (await detail.boundingBox()).width;
   const grip = await handle.boundingBox();
   const draggedHandle = await handle.elementHandle();
@@ -268,7 +268,7 @@ async function checkDomainCenter(page) {
   assert.equal(await detail.locator('[data-stop-loop="loop-docs"]').innerText(), '중지 중');
   await post({ type: 'worker.result', action: 'worker.stop', agentId: 'docs-now', error: 'boom' });
   assert.match(await detail.locator('.domain-performer-actions [role="alert"]').innerText(), /실패: boom/);
-  // Instructions go through the conductor: no direct instruction control. The model opens the performer's chat.
+  // Instructions go through the owner: no direct instruction control. The model opens the performer's chat.
   assert.equal(await detail.locator('[data-action-toggle="command"]').count(), 0, 'no direct instruction to a performer');
   await detail.locator('[data-open-chat="docs-now"]').click();
   assert.deepEqual(await latestSent('worker.chat.open'), { type: 'worker.chat.open', agentId: 'docs-now', runId: 'run-docs-now' });
@@ -387,7 +387,7 @@ async function checkDomainRequestRendering(page) {
     assert.equal(await work.locator('img,script,iframe').count(), 0);
     assert.equal(await page.evaluate(() => !!window.requestScriptRan), false);
     assert.ok(await detail.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'Wide Markdown stays inside the history pane');
-    assert.ok(await work.locator('.maestro-request-table').evaluate(node => node.scrollWidth > node.clientWidth), 'Only the wide table scrolls sideways');
+    assert.ok(await work.locator('.board-request-table').evaluate(node => node.scrollWidth > node.clientWidth), 'Only the wide table scrolls sideways');
     await work.evaluate(node => node.scrollIntoView({ block: 'start' }));
     await shot(page, 'domain-request-expanded-' + width);
     // The execution is the only fold: its state and the focus on its heading survive a live refresh.
@@ -402,7 +402,7 @@ async function checkDomainRequestRendering(page) {
   await item.locator('.work-doc-cards [data-document="request"]').click();
   assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'team.run.open').at(-1)),
     { type: 'team.run.open', agentId: worker.agentId, runId: 'brief', document: 'request', raw: true });
-  // Message 09869915: the user's message is shown whole; the conductor's run opens no request form.
+  // Message 09869915: the user's message is shown whole; the owner's run opens no request form.
   assert.equal(await item.getByRole('button', { name: '요청 원문', exact: true }).count(), 0);
 }
 
@@ -524,8 +524,8 @@ async function checkDomainParallel(page) {
   for (const width of [1000, 838, 800, 465, 360, 320]) {
     await page.setViewportSize({ width, height: 650 });
     await checkPerformerBounds(row); await checkListFit(page);
-    assert.ok(await page.locator('.maestro-header').evaluate(n => n.scrollWidth <= n.clientWidth), 'navigation fits the header at ' + width);
-    await shot(page.locator('.maestro-header'), 'domain-header-' + width);
+    assert.ok(await page.locator('.board-header').evaluate(n => n.scrollWidth <= n.clientWidth), 'navigation fits the header at ' + width);
+    await shot(page.locator('.board-header'), 'domain-header-' + width);
     assert.equal(await row.locator('.domain-task-preview:visible').count(), 5, 'every model remains directly visible at ' + width);
     assert.equal((await row.boundingBox()).height, 143);
     await shot(page, 'domain-model-lines-' + width);
@@ -598,7 +598,7 @@ async function checkDomainScrolling(page) {
   const detail = page.locator('#domain-center .domain-detail');
   const fixedPositions = () => page.evaluate(() => {
     const top = selector => document.querySelector(selector)?.getBoundingClientRect().top;
-    return { toolbar: top('.maestro-header'), detail: top('.domain-detail-head'), acting: top('.domain-acting'),
+    return { toolbar: top('.board-header'), detail: top('.domain-detail-head'), acting: top('.domain-acting'),
       outer: document.querySelector('#domain-center').scrollTop, page: document.scrollingElement.scrollTop };
   });
   for (const size of [{ width: 900, height: 600 }, { width: 721, height: 402 }, { width: 465, height: 556 }, { width: 360, height: 300 }]) {
@@ -757,14 +757,14 @@ async function checkDomainSessionHistory(page) {
   for (const goal of ['짧은 목표', '긴 목표 '.repeat(400)]) {
     await page.evaluate(view => window.dispatchEvent(new MessageEvent('message', { data: { type: 'request.view', view } })),
       { title: '같은 제목', agentId: 'docs-now', runId: 'one', fields: { goal, scope: '### Do\n- 지정 파일 1개 생성\n### Do not\n- 다른 파일 변경\n- 커밋' }, changes: [], original: '원문', metadata: '기록' });
-    const requestBox = await page.locator('dialog.maestro-request-view[open]').boundingBox();
+    const requestBox = await page.locator('dialog.board-request-view[open]').boundingBox();
     // Scope's English Do / Do not subheadings show in the UI language (message 3e21c9f0).
-    assert.deepEqual(await page.locator('dialog.maestro-request-view[open] #request-panel-0 .maestro-request-markdown h3').allInnerTexts(), ['해야 할 것', '하지 말아야 할 것']);
+    assert.deepEqual(await page.locator('dialog.board-request-view[open] #request-panel-0 .board-request-markdown h3').allInnerTexts(), ['해야 할 것', '하지 말아야 할 것']);
     if (process.env.REQUEST_VIEW_EVIDENCE && goal.length < 10) await page.screenshot({ path: path.join(process.env.REQUEST_VIEW_EVIDENCE, 'domain-request-scope.png') });
     assert.deepEqual([requestBox.width, requestBox.height], [shortBox.width, shortBox.height], 'request and report modals share one fixed size');
-    if (goal.length > 10) await shot(page.locator('dialog.maestro-request-view[open]'), 'domain-request-modal-long');
+    if (goal.length > 10) await shot(page.locator('dialog.board-request-view[open]'), 'domain-request-modal-long');
     await page.keyboard.press('Escape');
-    await page.locator('dialog.maestro-request-view').waitFor({ state: 'detached' });
+    await page.locator('dialog.board-request-view').waitFor({ state: 'detached' });
   }
   assert.equal(await detail.locator('[data-run-id="unknown-one"] .domain-entry-documents').count(), 0, 'no buttons for documents that do not exist');
   await shot(detail, 'domain-entry-documents');

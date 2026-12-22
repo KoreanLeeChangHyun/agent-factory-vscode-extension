@@ -180,7 +180,7 @@ globalThis.AgentFactoryChat.composerEvents = function (host) {
   modelButton.addEventListener("click", function () {
     openSetting("model");
   });
-  // The switch edits the mode the next message runs with: the Conductor's or the performer (direct) settings.
+  // The switch edits the mode the next message runs with: the Owner's or the performer (direct) settings.
   fastModeButton.addEventListener("click", function () {
     const performing = singleSettings();
     chatAgentSettings.setSessionFast(performing, chatAgentSettings.sessionAgentValue("fast", performing) !== true);

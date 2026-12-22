@@ -74,7 +74,7 @@ globalThis.AgentFactoryOwnerActivity = function (options) {
     if (!latest) return { tone: "idle", text: "" };
     const states = queries.map(query => { const state = stateOf(query), names = helperWait(query, state, waitingOn); return names ? { ...state, tone: "waiting", helpers: names } : state; });
     const last = tone => { for (let index = queries.length - 1; index >= 0; index--) if (states[index].tone === tone) return index; return -1; };
-    const working = t("conductorFlow.status.running");
+    const working = t("ownerFlow.status.running");
     if (["input", "failed"].includes(states.at(-1).tone)) return { tone: "input", label: t("work.activity.attention"), text: t("work.activity.attention"), query: latest };
     let index = last("running");
     if (index < 0) index = last("waiting");
@@ -147,12 +147,12 @@ globalThis.AgentFactoryOwnerActivity = function (options) {
       : t("flow.duration.hours", Math.round(seconds / 360) / 10);
   }
   const time = value => new Date(typeof value === "number" ? value * 1000 : value || 0).getTime() || 0;
-  // Owner chats are listed by their number (S001, …), the rest after them in the work tree's order. A former conductor
+  // Owner chats are listed by their number (S001, …), the rest after them in the work tree's order. An archived
   // chat's sessions are history (사용자님 2026-12-20, message 435c57af): they are read in that chat, not listed here.
   function visibleSessions(branches, count) {
     const order = value => { const digits = String(value || "").replace(/\D/g, ""); return digits ? Number(digits) : Infinity; };
     branches.sort((a, b) => order(a.item.sessionNumber) - order(b.item.sessionNumber) || 0);
-    return branches.filter(branch => branch.item.sessionRole !== "conductor" && !branch.item.sessionClosed).slice(0, count);
+    return branches.filter(branch => branch.item.sessionRole !== "archived" && !branch.item.sessionClosed).slice(0, count);
   }
   return { oneLine, lineText, helperWait, arrow, currentActivity, queryOutcome, modelDetails, providerOf, time, helperDuration, visibleSessions };
 };

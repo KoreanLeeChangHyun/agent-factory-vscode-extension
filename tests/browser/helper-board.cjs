@@ -1,21 +1,21 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 async function selectFilter(page, selector, value) {
-  if (await page.locator(selector).isHidden()) await page.locator('#maestro-filter-toggle').click();
-  if (selector === '#maestro-status') {
-    await page.locator('#maestro-status-all').check();
-    if (value) await page.locator('#maestro-status-' + value).check();
+  if (await page.locator(selector).isHidden()) await page.locator('#board-filter-toggle').click();
+  if (selector === '#board-status') {
+    await page.locator('#board-status-all').check();
+    if (value) await page.locator('#board-status-' + value).check();
   } else await page.locator(selector).selectOption(value);
   await page.keyboard.press("Escape");
 }
 async function checkWorkerControls(page, context) {
-  const failures = await page.locator('.maestro-worker-row').evaluateAll(rows => rows.flatMap(row => {
-    const cell = row.querySelector('.maestro-worker-cell');
-    const badge = cell.querySelector('.maestro-role');
+  const failures = await page.locator('.board-worker-row').evaluateAll(rows => rows.flatMap(row => {
+    const cell = row.querySelector('.board-worker-cell');
+    const badge = cell.querySelector('.board-role');
     const role = badge.getBoundingClientRect();
-    const model = cell.querySelector('.maestro-worker-model');
-    const hide = cell.querySelector('.maestro-worker-hide');
-    const open = cell.querySelector('.maestro-session-open');
+    const model = cell.querySelector('.board-worker-model');
+    const hide = cell.querySelector('.board-worker-hide');
+    const open = cell.querySelector('.board-session-open');
     const controls = [badge, hide, ...(open && !open.hidden ? [open] : [])];
     const boxes = controls.map(element => element.getBoundingClientRect());
     const bounds = cell.getBoundingClientRect();
@@ -29,7 +29,7 @@ async function checkWorkerControls(page, context) {
     }
     if (badge.nextElementSibling !== hide || (open && hide.nextElementSibling !== open) || model.previousElementSibling !== badge.parentElement) errors.push('focus order');
     if (open?.hidden && (open.getBoundingClientRect().width || getComputedStyle(open).display !== 'none')) errors.push('hidden open leaves a gap');
-    const label = model.querySelector('.maestro-model-label');
+    const label = model.querySelector('.board-model-label');
     if (label.scrollWidth > label.clientWidth && getComputedStyle(label).textOverflow !== 'ellipsis') errors.push('model ellipsis');
     return errors.map(error => (row.dataset.centerWorker || row.dataset.teamWorker) + ': ' + error);
   }));
@@ -45,12 +45,12 @@ async function checkWorkerCellOrder(page, post) {
   ];
   await post({type:'project.tasks',entries,team:{status:'ok',workers:[{agentId:'cell-team',role:'work',workProfile:'work',availability:'idle',removed:false,
     current:[],queued:[],failed:[],holds:[],taskCounts:{},runCount:1,latestRun:{runId:'cell-team-run',status:'completed',model:'team-model'}}]}});
-  await page.locator('#maestro-scope-all').click();
-  await page.locator('.maestro-section-toggle').evaluateAll(toggles=>{
+  await page.locator('#board-scope-all').click();
+  await page.locator('.board-section-toggle').evaluateAll(toggles=>{
     const team=toggles.find(toggle=>toggle.dataset.centerGroup===JSON.stringify(['team-only']));
     if (team?.getAttribute('aria-expanded')==='false') team.click();
   });
-  assert.equal(await page.locator('.maestro-worker-row').count(),3,'Includes regular, missing-session and team-only workers');
+  assert.equal(await page.locator('.board-worker-row').count(),3,'Includes regular, missing-session and team-only workers');
   for (const width of [1100,783,600,465,360,320]) {
     await page.setViewportSize({width,height:650});
     for (const theme of ['vscode-dark','vscode-light','vscode-high-contrast']) {
@@ -60,41 +60,41 @@ async function checkWorkerCellOrder(page, post) {
         for(const [index,key] of ['--vscode-editor-background','--vscode-foreground','--vscode-editorWidget-background','--vscode-panel-border'].entries())document.documentElement.style.setProperty(key,colors[index]);
       },theme);
       await checkWorkerControls(page, width+'px '+theme);
-      assert.ok(await page.locator('.maestro-worker-model').evaluateAll(models=>models.every(model=>model.getBoundingClientRect().width>20)), 'Model remains readable');
+      assert.ok(await page.locator('.board-worker-model').evaluateAll(models=>models.every(model=>model.getBoundingClientRect().width>20)), 'Model remains readable');
       if (process.env.WORKER_CELL_EVIDENCE && [1100,320].includes(width)) await page.screenshot({path:path.join(process.env.WORKER_CELL_EVIDENCE,'worker-cell-'+theme+'-'+width+'.png')});
     }
   }
   const worker = page.locator('[data-center-worker="cell-worker"]');
   for (const key of ['Tab','ArrowDown']) {
-    await worker.locator('.maestro-worker-hide').focus();
-    for (const selector of ['.maestro-session-open','.maestro-worker-model','.maestro-worker-select']) {
+    await worker.locator('.board-worker-hide').focus();
+    for (const selector of ['.board-session-open','.board-worker-model','.board-worker-select']) {
       await page.keyboard.press(key);
       assert.equal(await worker.locator(selector).evaluate(element=>element===document.activeElement),true,key+': '+selector);
     }
   }
-  await worker.locator('.maestro-worker-model').press('ArrowUp');
-  assert.equal(await worker.locator('.maestro-session-open').evaluate(element=>element===document.activeElement),true,'Up reaches open above model');
+  await worker.locator('.board-worker-model').press('ArrowUp');
+  assert.equal(await worker.locator('.board-session-open').evaluate(element=>element===document.activeElement),true,'Up reaches open above model');
   await page.keyboard.press('ArrowUp');
-  assert.equal(await worker.locator('.maestro-worker-hide').evaluate(element=>element===document.activeElement),true);
+  assert.equal(await worker.locator('.board-worker-hide').evaluate(element=>element===document.activeElement),true);
   for (const selector of ['[data-center-worker="cell-no-session"]','[data-team-worker="cell-team"]']) {
     const row = page.locator(selector);
-    await row.locator('.maestro-worker-hide').press('ArrowDown');
-    assert.equal(await row.locator('.maestro-worker-select').evaluate(element=>element===document.activeElement),true,'Unavailable controls are skipped');
+    await row.locator('.board-worker-hide').press('ArrowDown');
+    assert.equal(await row.locator('.board-worker-select').evaluate(element=>element===document.activeElement),true,'Unavailable controls are skipped');
   }
-  for (const selector of ['.maestro-session-open','.maestro-worker-model']) {
+  for (const selector of ['.board-session-open','.board-worker-model']) {
     await worker.locator(selector).click();
     assert.deepEqual(await page.evaluate(()=>window.sentMessages.filter(message=>message.type==='project.task.open').at(-1)),
       {type:'project.task.open',workflowId:'cell-flow',taskId:'cell-task',target:'run',agentId:'cell-worker',runId:'cell-run'},'Session target is preserved');
   }
-  await worker.locator('.maestro-worker-hide').click();
+  await worker.locator('.board-worker-hide').click();
   assert.deepEqual(await page.evaluate(()=>window.sentMessages.filter(message=>message.type==='worker.visibility').at(-1)),
     {type:'worker.visibility',agentId:'cell-worker',hidden:true},'Hide retains its display-only action');
 }
-async function checkMaestro(page) {
+async function checkHelperBoard(page) {
   const originalChatPage = page;
   const post = message => originalChatPage.evaluate(message => window.postMessage(message, '*'), message);
   const capability = {model:true,reasoning:true,fast:true,goal:true,taskModes:['direct','orchestrate','work']};
-  const init = {type:'host.initialize',panelId:'maestro-panel',agentId:'main-maestro',role:'main',runtimeAvailable:true,botsEnabled:false,botsAvailable:false,companionAvailable:false,executionMode:'workspace-write',capabilities:{submit:capability,send:capability}};
+  const init = {type:'host.initialize',panelId:'board-panel',agentId:'main-board',role:'main',runtimeAvailable:true,botsEnabled:false,botsAvailable:false,companionAvailable:false,executionMode:'workspace-write',capabilities:{submit:capability,send:capability}};
   await post(init);
   await post({type:"execution.updated",mode:"workspace-write"});
   const requestOnly = process.argv.includes('--request-view-only') || process.argv.includes('--request-format-only');
@@ -122,19 +122,19 @@ async function checkMaestro(page) {
 
     await post({type:'chat.started',id:request.id,text:request.text,attachments:[],submission:{businessMode:'maestro',taskMode:'orchestrate',goal:false,runId:'run-main',acceptedAt:'2026-10-07T20:00:00Z'}});
   }
-  const entries=[{id:'flow-one',title:'Integration flow',mainAgentId:'main-maestro',workAgentId:'worker',loopId:'loop-one',status:'active',updatedAt:'2026-10-07T20:00:00Z',tasks:[
+  const entries=[{id:'flow-one',title:'Integration flow',mainAgentId:'main-board',workAgentId:'worker',loopId:'loop-one',status:'active',updatedAt:'2026-10-07T20:00:00Z',tasks:[
     {id:'prior',title:'Prior completed task',workStatus:'completed',runs:[{role:'work',agentId:'worker',runId:'run-prior',status:'completed',receipt:{outcome:'completed'}}]},
     {id:'task-one',title:'Actual runtime task',description:'Original: preserve queue\nInterpretation: connect state\nAssumption: none',completionCriteria:'Runtime connected',workStatus:'running',allocation:{profile:{id:'work',reason:'Integration'},session:{strategy:'reuse',reason:'Same task'},writeScopeReason:'main.ts',dependencies:[{taskId:'prior',source:'receipt',revision:'r1',confirmed:true}],inputs:[{source:request.id,revision:'run-main',capturedAt:'2026-10-07T20:00:00Z',confirmed:true}],sharedResources:[{resource:'main.ts',ownerTaskId:'self',confirmed:true}],parallelCandidate:false},runs:[{role:'work',agentId:'worker',runId:'run-work',parentRunId:'run-main',status:'running',model:'designated-model',attempt:1,usage:{inputTokens:100,cachedInputTokens:20,outputTokens:null,reasoningOutputTokens:null},context:{observedAt:'2026-10-07T20:00:00Z',estimated:true},handoff:{slot:'B',epoch:2}}]}
   ]}];
-  assert.equal(await page.locator('#maestro-open, #maestro-mode, #maestro-center').count(),0);
+  assert.equal(await page.locator('#board-open, #board-mode, #board-center').count(),0);
   assert.equal(await page.locator('#timeline').isVisible(),true);
   const chatPage=page;
   page=await chatPage.context().browser().newPage();
   const centerErrors=[];page.on('pageerror',error=>centerErrors.push(error.message));
   await page.addInitScript(()=>{
-    // The Maestro fixture isolates worker controls from the separately tested conductor queue module.
+    // The board fixture isolates helper controls from the separately tested queue module.
     window.AgentFactoryChat=window.AgentFactoryChat||{};
-    window.AgentFactoryChat.conductorQueue=()=>({receive(){}});
+    window.AgentFactoryChat.inputQueue=()=>({receive(){}});
     window.saved=JSON.parse(sessionStorage.getItem('submission-restoration-fixture')||'null');window.sentMessages=[];
     window.acquireVsCodeApi=()=>({getState:()=>window.saved,setState:value=>{window.saved=value;},postMessage:message=>window.sentMessages.push(message)});
   });
@@ -182,41 +182,41 @@ async function checkMaestro(page) {
     await page.close();
     return;
   }
-  assert.equal(await page.locator('#maestro-refresh').getAttribute('aria-label'),'Refresh');
+  assert.equal(await page.locator('#board-refresh').getAttribute('aria-label'),'Refresh');
   // Human request 2026-10-13: Domains is the first view; the per-performer Workers view stays one tab away.
   assert.equal(await page.locator('#domain-center-view').getAttribute('aria-selected'),'true');
-  await page.locator('#maestro-workers-view').click();
-  assert.equal(await page.locator('#maestro-workers-view').getAttribute('aria-selected'),'true');
+  await page.locator('#board-workers-view').click();
+  assert.equal(await page.locator('#board-workers-view').getAttribute('aria-selected'),'true');
   // The center shares Main's surface and accent: same computed colours under the same theme variables.
   const mainSurface=await chatPage.evaluate(()=>getComputedStyle(document.documentElement).backgroundColor);
-  assert.equal(await page.locator('#maestro-center').evaluate(element=>getComputedStyle(element).backgroundColor),mainSurface);
+  assert.equal(await page.locator('#board-center').evaluate(element=>getComputedStyle(element).backgroundColor),mainSurface);
   await centerPost({type:'project.tasks',entries});
   assert.deepEqual(centerErrors,[],'The Control Center must render without a page exception');
   // The earlier checks look at every worker; the active scope (the first-visit default when work is active) has its own check.
-  if (await page.locator('#maestro-scope-all').isVisible()) await page.locator('#maestro-scope-all').click();
-  const workerTabCount=await page.locator('#maestro-workers-count').textContent();
-  assert.equal(workerTabCount,'1','The worker tab counts unique workers, not assignments; selected='+await page.locator('#maestro-workers-view').getAttribute('aria-selected')+' scope='+await page.locator('#maestro-scope-switch').isVisible()+' centerErrors='+JSON.stringify(centerErrors));
-  assert.equal(await page.locator('#maestro-observation').count(),0,'The separate observation line is removed');
-  assert.equal(await page.locator('#maestro-workspace').getAttribute('data-layout'),'list','No empty detail pane before a selection');
-  assert.equal(await page.locator('#maestro-detail').isHidden(),true);
+  if (await page.locator('#board-scope-all').isVisible()) await page.locator('#board-scope-all').click();
+  const workerTabCount=await page.locator('#board-workers-count').textContent();
+  assert.equal(workerTabCount,'1','The worker tab counts unique workers, not assignments; selected='+await page.locator('#board-workers-view').getAttribute('aria-selected')+' scope='+await page.locator('#board-scope-switch').isVisible()+' centerErrors='+JSON.stringify(centerErrors));
+  assert.equal(await page.locator('#board-observation').count(),0,'The separate observation line is removed');
+  assert.equal(await page.locator('#board-workspace').getAttribute('data-layout'),'list','No empty detail pane before a selection');
+  assert.equal(await page.locator('#board-detail').isHidden(),true);
   await page.locator('[data-select-worker=\"worker\"]').click();
-  assert.equal(await page.locator('#maestro-workspace').getAttribute('data-layout'),'split');
+  assert.equal(await page.locator('#board-workspace').getAttribute('data-layout'),'split');
   await openWorkerTask(page,'flow-one/task-one','worker');
-  await page.waitForFunction(()=>document.getElementById('maestro-detail').textContent.includes('designated-model'));
-  assert.match(await page.locator('#maestro-detail').textContent(),/inputTokens: 100/);
-  assert.match(await page.locator('#maestro-detail').textContent(),/outputTokens: Not recorded/);
-  assert.match(await page.locator('#maestro-detail').textContent(),new RegExp(request.id));
-  assert.equal(await page.locator('#maestro-detail pre').first().isVisible(),false,'Exact records stay collapsed by default');
-  await page.locator('#maestro-detail summary').filter({hasText:'Assignment and session'}).click();
-  await page.locator('#maestro-detail button').filter({hasText:'prior ·'}).click();
-  assert.equal(await page.locator('#maestro-detail').getAttribute('data-task-id'),'prior');
+  await page.waitForFunction(()=>document.getElementById('board-detail').textContent.includes('designated-model'));
+  assert.match(await page.locator('#board-detail').textContent(),/inputTokens: 100/);
+  assert.match(await page.locator('#board-detail').textContent(),/outputTokens: Not recorded/);
+  assert.match(await page.locator('#board-detail').textContent(),new RegExp(request.id));
+  assert.equal(await page.locator('#board-detail pre').first().isVisible(),false,'Exact records stay collapsed by default');
+  await page.locator('#board-detail summary').filter({hasText:'Assignment and session'}).click();
+  await page.locator('#board-detail button').filter({hasText:'prior ·'}).click();
+  assert.equal(await page.locator('#board-detail').getAttribute('data-task-id'),'prior');
   await page.getByRole('button',{name:'Back to agent',exact:true}).click();
   await openWorkerTask(page,'flow-one/task-one','worker');
-  await page.locator('#maestro-detail button').filter({hasText:'Execution records'}).click();
+  await page.locator('#board-detail button').filter({hasText:'Execution records'}).click();
   assert.deepEqual(await page.evaluate(()=>window.sentMessages.filter(value=>value.type==='project.task.open').at(-1)),{type:'project.task.open',workflowId:'flow-one',taskId:'task-one',target:'records'});
   await centerPost({type:'project.tasks',entries:[],error:'Fixture refresh unavailable'});
-  await page.waitForFunction(()=>document.querySelector('#maestro-tasks .maestro-error')?.textContent.includes('could not be refreshed'));
-  assert.match(await page.locator('#maestro-tasks .maestro-error').textContent(),/could not be refreshed/);
+  await page.waitForFunction(()=>document.querySelector('#board-tasks .board-error')?.textContent.includes('could not be refreshed'));
+  assert.match(await page.locator('#board-tasks .board-error').textContent(),/could not be refreshed/);
   assert.equal(await page.locator('[data-center-worker="worker"]').count(),1,'Refresh failure preserves known records');
   for (const [width,height] of [[795,700],[465,556],[721,402],[320,556]]) {
     await page.setViewportSize({width,height});
@@ -226,12 +226,12 @@ async function checkMaestro(page) {
         const colors=theme==='vscode-light'?['#fff','#333','#f3f3f3','#bbb']:theme==='vscode-high-contrast'?['#000','#fff','#000','#fff']:['#1e1e1e','#d4d4d4','#252526','#454545'];
         for(const [index,key] of ['--vscode-editor-background','--vscode-foreground','--vscode-editorWidget-background','--vscode-panel-border'].entries())document.documentElement.style.setProperty(key,colors[index]);
       },theme);
-      assert.equal(await page.locator('#maestro-center').isVisible(),true);
-      assert.ok(await page.locator('#maestro-center').evaluate(element=>element.scrollWidth<=element.clientWidth+1));
-      assert.equal(await page.locator('#maestro-refresh').isVisible(),true);
+      assert.equal(await page.locator('#board-center').isVisible(),true);
+      assert.ok(await page.locator('#board-center').evaluate(element=>element.scrollWidth<=element.clientWidth+1));
+      assert.equal(await page.locator('#board-refresh').isVisible(),true);
       if (process.env.WORKER_COUNT_EVIDENCE && (width===795 || width===320) && theme==='vscode-dark') await page.screenshot({path:path.join(process.env.WORKER_COUNT_EVIDENCE,'control-center-worker-count-20261010-140414-'+width+'.png')});
       // Narrow splits show the opened detail in place of the list.
-      assert.equal(await page.locator('#maestro-tasks').isVisible(),width>=760);
+      assert.equal(await page.locator('#board-tasks').isVisible(),width>=760);
     }
   }
   await page.setViewportSize({width:795,height:700});
@@ -239,14 +239,14 @@ async function checkMaestro(page) {
   updated[0].tasks[1].workStatus='completed';updated[0].tasks[1].runs[0].status='completed';updated[0].tasks[1].runs[0].receipt={outcome:'completed'};
   await centerPost({type:'project.tasks',entries:updated});
   // The worker row summarises its latest task; with both tasks finished it shows Completed.
-  await page.waitForFunction(()=>document.querySelector('[data-center-worker="worker"] .maestro-worker-status .maestro-state').textContent==='Completed');
-  await page.locator('#maestro-search').fill('Actual');
+  await page.waitForFunction(()=>document.querySelector('[data-center-worker="worker"] .board-worker-status .board-state').textContent==='Completed');
+  await page.locator('#board-search').fill('Actual');
   await page.evaluate(()=>{window.dispatchEvent(new Event('pagehide'));sessionStorage.setItem('submission-restoration-fixture',JSON.stringify(window.saved));});
   await page.reload();
   await centerPost({type:'project.tasks',entries});
-  await page.waitForFunction(()=>document.getElementById('maestro-detail').dataset.taskId==='task-one');
-  assert.equal(await page.locator('#maestro-search').inputValue(),'Actual');
-  await page.locator('#maestro-detail button').filter({hasText:'Add feedback reference'}).click();
+  await page.waitForFunction(()=>document.getElementById('board-detail').dataset.taskId==='task-one');
+  assert.equal(await page.locator('#board-search').inputValue(),'Actual');
+  await page.locator('#board-detail button').filter({hasText:'Add feedback reference'}).click();
   const feedback=await page.evaluate(()=>window.sentMessages.filter(value=>value.type==='project.task.open').at(-1));
   assert.deepEqual(feedback,{type:'project.task.open',workflowId:'flow-one',taskId:'task-one',target:'feedback'});
   await post({type:'composer.reference',text:'Feedback reference flow-one run-work'});
@@ -278,33 +278,33 @@ async function checkMaestro(page) {
   assert.deepEqual(centerErrors,[]);
   await page.close();
 }
-module.exports={checkMaestro, checkWorkerRowMotionView};
+module.exports={checkHelperBoard, checkWorkerRowMotionView};
 
 async function checkNoMatch(page, post, entries) {
   for (const language of ['en', 'ko']) {
     await page.goto(new URL('/center?lang=' + language, page.url()).href);
-    const empty = page.locator('#maestro-tasks .maestro-empty');
+    const empty = page.locator('#board-tasks .board-empty');
     const loading = language === 'en' ? 'Reading runtime records…' : '런타임 기록 조회 중…';
     const noRecords = language === 'en' ? 'No task records in this project yet' : '이 프로젝트에 작업 기록이 아직 없습니다';
     assert.equal(await empty.locator('.af-skeleton').getAttribute('aria-label'), loading);
     await post({type:'project.tasks', entries:[]});
     assert.equal(await empty.locator('p').textContent(), noRecords);
     await post({type:'project.tasks', entries});
-    await page.locator('#maestro-scope-all').click();
+    await page.locator('#board-scope-all').click();
     for (const view of ['workers', 'tasks']) {
-      await page.locator('#maestro-' + view + '-view').click();
-      await page.locator('#maestro-search').fill('unmatched-fixture-needle');
-      assert.equal(await page.locator('#maestro-tasks').evaluate(el => el.childElementCount), 0, 'No text, controls or placeholder box remains');
-      await page.locator('#maestro-refresh').click();
+      await page.locator('#board-' + view + '-view').click();
+      await page.locator('#board-search').fill('unmatched-fixture-needle');
+      assert.equal(await page.locator('#board-tasks').evaluate(el => el.childElementCount), 0, 'No text, controls or placeholder box remains');
+      await page.locator('#board-refresh').click();
       assert.equal(await empty.locator('p').textContent(), loading, 'Loading remains visible with unmatched records');
       await post({type:'project.tasks', entries});
-      assert.equal(await page.locator('#maestro-tasks').evaluate(el => el.childElementCount), 0);
-      await page.locator('#maestro-search').fill('');
-      assert.ok(await page.locator('#maestro-tasks').evaluate(el => el.childElementCount) > 0, 'Clearing search restores records');
+      assert.equal(await page.locator('#board-tasks').evaluate(el => el.childElementCount), 0);
+      await page.locator('#board-search').fill('');
+      assert.ok(await page.locator('#board-tasks').evaluate(el => el.childElementCount) > 0, 'Clearing search restores records');
     }
-    await page.locator('#maestro-workers-view').click();
+    await page.locator('#board-workers-view').click();
     await post({type:'project.tasks', entries:[{...entries[0], status:'completed', tasks:[entries[0].tasks[0]]}]});
-    await page.locator('#maestro-scope-active').click();
+    await page.locator('#board-scope-active').click();
     assert.equal(await empty.locator('p').textContent(), language === 'en' ? 'No agent is running, queued, waiting for a decision or failed.' : '실행 중·대기·결정 필요·실패 상태인 수행자가 없습니다.');
     assert.ok(await empty.locator('button').count() > 0, 'Active scope retains its show-all action');
     await page.reload();
@@ -343,47 +343,47 @@ function teamFixture(now, {extra=[], drop=[]}={}) {
 async function checkTeamView(page, post) {
   const now=Date.now();
   await page.setViewportSize({width:1200,height:760});
-  await page.locator('#maestro-workers-view').click();
-  await page.locator('#maestro-search').fill('');await selectFilter(page, '#maestro-status', '');await selectFilter(page, '#maestro-scope', '');await selectFilter(page, '#maestro-domain', '');
-  if (await page.locator('#maestro-workspace').getAttribute('data-layout')==='split') await page.getByRole('button',{name:'Back to list',exact:true}).click();
+  await page.locator('#board-workers-view').click();
+  await page.locator('#board-search').fill('');await selectFilter(page, '#board-status', '');await selectFilter(page, '#board-scope', '');await selectFilter(page, '#board-domain', '');
+  if (await page.locator('#board-workspace').getAttribute('data-layout')==='split') await page.getByRole('button',{name:'Back to list',exact:true}).click();
   await post(teamFixture(now));
   // Active scope: the 12 workers to watch (running, queued, waiting for a decision, failed), with real model, title and why.
-  await page.locator('#maestro-scope-active').click();
-  assert.equal(await page.locator('#maestro-scope-active').textContent(),'Active · attention 12');
-  assert.equal(await page.locator('#maestro-scope-all').textContent(),'All 244','Every worker counts, including those with team records only');
-  assert.equal(await page.locator('.maestro-worker-row[data-center-worker]').count(),12);
+  await page.locator('#board-scope-active').click();
+  assert.equal(await page.locator('#board-scope-active').textContent(),'Active · attention 12');
+  assert.equal(await page.locator('#board-scope-all').textContent(),'All 244','Every worker counts, including those with team records only');
+  assert.equal(await page.locator('.board-worker-row[data-center-worker]').count(),12);
   const decision=page.locator('[data-center-worker="team-w008"]');
-  assert.deepEqual(await decision.evaluate(row=>[row.querySelector('.maestro-model-label').textContent,row.querySelector('.maestro-worker-purpose').textContent,row.querySelector('.maestro-worker-status .maestro-state').dataset.status,row.querySelector('.maestro-worker-wait')?.textContent]),
+  assert.deepEqual(await decision.evaluate(row=>[row.querySelector('.board-model-label').textContent,row.querySelector('.board-worker-purpose').textContent,row.querySelector('.board-worker-status .board-state').dataset.status,row.querySelector('.board-worker-wait')?.textContent]),
     ['gpt-6-luna','작업 team-w008 제목은 길어도 읽을 수 있어야 함','decision','Waiting for your decision']);
-  assert.equal(await page.locator('[data-center-worker="team-w005"] .maestro-worker-wait').textContent(),'Queued behind earlier work');
-  assert.equal(await page.locator('[data-center-worker="team-w010"] .maestro-worker-failed').textContent(),'1 failed','A failed loop is visible on its worker');
-  assert.equal(await page.locator('[data-center-worker="team-w006"] .maestro-model-label').textContent(),'claude · default model','Without a recorded model only the recorded provider is named, never a guessed model');
+  assert.equal(await page.locator('[data-center-worker="team-w005"] .board-worker-wait').textContent(),'Queued behind earlier work');
+  assert.equal(await page.locator('[data-center-worker="team-w010"] .board-worker-failed').textContent(),'1 failed','A failed loop is visible on its worker');
+  assert.equal(await page.locator('[data-center-worker="team-w006"] .board-model-label').textContent(),'claude · default model','Without a recorded model only the recorded provider is named, never a guessed model');
   // A search looks at everyone even in the active scope; switching to all lists every worker plus the team-only group.
-  await page.locator('#maestro-search').fill('team-w199');
+  await page.locator('#board-search').fill('team-w199');
   assert.equal(await page.locator('[data-center-worker="team-w199"]').count(),1);
-  await page.locator('#maestro-search').fill('');
-  await page.locator('#maestro-scope-all').click();
-  assert.equal(await page.locator('.maestro-worker-row[data-center-worker]').count(),240);
-  assert.equal(await page.locator('.maestro-section-toggle[data-center-group="[\\"team-only\\"]"]').count(),1);
-  await page.locator('.maestro-section-toggle[data-center-group="[\\"team-only\\"]"]').click();
+  await page.locator('#board-search').fill('');
+  await page.locator('#board-scope-all').click();
+  assert.equal(await page.locator('.board-worker-row[data-center-worker]').count(),240);
+  assert.equal(await page.locator('.board-section-toggle[data-center-group="[\\"team-only\\"]"]').count(),1);
+  await page.locator('.board-section-toggle[data-center-group="[\\"team-only\\"]"]').click();
   assert.equal(await page.locator('[data-team-worker]').count(),4);
   await checkWorkerControls(page, 'Team-only workers');
   const teamRow=page.locator('[data-team-worker="team-direct-4"]');
-  await teamRow.locator('.maestro-worker-hide').focus();
+  await teamRow.locator('.board-worker-hide').focus();
   await page.keyboard.press('ArrowDown');
-  assert.equal(await teamRow.locator('.maestro-worker-select').evaluate(element=>element===document.activeElement),true);
+  assert.equal(await teamRow.locator('.board-worker-select').evaluate(element=>element===document.activeElement),true);
   await page.keyboard.press('ArrowUp');
-  assert.equal(await teamRow.locator('.maestro-worker-hide').evaluate(element=>element===document.activeElement),true,'Static team model labels are skipped');
+  assert.equal(await teamRow.locator('.board-worker-hide').evaluate(element=>element===document.activeElement),true,'Static team model labels are skipped');
   assert.equal(await page.locator('[data-team-worker="team-direct-4"] [data-document]').count(),0);
-  await page.locator('[data-team-worker="team-direct-4"] .maestro-worker-select').click();
-  assert.deepEqual(await page.locator('#maestro-detail > .maestro-worker-docs [data-document]').evaluateAll(items=>items.map(item=>item.dataset.document+':'+(item.tagName==='BUTTON'?'open':item.textContent))),['request:open','result:No report','receipt:open']);
+  await page.locator('[data-team-worker="team-direct-4"] .board-worker-select').click();
+  assert.deepEqual(await page.locator('#board-detail > .board-worker-docs [data-document]').evaluateAll(items=>items.map(item=>item.dataset.document+':'+(item.tagName==='BUTTON'?'open':item.textContent))),['request:open','result:No report','receipt:open']);
   await page.getByRole('button',{name:'Back to list',exact:true}).click();
-  await page.locator('[data-team-worker="team-direct-1"] .maestro-worker-select').click();
-  await page.locator('#maestro-detail > .maestro-worker-docs [data-document="receipt"]').click();
+  await page.locator('[data-team-worker="team-direct-1"] .board-worker-select').click();
+  await page.locator('#board-detail > .board-worker-docs [data-document="receipt"]').click();
   assert.deepEqual(await page.evaluate(()=>window.sentMessages.filter(value=>value.type==='team.run.open').at(-1)),{type:'team.run.open',agentId:'team-direct-1',runId:'run-team-direct-1',document:'receipt'});
   await page.getByRole('button',{name:'Back to list',exact:true}).click();
   // Reading position: scroll into the middle, then refresh with new workers added above and a different order.
-  const list=page.locator('#maestro-tasks');
+  const list=page.locator('#board-tasks');
   await list.evaluate(node=>{node.scrollTop=node.scrollHeight*0.45;});
   const anchor=await list.evaluate(node=>{const top=node.getBoundingClientRect().top;const row=[...node.querySelectorAll('[data-center-worker]')].find(item=>item.getBoundingClientRect().bottom>top+1);return {id:row.dataset.centerWorker,offset:row.getBoundingClientRect().top-top};});
   await post(teamFixture(now,{extra:['team-new-000','team-new-001','team-new-002']}));
@@ -400,44 +400,44 @@ async function checkTeamView(page, post) {
   assert.equal(await page.locator('[data-center-worker="'+neighbour+'"]').getAttribute('data-probe'),marker);
   // Selection, detail, collapsed group, filter and pane width survive refreshes.
   await page.locator('[data-select-worker="'+neighbour+'"]').click();
-  await page.locator('#maestro-splitter').focus();await page.keyboard.press('ArrowLeft');
+  await page.locator('#board-splitter').focus();await page.keyboard.press('ArrowLeft');
   const width=await page.evaluate(()=>window.saved.centerListWidth);
-  const domainB=await page.locator('.maestro-domain-toggle').nth(1).getAttribute('data-center-group');
-  await page.locator('.maestro-domain-toggle').nth(1).click();
-  await selectFilter(page, '#maestro-status', '');
+  const domainB=await page.locator('.board-domain-toggle').nth(1).getAttribute('data-center-group');
+  await page.locator('.board-domain-toggle').nth(1).click();
+  await selectFilter(page, '#board-status', '');
   await post(teamFixture(now,{extra:['team-new-000','team-new-001','team-new-002','team-new-003'],drop:[anchor.id]}));
-  assert.equal(await page.locator('#maestro-detail').getAttribute('data-worker-id'),neighbour,'The opened worker stays open');
+  assert.equal(await page.locator('#board-detail').getAttribute('data-worker-id'),neighbour,'The opened worker stays open');
   assert.equal(await page.evaluate(()=>window.saved.centerListWidth),width);
-  assert.equal(await page.locator('.maestro-domain-toggle[data-center-group="'+domainB.replace(/"/g,'\\"')+'"]').getAttribute('aria-expanded'),'false','A collapsed group stays collapsed');
-  await page.locator('.maestro-domain-toggle[data-center-group="'+domainB.replace(/"/g,'\\"')+'"]').click();
+  assert.equal(await page.locator('.board-domain-toggle[data-center-group="'+domainB.replace(/"/g,'\\"')+'"]').getAttribute('aria-expanded'),'false','A collapsed group stays collapsed');
+  await page.locator('.board-domain-toggle[data-center-group="'+domainB.replace(/"/g,'\\"')+'"]').click();
   // Team history: requested for the opened worker; a reply to a superseded request is dropped, the latest is shown.
   const requests=await page.evaluate(()=>window.sentMessages.filter(value=>value.type==='team.history.request'));
   const latest=requests.filter(value=>value.agentId===neighbour).at(-1);
   assert.ok(latest,'History is requested for the opened worker');
   await post({type:'team.history',requestId:latest.requestId-1,history:{status:'ok',agentId:neighbour,tasks:[{taskId:'stale',title:'Stale reply',state:'completed',runs:[]}]}});
-  assert.doesNotMatch(await page.locator('#maestro-detail').textContent(),/Stale reply/,'An older reply is dropped');
+  assert.doesNotMatch(await page.locator('#board-detail').textContent(),/Stale reply/,'An older reply is dropped');
   await post({type:'team.history',requestId:latest.requestId,history:{status:'ok',agentId:neighbour,tasks:[
     {workflowId:'flow-x',taskId:'task-now',title:'Current work '+'with a long recorded request title '.repeat(8),state:'current',runs:[{runId:'run-2',status:'running',model:'claude-opus-5-5',trigger:'steering',report:'pending',receipt:'pending'}]},
     {workflowId:'flow-y',taskId:'task-old',title:'Earlier work',state:'completed',runs:[{runId:'run-1',status:'completed',model:'gpt-6-luna',trigger:'initial',report:'missing',receipt:'present'}]}]}});
-  const history=page.locator('#maestro-detail .maestro-team-history');
+  const history=page.locator('#board-detail .board-team-history');
   // One history: the worker's recorded task and the two team-only tasks, each once, current work apart from the rest.
   assert.match(await history.textContent(),/3 tasks · 3 runs/);
-  assert.deepEqual(await history.locator('.maestro-team-group h4').allTextContents(),['Current · 1','History · 2'],'Current work apart from the accumulated history');
-  assert.equal(await page.locator('#maestro-detail .maestro-team-history').count(),1,'Task history and team runs are one section');
+  assert.deepEqual(await history.locator('.board-team-group h4').allTextContents(),['Current · 1','History · 2'],'Current work apart from the accumulated history');
+  assert.equal(await page.locator('#board-detail .board-team-history').count(),1,'Task history and team runs are one section');
   assert.deepEqual(await history.locator('[data-team-run="run-1"] [data-document]').evaluateAll(items=>items.map(item=>item.dataset.document+':'+(item.tagName==='BUTTON'?'open':item.textContent))),['request:open','result:No report','receipt:open']);
   assert.match(await history.locator('[data-team-run="run-2"]').textContent(),/Added instruction.*claude-opus-5-5/);
   // Long recorded titles ellipsize inside the detail column; neither history block widens the pane.
-  assert.ok(await page.locator('#maestro-detail').evaluate(detail=>detail.scrollWidth<=detail.clientWidth+1),'The detail does not scroll sideways for long history titles');
+  assert.ok(await page.locator('#board-detail').evaluate(detail=>detail.scrollWidth<=detail.clientWidth+1),'The detail does not scroll sideways for long history titles');
   // A runtime without team records: a plain note in the detail; the list and its task history still work.
   await post({...teamFixture(now),team:{status:'unsupported'}});
-  assert.match(await page.locator('#maestro-detail .maestro-team-history').textContent(),/installed plugin has no team records/);
-  assert.ok(await page.locator('.maestro-worker-row[data-center-worker]').count()>=240);
+  assert.match(await page.locator('#board-detail .board-team-history').textContent(),/installed plugin has no team records/);
+  assert.ok(await page.locator('.board-worker-row[data-center-worker]').count()>=240);
   // Widths: 889 (split, list wider by default), narrow and wide: no overflow; the title column keeps readable room.
   await post(teamFixture(now));
-  await page.locator('#maestro-splitter').focus();await page.keyboard.press('Home');
+  await page.locator('#board-splitter').focus();await page.keyboard.press('Home');
   for (const width of [1400,889,600,360]) {
     await page.setViewportSize({width,height:760});await page.waitForTimeout(60);
-    const layout=await page.evaluate(()=>{const space=document.getElementById('maestro-workspace'),list=document.getElementById('maestro-tasks');const title=list.querySelector('.maestro-worker-title');
+    const layout=await page.evaluate(()=>{const space=document.getElementById('board-workspace'),list=document.getElementById('board-tasks');const title=list.querySelector('.board-worker-title');
       return {overflow:space.scrollWidth>space.clientWidth+1||list.scrollWidth>list.clientWidth+1,title:title?Math.round(title.getBoundingClientRect().width):0,listShown:getComputedStyle(list).display!=='none'};});
     assert.equal(layout.overflow,false,width+': no overflow '+JSON.stringify(layout));
     if (width===889) assert.ok(layout.title>=140,'889: the title column keeps readable room beside the detail '+JSON.stringify(layout));
@@ -453,16 +453,16 @@ async function checkPaneSplitter(page, post) {
   const task=(id,agent,title)=>({id,title,workAgentId:agent,workStatus:'completed',runs:[{role:'work',agentId:agent,runId:'run-'+id,status:'completed',model:'claude-opus-5-5',finishedAt:at(5),receipt:{outcome:'completed'},result:{availability:'recorded',summary:'결과 '+title}}],commands:[]});
   const entries=['a','b','c'].map(id=>({id:'flow-'+id,title:id,status:'completed',mainAgentId:'main-a',loopId:'loop-'+id,workAgentId:'split-'+id,updatedAt:at(1),tasks:[task('t-'+id,'split-'+id,'긴 제목을 가진 작업 '+id+' 분할 경계 조절 확인용')]}));
   await page.setViewportSize({width:889,height:700});
-  await page.locator('#maestro-workers-view').click();
-  await page.locator('#maestro-search').fill('');await selectFilter(page, '#maestro-status', '');await selectFilter(page, '#maestro-domain', '');
+  await page.locator('#board-workers-view').click();
+  await page.locator('#board-search').fill('');await selectFilter(page, '#board-status', '');await selectFilter(page, '#board-domain', '');
   await post({type:'project.tasks',entries,domains:{revision:1,domains:[],assignments:{},removedWorkers:{}}});
-  const splitter=page.locator('#maestro-splitter');
+  const splitter=page.locator('#board-splitter');
   assert.equal(await splitter.isHidden(),true,'No splitter while no detail is open');
   await page.locator('[data-select-worker="split-a"]').click();
   assert.equal(await splitter.isVisible(),true);
   assert.deepEqual(await splitter.evaluate(node=>[node.getAttribute('role'),node.getAttribute('aria-orientation'),node.tabIndex,Boolean(node.getAttribute('aria-label'))]),['separator','vertical',0,true]);
-  const widths=()=>page.evaluate(()=>{const list=document.getElementById('maestro-tasks').getBoundingClientRect(),detail=document.getElementById('maestro-detail').getBoundingClientRect(),bar=document.getElementById('maestro-splitter').getBoundingClientRect(),space=document.getElementById('maestro-workspace');
-    const title=document.querySelector('.maestro-worker-title');return {list:Math.round(list.width),detail:Math.round(detail.width),bar:Math.round(bar.width),title:Math.round(title.getBoundingClientRect().width),fits:Math.round(list.width+bar.width+detail.width)<=space.clientWidth+1,overflow:space.scrollWidth>space.clientWidth+1,listOverflow:document.getElementById('maestro-tasks').scrollWidth>document.getElementById('maestro-tasks').clientWidth+1};});
+  const widths=()=>page.evaluate(()=>{const list=document.getElementById('board-tasks').getBoundingClientRect(),detail=document.getElementById('board-detail').getBoundingClientRect(),bar=document.getElementById('board-splitter').getBoundingClientRect(),space=document.getElementById('board-workspace');
+    const title=document.querySelector('.board-worker-title');return {list:Math.round(list.width),detail:Math.round(detail.width),bar:Math.round(bar.width),title:Math.round(title.getBoundingClientRect().width),fits:Math.round(list.width+bar.width+detail.width)<=space.clientWidth+1,overflow:space.scrollWidth>space.clientWidth+1,listOverflow:document.getElementById('board-tasks').scrollWidth>document.getElementById('board-tasks').clientWidth+1};});
   const initial=await widths();
   assert.ok(initial.fits&&!initial.overflow&&!initial.listOverflow,'Default split fits '+JSON.stringify(initial));
   const centre=async()=>{const box=await splitter.boundingBox();return {x:box.x+box.width/2,y:box.y+box.height/2};};
@@ -495,7 +495,7 @@ async function checkPaneSplitter(page, post) {
   await page.keyboard.press('ArrowRight');assert.equal((await widths()).list,before,'ArrowRight widens it back');
   await page.keyboard.press('Shift+ArrowLeft');assert.equal((await widths()).list,before-96,'Shift moves four steps');
   await page.keyboard.press('End');assert.ok((await widths()).detail>=340&&(await widths()).fits,'End gives the list its largest width');
-  assert.equal(await page.evaluate(()=>document.activeElement.id),'maestro-splitter','Focus stays on the splitter');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'board-splitter','Focus stays on the splitter');
   // Home and double-click restore the default width and clear the saved choice.
   await page.keyboard.press('Home');
   assert.deepEqual([(await widths()).list,await page.evaluate(()=>window.saved?.centerListWidth)],[initial.list,undefined],'Home restores the default');
@@ -503,7 +503,7 @@ async function checkPaneSplitter(page, post) {
   await splitter.dblclick();
   assert.deepEqual([(await widths()).list,await page.evaluate(()=>window.saved?.centerListWidth)],[initial.list,undefined],'Double-click restores the default');
   // A row can still be dragged: grabbing a row moves the worker, not the boundary.
-  const rowBefore=(await widths()).list;await page.locator('[data-center-worker="split-a"] .maestro-role').dragTo(page.locator('[data-center-worker="split-c"] .maestro-role'));
+  const rowBefore=(await widths()).list;await page.locator('[data-center-worker="split-a"] .board-role').dragTo(page.locator('[data-center-worker="split-c"] .board-role'));
   assert.equal((await widths()).list,rowBefore,'Dragging a row does not resize the panes');
   // A saved width is clamped when the window shrinks, and nothing overflows at any width.
   await page.keyboard.press('Escape');
@@ -512,7 +512,7 @@ async function checkPaneSplitter(page, post) {
     await page.setViewportSize({width,height:700});await page.waitForTimeout(80);
     const layout=await widths();
     if (width>=760) assert.ok(layout.list>=280&&layout.detail>=340&&layout.fits&&!layout.overflow,width+': both panes stay usable '+JSON.stringify(layout));
-    else assert.equal(await page.evaluate(()=>getComputedStyle(document.getElementById('maestro-splitter')).display),'none',width+': below the split breakpoint the detail replaces the list and the splitter is gone');
+    else assert.equal(await page.evaluate(()=>getComputedStyle(document.getElementById('board-splitter')).display),'none',width+': below the split breakpoint the detail replaces the list and the splitter is gone');
     if (process.env.PANE_SPLIT_EVIDENCE&&width===889) await page.screenshot({path:path.join(process.env.PANE_SPLIT_EVIDENCE,'after-20261011-pane-width-fixture-889-wide-list.png')});
   }
   await page.setViewportSize({width:889,height:700});
@@ -521,7 +521,7 @@ async function checkPaneSplitter(page, post) {
 }
 // The worker view lists each worker once; its tasks open from the worker's detail.
 async function openWorkerTask(page, task, agent) {
-  const inDetail=page.locator('#maestro-detail [data-center-task="'+task+'"][data-center-agent="'+agent+'"]');
+  const inDetail=page.locator('#board-detail [data-center-task="'+task+'"][data-center-agent="'+agent+'"]');
   if (!await inDetail.count()) await page.locator('[data-select-worker="'+agent+'"]').click();
   await inDetail.click();
 }
@@ -567,7 +567,7 @@ async function checkRequestView(page, post) {
       await post({ type: 'request.view', view: { ...actual, fields } });
       if (name === 'before') await page.evaluate(() => {
         const sheet = [...document.styleSheets].find(s => s.href?.endsWith('/theme.css'));
-        sheet.insertRule('.maestro-request-markdown blockquote { background: var(--vscode-textBlockQuote-background, #222); }', sheet.cssRules.length);
+        sheet.insertRule('.board-request-markdown blockquote { background: var(--vscode-textBlockQuote-background, #222); }', sheet.cssRules.length);
       });
       const actualEvidence = await page.locator('#request-panel-0').evaluate(el => ({ html: el.innerHTML, text: el.innerText,
         codeBlocks: el.querySelectorAll('pre').length,
@@ -610,7 +610,7 @@ async function checkRequestView(page, post) {
       fields: { content: 'A-1: 창 재열기 검사 추가', reason: '복원 누락', impact: '설정 검사', completion: '' } },
       { number: 2, baseRevision: 2, text: 'A-2: 한국어 긴 요청을 보존', status: 'delivered' }],
     original, metadata: JSON.stringify({ taskId: 'task-A', requestRevision: 3, receiptRequestHash: 'original-bound-hash' }, null, 2) };
-  const focus = page.locator('#maestro-refresh');
+  const focus = page.locator('#board-refresh');
   for (const theme of ['vscode-dark', 'vscode-light', 'vscode-high-contrast']) {
     await page.evaluate(theme => { document.body.className = theme; }, theme);
     for (const width of [320, 890]) {
@@ -620,7 +620,7 @@ async function checkRequestView(page, post) {
       assert.equal(await dialog.getAttribute('aria-labelledby'), 'request-view-title');
       assert.match(await dialog.locator('h3').first().textContent(), /목표/);
       // Scope's English Do / Do not subheadings show in the UI language (message 3e21c9f0).
-      assert.deepEqual(await dialog.locator('#request-panel-0 .maestro-request-markdown h3').allInnerTexts(), ['해야 할 것', '하지 말아야 할 것']);
+      assert.deepEqual(await dialog.locator('#request-panel-0 .board-request-markdown h3').allInnerTexts(), ['해야 할 것', '하지 말아야 할 것']);
       assert.equal(await dialog.getByRole('tab', { name: '수행요청서', exact: true }).getAttribute('aria-selected'), 'true');
       assert.doesNotMatch(await dialog.innerText(), /A-1: 창 재열기 검사 추가/, 'Baseline and delta forms are separate');
       await dialog.getByRole('tab', { name: '수행요청서', exact: true }).focus();
@@ -632,7 +632,7 @@ async function checkRequestView(page, post) {
       assert.match(await dialog.innerText(), /요청 사유[\s\S]*복원 누락/);
       assert.match(await dialog.innerText(), /전달 상태[\s\S]*전달됨/);
       assert.doesNotMatch(await dialog.innerText(), /반영 완료/);
-      assert.equal(await dialog.locator('.maestro-request-change').count(), 2);
+      assert.equal(await dialog.locator('.board-request-change').count(), 2);
       assert.equal(await dialog.locator('details[data-request-record]').count(), 2);
       assert.equal(await dialog.locator('details[open]').count(), 0, 'Original and machine records begin separated and collapsed');
       const originalFold = dialog.locator('details[data-request-record="original"]'); await originalFold.locator('summary').focus();
@@ -672,7 +672,7 @@ async function checkRequestView(page, post) {
       changes: [{ text: '# 요청 사유\n복원 누락', fields: { content: '', reason: '**복원** 누락', impact: '', completion: '' } }] } });
     const dialog = page.getByRole('dialog');
     const baseline = dialog.locator('#request-panel-0');
-    assert.equal(await baseline.locator('.maestro-block').count(), 1, 'Empty sections have no headings or placeholder copy');
+    assert.equal(await baseline.locator('.board-block').count(), 1, 'Empty sections have no headings or placeholder copy');
     assert.equal(await baseline.locator('strong').textContent(), '설정');
     assert.equal(await baseline.locator('ul > li').count(), 2);
     assert.equal(await baseline.locator('table tbody tr').count(), 1);
@@ -682,12 +682,12 @@ async function checkRequestView(page, post) {
     assert.equal(await page.evaluate(() => !!window.requestScriptExecuted), false);
     assert.doesNotMatch(await baseline.innerText(), /기록 없음/);
     assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Wide tables and code do not widen the dialog');
-    assert.ok(await baseline.locator('.maestro-request-table').evaluate(el => el.scrollWidth > el.clientWidth), 'Wide table scrolls locally');
-    await baseline.locator('.maestro-request-table').focus();
-    assert.equal(await baseline.locator('.maestro-request-table').evaluate(el => document.activeElement === el), true);
+    assert.ok(await baseline.locator('.board-request-table').evaluate(el => el.scrollWidth > el.clientWidth), 'Wide table scrolls locally');
+    await baseline.locator('.board-request-table').focus();
+    assert.equal(await baseline.locator('.board-request-table').evaluate(el => document.activeElement === el), true);
     if (process.env.REQUEST_VIEW_EVIDENCE) await page.screenshot({ path: path.join(process.env.REQUEST_VIEW_EVIDENCE, 'request-markdown-' + width + '.png') });
     await dialog.getByRole('tab', { name: '추가 수행 요청 (1)', exact: true }).click();
-    assert.equal(await dialog.locator('#request-panel-1 .maestro-block').count(), 1, 'A reason-only change does not duplicate the source as content');
+    assert.equal(await dialog.locator('#request-panel-1 .board-block').count(), 1, 'A reason-only change does not duplicate the source as content');
     assert.equal(await dialog.locator('#request-panel-1 strong').textContent(), '복원');
     assert.equal(await dialog.locator('#request-panel-1 details pre').textContent(), '# 요청 사유\n복원 누락');
     await page.keyboard.press('Escape');
@@ -706,7 +706,7 @@ async function checkRequestView(page, post) {
     const dialog = page.getByRole('dialog');
     assert.equal(await dialog.locator('h2').textContent(), '내부 실행 알림');
     assert.equal(await dialog.getByRole('tab').count(), 0, 'Machine notifications are not presented as work requests or additions');
-    assert.equal(await dialog.locator('.maestro-block').count(), 0);
+    assert.equal(await dialog.locator('.board-block').count(), 0);
     assert.doesNotMatch(await dialog.innerText(), /Engine workflow result|loop-internal|executionPolicy|내부 실행 기록/);
     assert.equal(await dialog.locator('details[open]').count(), 0);
     if (process.env.REQUEST_VIEW_EVIDENCE) await page.screenshot({ path: path.join(process.env.REQUEST_VIEW_EVIDENCE, 'internal-request-' + width + '.png') });
@@ -723,16 +723,16 @@ async function checkRequestView(page, post) {
   const entry = { id: 'flow-A', title: 'A', workAgentId: 'worker-A', status: 'active', tasks: [{ ...task, workStatus: 'running' }] };
   const independent = { id: 'flow-B', title: 'B', workAgentId: 'worker-A', status: 'completed', tasks: [{ id: 'task-B', title: '같은 제목', workStatus: 'completed' }] };
   await post({ type: 'project.tasks', entries: [entry, independent] });
-  await page.locator('#maestro-tasks-view').click();
-  assert.equal(await page.locator('.maestro-card').count(), 2, 'A and identical-title B stay two tasks');
+  await page.locator('#board-tasks-view').click();
+  assert.equal(await page.locator('.board-card').count(), 2, 'A and identical-title B stay two tasks');
   const card = page.locator('[data-center-task="flow-A/task-A"]');
   await card.click();
-  assert.match(await page.locator('.maestro-summary').textContent(), /수정 2회/);
+  assert.match(await page.locator('.board-summary').textContent(), /수정 2회/);
   for (const [status, loopStatus, badge] of [['failed', 'runtime-error', 'failed'], ['completed', 'completed', 'completed']]) {
     await post({ type: 'project.tasks', entries: [{ ...entry, status: loopStatus, tasks: [{ ...task, workStatus: status, runs: [{ ...task.runs[0], status,
       ...(status === 'completed' ? { receipt: { outcome: 'completed' } } : {}) }] }] }, independent] });
-    assert.equal(await page.locator('.maestro-card').count(), 2);
-    assert.equal(await card.locator('.maestro-state').first().getAttribute('data-status'), badge);
+    assert.equal(await page.locator('.board-card').count(), 2);
+    assert.equal(await card.locator('.board-state').first().getAttribute('data-status'), badge);
   }
 }
 
@@ -751,58 +751,58 @@ async function checkWorkers(page, post, chatPage) {
     {id:'stale-decision',title:'Decision overtaken by cancellation',workAgentId:'worker-stale',workStatus:'cancelled',runs:[{role:'work',agentId:'worker-stale',runId:'run-stale',status:'needs-human-decision',finishedAt:at(20)}]},
     {id:'open-decision',title:'Decision still open',workAgentId:'worker-decision',workStatus:'blocked',runs:[{role:'work',agentId:'worker-decision',runId:'run-decision',status:'needs-human-decision',finishedAt:at(10)}]},
     {id:'unassigned',title:'Still visible in task view',workStatus:'pending'}]}];
-  await page.locator('#maestro-search').fill('');
-  await page.locator('#maestro-workers-view').click();await post({type:'project.tasks',entries});
+  await page.locator('#board-search').fill('');
+  await page.locator('#board-workers-view').click();await post({type:'project.tasks',entries});
   // Worker view: domain → one row per worker (its membership or latest task's domain) → the latest task as its summary.
-  assert.deepEqual(await page.locator('.maestro-domain-toggle').evaluateAll(items=>items.map(item=>[item.dataset.domain,item.getAttribute('aria-expanded')])),
+  assert.deepEqual(await page.locator('.board-domain-toggle').evaluateAll(items=>items.map(item=>[item.dataset.domain,item.getAttribute('aria-expanded')])),
     [['__required','true'],['Extension','true'],['Runtime','true']],'Workers without a domain lead, under "Domain required" (no unclassified group)');
   assert.equal(await page.locator('[data-domain="__required"]').textContent(),'Domain required · Agents 3 · 3 assignments','Domain header counts workers and assignments');
   assert.equal(await page.locator('[data-section]').count(),0,'No status/time section replaces the worker grouping');
-  const workersIn=domain=>page.locator('[data-domain="'+domain+'"]').evaluate(header=>{const ids=[];for(let node=header.nextElementSibling;node&&!node.classList.contains('maestro-domain-toggle');node=node.nextElementSibling)if(node.dataset.centerWorker)ids.push(node.dataset.centerWorker);return ids;});
+  const workersIn=domain=>page.locator('[data-domain="'+domain+'"]').evaluate(header=>{const ids=[];for(let node=header.nextElementSibling;node&&!node.classList.contains('board-domain-toggle');node=node.nextElementSibling)if(node.dataset.centerWorker)ids.push(node.dataset.centerWorker);return ids;});
   assert.deepEqual(await workersIn('Extension'),['worker-verifier']);
   assert.deepEqual(await workersIn('Runtime'),['worker-reused'],'A worker is listed once, under its latest task\'s domain');
   assert.deepEqual(await workersIn('__required'),['worker-decision','worker-pending','worker-stale'],'Attention, then running/waiting, then recent');
   assert.equal(await page.locator('[data-center-worker="worker-reused"]').count(),1,'Not repeated per task or run');
   const reused=page.locator('[data-center-worker="worker-reused"]');
   // The worker is named by the model its runs recorded; the ID stays the link key.
-  assert.equal(await reused.locator('.maestro-row-title').textContent(),'fixture-model');
-  assert.equal(await page.locator('[data-center-worker="worker-pending"] .maestro-row-title').textContent(),'Model not recorded','No model is invented without a run');
+  assert.equal(await reused.locator('.board-row-title').textContent(),'fixture-model');
+  assert.equal(await page.locator('[data-center-worker="worker-pending"] .board-row-title').textContent(),'Model not recorded','No model is invented without a run');
   // The model opens the worker's own session; the title opens its detail. Both keep the exact agent ID.
-  assert.equal(await reused.locator('.maestro-row-title').getAttribute('data-open-session'),'worker-reused');
-  assert.equal(await reused.locator('.maestro-worker-select').getAttribute('data-select-worker'),'worker-reused');
-  assert.equal(await reused.locator('.maestro-worker-status .maestro-state').textContent(),'Running','The row state is the open task, not a past result');
+  assert.equal(await reused.locator('.board-row-title').getAttribute('data-open-session'),'worker-reused');
+  assert.equal(await reused.locator('.board-worker-select').getAttribute('data-select-worker'),'worker-reused');
+  assert.equal(await reused.locator('.board-worker-status .board-state').textContent(),'Running','The row state is the open task, not a past result');
   // Four columns in one row, in this order: worker | title (the row's task) | state | history; the work area follows.
-  assert.deepEqual(await reused.evaluate(row=>[...row.children].map(cell=>cell.className.split(' ')[0])),['maestro-worker-cell','maestro-worker-title','maestro-worker-status','maestro-worker-work']);
+  assert.deepEqual(await reused.evaluate(row=>[...row.children].map(cell=>cell.className.split(' ')[0])),['board-worker-cell','board-worker-title','board-worker-status','board-worker-work']);
   // Title, state and the line under the row all describe one task: the worker's most urgent open task (else its newest).
   // Column 2: the sub-domain on line 1 (none recorded here); line 2 under it is the running task's title until its run records an action.
-  assert.equal(await reused.locator('.maestro-worker-title').textContent(),'Not recorded','Line 1 is the recorded sub-domain');
-  assert.equal(await reused.locator('.maestro-worker-purpose').textContent(),'Read contract','Without a recorded action line 2 keeps the row\'s own task');
-  assert.match(await reused.locator('.maestro-worker-title').getAttribute('title'),/Employment purpose: Result read failed/,'The first assignment stays in the tooltip');
+  assert.equal(await reused.locator('.board-worker-title').textContent(),'Not recorded','Line 1 is the recorded sub-domain');
+  assert.equal(await reused.locator('.board-worker-purpose').textContent(),'Read contract','Without a recorded action line 2 keeps the row\'s own task');
+  assert.match(await reused.locator('.board-worker-title').getAttribute('title'),/Employment purpose: Result read failed/,'The first assignment stays in the tooltip');
   // Under the row: only the row's task — "Now" with its own documents; earlier results stay in the task history.
-  const lines=await reused.locator('.maestro-worker-line').evaluateAll(items=>items.map(item=>[item.querySelector('.maestro-worker-kind')?.textContent||'',item.dataset.lineTask.split('/')[1],item.querySelector('.maestro-worker-line-main').textContent,[...item.querySelectorAll('[data-document]')].map(doc=>doc.textContent)]));
+  const lines=await reused.locator('.board-worker-line').evaluateAll(items=>items.map(item=>[item.querySelector('.board-worker-kind')?.textContent||'',item.dataset.lineTask.split('/')[1],item.querySelector('.board-worker-line-main').textContent,[...item.querySelectorAll('[data-document]')].map(doc=>doc.textContent)]));
   assert.deepEqual(lines,[['','assigned-two','Read contract',[]]],'The row\'s own line needs no repeated "Now"');
-  assert.equal(await reused.locator('.maestro-history-button').count(),0);
-  assert.deepEqual(await page.locator('.maestro-worker-head [role="columnheader"]').allTextContents(),['Agent','Title','Status']);
-  const top=await reused.evaluate(row=>{const cells=row=>row.classList.contains('maestro-worker-head')?[...row.children]:[row.querySelector('.maestro-role'),row.querySelector(':scope > .maestro-worker-title'),row.querySelector(':scope > .maestro-worker-status')];return cells(row).map(cell=>Math.round(cell.getBoundingClientRect().top+cell.getBoundingClientRect().height/2));});
+  assert.equal(await reused.locator('.board-history-button').count(),0);
+  assert.deepEqual(await page.locator('.board-worker-head [role="columnheader"]').allTextContents(),['Agent','Title','Status']);
+  const top=await reused.evaluate(row=>{const cells=row=>row.classList.contains('board-worker-head')?[...row.children]:[row.querySelector('.board-role'),row.querySelector(':scope > .board-worker-title'),row.querySelector(':scope > .board-worker-status')];return cells(row).map(cell=>Math.round(cell.getBoundingClientRect().top+cell.getBoundingClientRect().height/2));});
   assert.ok(Math.max(...top)-Math.min(...top)<=4,'The four cells sit on one line: '+top);
-  assert.equal(await reused.locator('.maestro-role').textContent(),'Explorer');
-  assert.equal(await page.locator('[data-center-worker="worker-pending"] .maestro-role').textContent(),'Unassigned','No profile is invented without a run or allocation');
-  assert.equal(await page.locator('[data-center-worker="worker-pending"] .maestro-worker-status .maestro-state').textContent(),'Waiting','The recorded task state stands in for a missing run');
-  assert.equal(await page.locator('[data-center-worker="worker-stale"] .maestro-worker-status .maestro-state').textContent(),'Cancelled','A cancelled task does not wait for its stale decision');
+  assert.equal(await reused.locator('.board-role').textContent(),'Explorer');
+  assert.equal(await page.locator('[data-center-worker="worker-pending"] .board-role').textContent(),'Unassigned','No profile is invented without a run or allocation');
+  assert.equal(await page.locator('[data-center-worker="worker-pending"] .board-worker-status .board-state').textContent(),'Waiting','The recorded task state stands in for a missing run');
+  assert.equal(await page.locator('[data-center-worker="worker-stale"] .board-worker-status .board-state').textContent(),'Cancelled','A cancelled task does not wait for its stale decision');
   // A finished row's line 2 is its task title; its missing result is said in the line's full text, never a success.
-  const staleLine=page.locator('[data-center-worker="worker-stale"] .maestro-worker-line');
-  assert.equal(await staleLine.locator('.maestro-worker-purpose').textContent(),'Decision overtaken by cancellation');
+  const staleLine=page.locator('[data-center-worker="worker-stale"] .board-worker-line');
+  assert.equal(await staleLine.locator('.board-worker-purpose').textContent(),'Decision overtaken by cancellation');
   assert.match(await staleLine.getAttribute('title'),/Result not collected/,'A missing result is said, never a success');
-  assert.equal(await page.locator('.maestro-list [data-center-task]:not(.maestro-worker-work [data-center-task])').count(),0,'Tasks in the list belong to a worker\'s work area');
-  assert.deepEqual(await page.locator('#maestro-domain option').evaluateAll(options=>options.map(option=>option.value)),['','name:Extension','name:Runtime','__required']);
+  assert.equal(await page.locator('.board-list [data-center-task]:not(.board-worker-work [data-center-task])').count(),0,'Tasks in the list belong to a worker\'s work area');
+  assert.deepEqual(await page.locator('#board-domain option').evaluateAll(options=>options.map(option=>option.value)),['','name:Extension','name:Runtime','__required']);
   // Rows share one column grid: role tags and status texts start at the same x in every row.
   // Header and every row share the column lines.
-  const columns=await page.locator('.maestro-worker-head, .maestro-worker-row').evaluateAll(rows=>rows.map(row=>{const cells=row=>row.classList.contains('maestro-worker-head')?[...row.children]:[row.querySelector('.maestro-role'),row.querySelector(':scope > .maestro-worker-title'),row.querySelector(':scope > .maestro-worker-status')];return cells(row).map(cell=>Math.round(cell.getBoundingClientRect().left));}));
+  const columns=await page.locator('.board-worker-head, .board-worker-row').evaluateAll(rows=>rows.map(row=>{const cells=row=>row.classList.contains('board-worker-head')?[...row.children]:[row.querySelector('.board-role'),row.querySelector(':scope > .board-worker-title'),row.querySelector(':scope > .board-worker-status')];return cells(row).map(cell=>Math.round(cell.getBoundingClientRect().left));}));
   for (const index of [1,2]) assert.equal(new Set(columns.map(value=>value[index])).size,1,'Column '+(index+1)+' is aligned');
   // A worker's detail lists its tasks newest first; each opens the task with its request, result and artifacts.
-  await reused.locator('.maestro-worker-select').click();
-  assert.equal(await page.locator('#maestro-detail').getAttribute('data-worker-id'),'worker-reused');
-  assert.deepEqual(await page.locator('#maestro-detail .maestro-worker-tasks [data-center-task]').evaluateAll(items=>items.map(item=>item.dataset.centerTask.split('/')[1])),
+  await reused.locator('.board-worker-select').click();
+  assert.equal(await page.locator('#board-detail').getAttribute('data-worker-id'),'worker-reused');
+  assert.deepEqual(await page.locator('#board-detail .board-worker-tasks [data-center-task]').evaluateAll(items=>items.map(item=>item.dataset.centerTask.split('/')[1])),
     ['assigned-two','assigned-one','missing-result','error-result']);
   await openWorkerTask(page,'fixture-workers/assigned-one','worker-verifier');
   await page.getByRole('button',{name:'Agent run',exact:true}).click();
@@ -810,13 +810,13 @@ async function checkWorkers(page, post, chatPage) {
   const inspected=JSON.parse(JSON.stringify(entries));inspected[0].tasks[0].verificationStatus='failed';
   inspected[0].tasks[0].runs[1].status='completed';inspected[0].tasks[0].runs[1].verification={decision:'fail',verifiedWorkRunId:'run-completed',findings:[{id:'finding-one',path:'src/view.ts',location:'result link',problem:'Wrong target',evidence:'Recorded source mismatch',correction:'Bind exact run'}]};
   await post({type:'project.tasks',entries:inspected});
-  assert.match(await page.locator('#maestro-detail').textContent(),/Fail \(recorded\)/);
-  assert.match(await page.locator('#maestro-detail').textContent(),/Inspected Work runrun-completed/);
-  assert.match(await page.locator('#maestro-detail').textContent(),/Recorded source mismatch/);
-  assert.doesNotMatch(await page.locator('#maestro-detail').textContent(),/Own checks/);
+  assert.match(await page.locator('#board-detail').textContent(),/Fail \(recorded\)/);
+  assert.match(await page.locator('#board-detail').textContent(),/Inspected Work runrun-completed/);
+  assert.match(await page.locator('#board-detail').textContent(),/Recorded source mismatch/);
+  assert.doesNotMatch(await page.locator('#board-detail').textContent(),/Own checks/);
   await post({type:'project.tasks',entries});
   await openWorkerTask(page,'fixture-workers/assigned-one','worker-reused');
-  const content=await page.locator('#maestro-detail').textContent();
+  const content=await page.locator('#board-detail').textContent();
   assert.match(content,/DomainExtension/);assert.match(content,/Task work stateCompleted/);assert.match(content,/Verification stateRunning/);assert.match(content,/Integration stateUnconfirmed/);
   assert.match(content,/Preserved stable result provenance/);assert.match(content,/src\/view\.ts/);
   assert.match(content,/worker-reused\/run-completed/);assert.doesNotMatch(content,/worker-verifier\/run-verifying/);
@@ -828,9 +828,9 @@ async function checkWorkers(page, post, chatPage) {
   await page.getByRole('button',{name:'Open original result',exact:true}).click();
   assert.deepEqual(await page.evaluate(()=>window.sentMessages.filter(value=>value.target==='result').at(-1)),{type:'project.task.open',workflowId:'fixture-workers',taskId:'assigned-one',target:'result',agentId:'worker-reused',runId:'run-completed'});
   await page.getByRole('button',{name:'Back to list',exact:true}).click();
-  assert.equal(await page.locator('#maestro-workspace').getAttribute('data-layout'),'list');
+  assert.equal(await page.locator('#board-workspace').getAttribute('data-layout'),'list');
   assert.equal(await page.evaluate(()=>document.activeElement.dataset.selectWorker),'worker-reused','Returning focuses the worker row');
-  await openWorkerTask(page,'fixture-workers/assigned-one','worker-reused');await page.locator('#maestro-detail').press('Escape');
+  await openWorkerTask(page,'fixture-workers/assigned-one','worker-reused');await page.locator('#board-detail').press('Escape');
   assert.equal(await page.evaluate(()=>document.activeElement.dataset.selectWorker),'worker-reused');
   await page.keyboard.press('ArrowUp');
   assert.equal(await page.evaluate(()=>document.activeElement.dataset.openSession),'worker-reused','Arrow keys reach the worker model');
@@ -838,48 +838,48 @@ async function checkWorkers(page, post, chatPage) {
   await post({type:'project.tasks',entries});assert.equal(await page.evaluate(()=>document.activeElement.dataset.selectWorker),'worker-reused','Refresh retains focus');
   await openWorkerTask(page,'fixture-workers/assigned-one','worker-reused');
   await page.getByRole('button',{name:'Show in task list',exact:true}).click();
-  assert.equal(await page.locator('#maestro-tasks-view').getAttribute('aria-selected'),'true');
+  assert.equal(await page.locator('#board-tasks-view').getAttribute('aria-selected'),'true');
   assert.equal(await page.locator('[data-center-task="fixture-workers/unassigned"]').count(),1);
   // Task view: a kanban board with one column per recorded state; unassigned and unclassified tasks stay on it.
-  assert.deepEqual(await page.locator('.maestro-column').evaluateAll(columns=>columns.map(column=>[column.dataset.column,[...column.querySelectorAll('.maestro-card')].map(card=>card.dataset.centerTask.split('/')[1]).sort()])),
+  assert.deepEqual(await page.locator('.board-column').evaluateAll(columns=>columns.map(column=>[column.dataset.column,[...column.querySelectorAll('.board-card')].map(card=>card.dataset.centerTask.split('/')[1]).sort()])),
     [['waiting',['missing-run','unassigned']],['running',['assigned-two']],['verifying',['assigned-one']],['decision',['open-decision']],['completed',['missing-result']],['ended',['stale-decision']],['unknown',['error-result']]]);
-  assert.equal(await page.locator('.maestro-card[aria-current="true"]').getAttribute('data-center-task'),'fixture-workers/assigned-one','Switching views keeps the selection');
+  assert.equal(await page.locator('.board-card[aria-current="true"]').getAttribute('data-center-task'),'fixture-workers/assigned-one','Switching views keeps the selection');
   assert.match(await page.locator('[data-center-task="fixture-workers/unassigned"]').textContent(),/Domain required.*Unassigned/);
   assert.match(await page.locator('[data-center-task="fixture-workers/assigned-two"]').textContent(),/Runtime.*worker-reused/);
-  assert.equal(await page.locator('[data-center-task="fixture-workers/stale-decision"] .maestro-state').textContent(),'Cancelled');
-  assert.equal(await page.locator('.maestro-column[data-column="decision"] .maestro-state').textContent(),'Human decision needed');
-  await selectFilter(page, '#maestro-domain', 'name:Runtime');assert.equal(await page.locator('.maestro-card').count(),1,'Domain filters the board');
-  await selectFilter(page, '#maestro-domain', '');
-  assert.ok(await page.locator('#maestro-center').evaluate(element=>element.scrollWidth<=element.clientWidth+1),'The board scrolls inside itself');
+  assert.equal(await page.locator('[data-center-task="fixture-workers/stale-decision"] .board-state').textContent(),'Cancelled');
+  assert.equal(await page.locator('.board-column[data-column="decision"] .board-state').textContent(),'Human decision needed');
+  await selectFilter(page, '#board-domain', 'name:Runtime');assert.equal(await page.locator('.board-card').count(),1,'Domain filters the board');
+  await selectFilter(page, '#board-domain', '');
+  assert.ok(await page.locator('#board-center').evaluate(element=>element.scrollWidth<=element.clientWidth+1),'The board scrolls inside itself');
   assert.equal(await page.locator('[data-center-task="fixture-workers/assigned-one"]').getAttribute('aria-current'),'true');
   await page.getByRole('button',{name:'Show assigned agents',exact:true}).click();
-  assert.equal(await page.locator('#maestro-detail').getAttribute('data-task-id'),'assigned-one');
+  assert.equal(await page.locator('#board-detail').getAttribute('data-task-id'),'assigned-one');
   assert.equal(await page.getByRole('button',{name:'Back to agent',exact:true}).count(),1);
-  await selectFilter(page, '#maestro-domain', 'name:Runtime');assert.equal(await page.locator('.maestro-row').count(),1);
-  assert.deepEqual(await page.locator('.maestro-domain-toggle').evaluateAll(items=>items.map(item=>item.dataset.domain)),['Runtime']);
-  await selectFilter(page, '#maestro-domain', '__required');assert.equal(await page.locator('.maestro-row').count(),3,'Workers needing a domain are listed when filtered');
-  await page.locator('#maestro-search').fill('Extension');assert.equal(await page.locator('.maestro-row').count(),0,'Search and domain filter combine');
-  await selectFilter(page, '#maestro-domain', '');assert.equal(await page.locator('.maestro-row').count(),2,'Search matches the recorded domain');
-  await page.locator('#maestro-search').fill('');
-  await selectFilter(page, '#maestro-domain', '');await selectFilter(page, '#maestro-status', 'running');assert.equal(await page.locator('.maestro-row').count(),2);
-  await selectFilter(page, '#maestro-status', '');await page.locator('#maestro-search').fill('stable result');assert.equal(await page.locator('.maestro-row').count(),1);
-  await page.locator('#maestro-search').fill('');
+  await selectFilter(page, '#board-domain', 'name:Runtime');assert.equal(await page.locator('.board-row').count(),1);
+  assert.deepEqual(await page.locator('.board-domain-toggle').evaluateAll(items=>items.map(item=>item.dataset.domain)),['Runtime']);
+  await selectFilter(page, '#board-domain', '__required');assert.equal(await page.locator('.board-row').count(),3,'Workers needing a domain are listed when filtered');
+  await page.locator('#board-search').fill('Extension');assert.equal(await page.locator('.board-row').count(),0,'Search and domain filter combine');
+  await selectFilter(page, '#board-domain', '');assert.equal(await page.locator('.board-row').count(),2,'Search matches the recorded domain');
+  await page.locator('#board-search').fill('');
+  await selectFilter(page, '#board-domain', '');await selectFilter(page, '#board-status', 'running');assert.equal(await page.locator('.board-row').count(),2);
+  await selectFilter(page, '#board-status', '');await page.locator('#board-search').fill('stable result');assert.equal(await page.locator('.board-row').count(),1);
+  await page.locator('#board-search').fill('');
   const extension=page.locator('[data-domain="Extension"]');await extension.click();
   assert.equal(await extension.getAttribute('aria-expanded'),'false');assert.equal(await page.locator('[data-center-worker="worker-verifier"]').count(),0);
   await post({type:'project.tasks',entries});assert.equal(await page.locator('[data-domain="Extension"]').getAttribute('aria-expanded'),'false','Refresh retains domain collapse');
   await page.locator('[data-domain="Extension"]').click();
-  await openWorkerTask(page,'fixture-workers/error-result','worker-reused');assert.match(await page.locator('#maestro-detail').textContent(),/Fixture result read failure/);
+  await openWorkerTask(page,'fixture-workers/error-result','worker-reused');assert.match(await page.locator('#board-detail').textContent(),/Fixture result read failure/);
   assert.equal(await page.getByRole('button',{name:'Open original result',exact:true}).isDisabled(),true);
   await page.getByRole('button',{name:'Back to agent',exact:true}).click();
-  await openWorkerTask(page,'fixture-workers/missing-result','worker-reused');assert.match(await page.locator('#maestro-detail').textContent(),/Not recorded/);
+  await openWorkerTask(page,'fixture-workers/missing-result','worker-reused');assert.match(await page.locator('#board-detail').textContent(),/Not recorded/);
   assert.equal(await page.getByRole('button',{name:'Open original result',exact:true}).isDisabled(),true);
-  assert.match(await page.locator('#maestro-detail').textContent(),/Own checks · Not executed/);
-  assert.match(await page.locator('#maestro-detail').textContent(),/None recorded/);
+  assert.match(await page.locator('#board-detail').textContent(),/Own checks · Not executed/);
+  assert.match(await page.locator('#board-detail').textContent(),/None recorded/);
   const emptyResult=JSON.parse(JSON.stringify(entries));emptyResult[0].tasks[3].runs[0].result={availability:'recorded'};
-  await post({type:'project.tasks',entries:emptyResult});assert.match(await page.locator('#maestro-detail').textContent(),/Recorded result is empty/);
+  await post({type:'project.tasks',entries:emptyResult});assert.match(await page.locator('#board-detail').textContent(),/Recorded result is empty/);
   assert.equal(await page.getByRole('button',{name:'Open original result',exact:true}).isDisabled(),false);
   await post({type:'project.tasks',entries});
-  await openWorkerTask(page,'fixture-workers/missing-run','worker-pending');assert.match(await page.locator('#maestro-detail').textContent(),/Observed run stateNot recorded/);
+  await openWorkerTask(page,'fixture-workers/missing-run','worker-pending');assert.match(await page.locator('#board-detail').textContent(),/Observed run stateNot recorded/);
   await openWorkerTask(page,'fixture-workers/assigned-one','worker-reused');
   const evidence=process.env.CONTROL_CENTER_EVIDENCE;
   for (const [width,height] of [[1100,760],[465,556],[721,402],[320,556]]) {
@@ -893,10 +893,10 @@ async function checkWorkers(page, post, chatPage) {
         document.documentElement.style.setProperty('--vscode-dropdown-background',colors[2]);document.documentElement.style.setProperty('--vscode-dropdown-border',colors[3]);
         document.documentElement.style.colorScheme=theme==='light'?'light':'dark';document.body.className=theme==='contrast'?'vscode-high-contrast':'vscode-'+theme;
       },theme);
-      assert.ok(await page.locator('#maestro-center').evaluate(element=>element.scrollWidth<=element.clientWidth+1));
-      assert.equal(await page.locator('#maestro-refresh').isVisible(),true);
+      assert.ok(await page.locator('#board-center').evaluate(element=>element.scrollWidth<=element.clientWidth+1));
+      assert.equal(await page.locator('#board-refresh').isVisible(),true);
       assert.ok(await page.locator('[aria-current="true"]').first().evaluate(element=>getComputedStyle(element).color!==getComputedStyle(element).backgroundColor));
-      await page.locator('#maestro-search').focus();assert.notEqual(await page.locator('#maestro-search').evaluate(element=>getComputedStyle(element).outlineStyle),'none');
+      await page.locator('#board-search').focus();assert.notEqual(await page.locator('#board-search').evaluate(element=>getComputedStyle(element).outlineStyle),'none');
       if(evidence && (width===1100 || width===465))await page.screenshot({path:path.join(evidence,'control-center-rebuild-20261009-fixture-'+theme+'-'+width+'.png')});
     }
   }
@@ -904,16 +904,16 @@ async function checkWorkers(page, post, chatPage) {
   assert.ok(await page.locator('[aria-current="true"]').first().evaluate(element=>getComputedStyle(element).color!==getComputedStyle(element).backgroundColor));
   await page.emulateMedia({forcedColors:'none'});
   await page.setViewportSize({width:1100,height:760});
-  await page.locator('#maestro-search').fill('no-match');assert.equal(await page.locator('[data-center-worker]').count(),0);assert.equal(await page.locator('#maestro-workers-count').textContent(),'5','Filtering does not change the worker total');
+  await page.locator('#board-search').fill('no-match');assert.equal(await page.locator('[data-center-worker]').count(),0);assert.equal(await page.locator('#board-workers-count').textContent(),'5','Filtering does not change the worker total');
   // No match leaves the list empty without a separate message or clear-filters control.
   assert.equal(await page.getByRole('button',{name:'Clear filters',exact:true}).count(),0);
-  await page.locator('#maestro-search').fill('');assert.equal(await page.locator('[data-center-worker]').count(),5);
-  await post({type:'project.tasks',entries:[],error:'Fixture load error'});assert.match(await page.locator('#maestro-tasks .maestro-error').textContent(),/Fixture load error/);
+  await page.locator('#board-search').fill('');assert.equal(await page.locator('[data-center-worker]').count(),5);
+  await post({type:'project.tasks',entries:[],error:'Fixture load error'});assert.match(await page.locator('#board-tasks .board-error').textContent(),/Fixture load error/);
   assert.equal(await page.locator('[data-center-worker]').count(),5,'Read error preserves last observations');
-  await post({type:'project.tasks',entries:[]});assert.equal(await page.locator('[data-center-worker]').count(),0);assert.equal(await page.locator('#maestro-workers-count').textContent(),'0','An empty result reports zero workers');
-  assert.match(await page.locator('#maestro-tasks').textContent(),/No task records in this project yet/);
-  await page.locator('#maestro-refresh').click();assert.equal(await page.locator('#maestro-workers-count').textContent(),'0','Refreshing preserves the known worker count without a status line');
-  await post({type:'project.tasks',entries:[],error:'Empty read failed'});assert.match(await page.locator('#maestro-tasks').textContent(),/Empty read failed/);
+  await post({type:'project.tasks',entries:[]});assert.equal(await page.locator('[data-center-worker]').count(),0);assert.equal(await page.locator('#board-workers-count').textContent(),'0','An empty result reports zero workers');
+  assert.match(await page.locator('#board-tasks').textContent(),/No task records in this project yet/);
+  await page.locator('#board-refresh').click();assert.equal(await page.locator('#board-workers-count').textContent(),'0','Refreshing preserves the known worker count without a status line');
+  await post({type:'project.tasks',entries:[],error:'Empty read failed'});assert.match(await page.locator('#board-tasks').textContent(),/Empty read failed/);
 }
 
 
@@ -931,14 +931,14 @@ async function checkDomainEditing(page, post) {
   let domains={revision:3,domains:[{id:extension,name:'Extension',aliases:[],createdBy:by('ai','loop one'),nameSetBy:by('ai','loop one')},
     {id:unnamed,name:'미분류',provisional:true,aliases:[],createdBy:by('human'),nameSetBy:by('human')}],assignments:{'worker-ui':{domainId:extension,setBy:by('ai','loop one')}}};
   const sent=()=>page.evaluate(()=>window.sentMessages.filter(value=>value.type.startsWith('domain.')));
-  const toggles=()=>page.locator('.maestro-domain-toggle').evaluateAll(items=>items.map(item=>item.dataset.domainKey||item.dataset.domain));
-  const workersIn=domain=>page.locator('[data-domain="'+domain+'"]').evaluate(header=>{const ids=[];for(let node=header.nextElementSibling;node&&!node.classList.contains('maestro-domain-toggle');node=node.nextElementSibling)if(node.dataset.centerWorker)ids.push(node.dataset.centerWorker);return ids.sort();});
-  await page.locator('#maestro-workers-view').click();
-  await page.locator('#maestro-search').fill('');await selectFilter(page, '#maestro-status', '');await selectFilter(page, '#maestro-scope', '');await selectFilter(page, '#maestro-domain', '');
+  const toggles=()=>page.locator('.board-domain-toggle').evaluateAll(items=>items.map(item=>item.dataset.domainKey||item.dataset.domain));
+  const workersIn=domain=>page.locator('[data-domain="'+domain+'"]').evaluate(header=>{const ids=[];for(let node=header.nextElementSibling;node&&!node.classList.contains('board-domain-toggle');node=node.nextElementSibling)if(node.dataset.centerWorker)ids.push(node.dataset.centerWorker);return ids.sort();});
+  await page.locator('#board-workers-view').click();
+  await page.locator('#board-search').fill('');await selectFilter(page, '#board-status', '');await selectFilter(page, '#board-scope', '');await selectFilter(page, '#board-domain', '');
   await post({type:'project.tasks',entries});
-  assert.equal(await page.locator('#maestro-domain-add').isHidden(),true,'Without the shared list nothing is editable');
+  assert.equal(await page.locator('#board-domain-add').isHidden(),true,'Without the shared list nothing is editable');
   await post({type:'project.tasks',entries,domains});
-  assert.equal(await page.locator('#maestro-domain-add').isVisible(),true);
+  assert.equal(await page.locator('#board-domain-add').isVisible(),true);
   assert.equal(await page.locator('[data-domain-key="'+extension+'"]').getAttribute('data-domain'),'Extension');
   // Only a real membership places a worker. The others (no entry; a recorded name is only a suggestion) wait in
   // "Domain required", which is not a domain: it is not a drop target and nothing can be moved back into it.
@@ -950,17 +950,17 @@ async function checkDomainEditing(page, post) {
   // Its former placeholder text is not shown as a name; it is named from an empty field.
   assert.equal(await page.locator('[data-domain-key="'+unnamed+'"]').getAttribute('data-domain'),'Unnamed domain');
   assert.equal(await page.getByText('미분류',{exact:true}).count(),0,'The former placeholder text is not shown');
-  assert.equal(await page.locator('[data-domain-key="'+unnamed+'"] + .maestro-domain-edit').getAttribute('aria-label'),'Rename Unnamed domain','A legacy unnamed domain can be named');
-  await page.locator('[data-domain-key="'+unnamed+'"] + .maestro-domain-edit').click();
+  assert.equal(await page.locator('[data-domain-key="'+unnamed+'"] + .board-domain-edit').getAttribute('aria-label'),'Rename Unnamed domain','A legacy unnamed domain can be named');
+  await page.locator('[data-domain-key="'+unnamed+'"] + .board-domain-edit').click();
   assert.equal(await page.locator('[data-domain-input="rename:'+unnamed+'"]').inputValue(),'');
   await page.locator('[data-domain-input="rename:'+unnamed+'"]').press('Escape');
   assert.equal(await page.getByText('Unclassified',{exact:true}).count(),0,'No unclassified group or label');
   // Rows carry no membership line: placing is by dragging onto a domain header, or from the worker detail's domain menu,
   // which says why a worker needs a domain and offers only real domains; nothing is preselected.
-  assert.equal(await page.locator('.maestro-worker-row .maestro-worker-membership, .maestro-worker-row select').count(),0,'No membership line or menu in the rows');
-  const memberSelect=agent=>page.locator('#maestro-detail [data-domain-assign="'+agent+'"]');
+  assert.equal(await page.locator('.board-worker-row .board-worker-membership, .board-worker-row select').count(),0,'No membership line or menu in the rows');
+  const memberSelect=agent=>page.locator('#board-detail [data-domain-assign="'+agent+'"]');
   await page.locator('[data-select-worker="worker-runtime"]').click();
-  assert.match(await page.locator('#maestro-detail .maestro-domain-field').getAttribute('title'),/No domain chosen yet · From the assignment record: Runtime/);
+  assert.match(await page.locator('#board-detail .board-domain-field').getAttribute('title'),/No domain chosen yet · From the assignment record: Runtime/);
   assert.deepEqual(await memberSelect('worker-runtime').evaluate(select=>[select.value,[...select.options].map(option=>[option.value,option.textContent,option.disabled])]),
     ['',[['','Choose a domain…',true],[extension,'Extension',false],['create:Runtime','Create “Runtime” and place here',false]]]);
   await page.locator('[data-select-worker="worker-legacy"]').click();
@@ -969,43 +969,43 @@ async function checkDomainEditing(page, post) {
   // Without the line the list fits a narrow editor too.
   for (const width of [1100,320]) {
     await page.setViewportSize({width,height:760});
-    assert.ok(await page.locator('#maestro-tasks').evaluate(element=>element.scrollWidth<=element.clientWidth+1),width+': no horizontal overflow');
+    assert.ok(await page.locator('#board-tasks').evaluate(element=>element.scrollWidth<=element.clientWidth+1),width+': no horizontal overflow');
   }
   await page.setViewportSize({width:1100,height:760});
   // Create: the name comes first; an empty name or Escape creates nothing.
-  await page.locator('#maestro-domain-add').click();
+  await page.locator('#board-domain-add').click();
   const createInput=page.locator('[data-domain-input="create"]');
   assert.equal(await page.evaluate(()=>document.activeElement.dataset.domainInput),'create');
-  await createInput.press('Enter');assert.match(await page.locator('.maestro-domain-editor').textContent(),/Enter a name/);
-  await createInput.press('Escape');assert.equal(await page.locator('.maestro-domain-editor').count(),0);
+  await createInput.press('Enter');assert.match(await page.locator('.board-domain-editor').textContent(),/Enter a name/);
+  await createInput.press('Escape');assert.equal(await page.locator('.board-domain-editor').count(),0);
   assert.equal((await sent()).length,0,'Nothing is created before it has a name');
-  await page.locator('#maestro-domain-add').click();
+  await page.locator('#board-domain-add').click();
   await createInput.fill('미분류');await createInput.press('Enter');
   assert.deepEqual((await sent()).at(-1),{type:'domain.create',name:'미분류',revision:3});
   assert.equal(await createInput.isDisabled(),true,'One edit at a time');
   await post({type:'domain.result',edit:'domain.create',error:'does not name a work area',code:'domain_name_reserved'});
-  assert.match(await page.locator('.maestro-domain-editor [role="alert"]').textContent(),/real work area/,'A catch-all name is refused by the plugin and said so');
+  assert.match(await page.locator('.board-domain-editor [role="alert"]').textContent(),/real work area/,'A catch-all name is refused by the plugin and said so');
   await createInput.fill('Docs');await createInput.press('Enter');
   await post({type:'domain.result',edit:'domain.create',error:'Domains changed',code:'domain_conflict'});
-  assert.match(await page.locator('.maestro-domain-editor [role="alert"]').textContent(),/changed meanwhile/);
+  assert.match(await page.locator('.board-domain-editor [role="alert"]').textContent(),/changed meanwhile/);
   assert.equal(await createInput.inputValue(),'Docs','The typed name survives a failed save');
   await createInput.press('Enter');
   assert.deepEqual((await sent()).at(-1),{type:'domain.create',name:'Docs',revision:3});
   domains={...domains,revision:4,domains:[...domains.domains,{id:docs,name:'Docs',aliases:[],createdBy:by('human'),nameSetBy:by('human')}]};
   await post({type:'domain.result',edit:'domain.create',domainId:docs});await post({type:'project.tasks',entries,domains});
-  assert.equal(await page.locator('.maestro-domain-editor').count(),0);
+  assert.equal(await page.locator('.board-domain-editor').count(),0);
   assert.equal(await page.locator('[data-domain-key="'+docs+'"]').textContent(),'Docs · Agents 0 · 0 assignments','A new domain is listed before any worker joins it');
   assert.deepEqual(await page.locator('[data-drop-target]').evaluateAll(items=>items.map(item=>item.dataset.dropTarget)),[docs,extension]);
   // Rename later with the usual pencil: empty and duplicate names are refused, typing survives a refresh.
-  await page.locator('[data-domain-key="'+docs+'"] + .maestro-domain-edit').click();
+  await page.locator('[data-domain-key="'+docs+'"] + .board-domain-edit').click();
   const renameDocs=page.locator('[data-domain-input="rename:'+docs+'"]');
   assert.equal(await renameDocs.inputValue(),'Docs');
-  await renameDocs.fill('');await renameDocs.press('Enter');assert.match(await page.locator('.maestro-domain-editor').textContent(),/Enter a name/);
+  await renameDocs.fill('');await renameDocs.press('Enter');assert.match(await page.locator('.board-domain-editor').textContent(),/Enter a name/);
   await renameDocs.fill('Extension');await renameDocs.press('Enter');
   assert.deepEqual((await sent()).at(-1),{type:'domain.rename',domainId:docs,name:'Extension',revision:4});
   assert.equal(await renameDocs.isDisabled(),true,'One edit at a time');
   await post({type:'domain.result',edit:'domain.rename',error:'Another domain is already named Extension',code:'domain_name_taken'});
-  assert.match(await page.locator('.maestro-domain-editor [role="alert"]').textContent(),/already exists/);
+  assert.match(await page.locator('.board-domain-editor [role="alert"]').textContent(),/already exists/);
   assert.equal(await renameDocs.inputValue(),'Extension','The typed name survives a failed save');
   await renameDocs.fill('Docs site');
   await post({type:'project.tasks',entries,domains});
@@ -1015,26 +1015,26 @@ async function checkDomainEditing(page, post) {
   assert.deepEqual((await sent()).at(-1),{type:'domain.rename',domainId:docs,name:'Docs site',revision:4});
   domains={...domains,revision:5,domains:domains.domains.map(item=>item.id===docs?{...item,name:'Docs site',aliases:['Docs'],nameSetBy:by('human')}:item)};
   await post({type:'domain.result',edit:'domain.rename',domainId:docs});await post({type:'project.tasks',entries,domains});
-  assert.equal(await page.locator('.maestro-domain-editor').count(),0);
+  assert.equal(await page.locator('.board-domain-editor').count(),0);
   assert.equal(await page.locator('[data-domain-key="'+docs+'"]').textContent(),'Docs site · Agents 0 · 0 assignments');
   assert.equal(await page.locator('[data-domain-key="'+unnamed+'"]').getAttribute('data-provisional'),'true','The legacy unnamed domain is unchanged');
   // Filter by the domain ID, then rename: the filter, collapse key and membership stay linked by ID.
-  await selectFilter(page, '#maestro-domain', extension);
-  assert.equal(await page.locator('.maestro-row').count(),1);
-  await page.locator('[data-domain-key="'+extension+'"] + .maestro-domain-edit').click();
+  await selectFilter(page, '#board-domain', extension);
+  assert.equal(await page.locator('.board-row').count(),1);
+  await page.locator('[data-domain-key="'+extension+'"] + .board-domain-edit').click();
   assert.equal(await page.locator('[data-domain-input="rename:'+extension+'"]').inputValue(),'Extension');
   await page.locator('[data-domain-input="rename:'+extension+'"]').fill('Extension UI');await page.locator('[data-domain-input="rename:'+extension+'"]').press('Enter');
   assert.deepEqual((await sent()).at(-1),{type:'domain.rename',domainId:extension,name:'Extension UI',revision:5});
   domains={...domains,revision:6,domains:[{...domains.domains[0],name:'Extension UI',aliases:['Extension'],nameSetBy:by('human')},...domains.domains.slice(1)]};
   await post({type:'domain.result',edit:'domain.rename'});await post({type:'project.tasks',entries,domains});
-  assert.equal(await page.locator('#maestro-domain').inputValue(),extension);
+  assert.equal(await page.locator('#board-domain').inputValue(),extension);
   assert.equal(await page.locator('[data-domain-key="'+extension+'"]').getAttribute('data-domain'),'Extension UI');
-  assert.equal(await page.locator('[data-center-worker="worker-ui"]').evaluate(row=>{let node=row.previousElementSibling;while(node&&!node.classList.contains('maestro-domain-toggle'))node=node.previousElementSibling;return node?.dataset.domainKey;}),extension,'The member follows the renamed domain');
+  assert.equal(await page.locator('[data-center-worker="worker-ui"]').evaluate(row=>{let node=row.previousElementSibling;while(node&&!node.classList.contains('board-domain-toggle'))node=node.previousElementSibling;return node?.dataset.domainKey;}),extension,'The member follows the renamed domain');
   assert.match(await page.locator('[data-domain-key="'+extension+'"]').getAttribute('title'),/Set by you/);
-  await selectFilter(page, '#maestro-domain', '');
+  await selectFilter(page, '#board-domain', '');
   // Place the legacy worker from its detail: the menu starts on "choose" and offers only real domains.
   await page.locator('[data-select-worker=\"worker-legacy\"]').click();
-  const legacyMenu=page.locator('#maestro-detail [data-domain-assign="worker-legacy"]');
+  const legacyMenu=page.locator('#board-detail [data-domain-assign="worker-legacy"]');
   assert.equal(await legacyMenu.inputValue(),'');
   assert.deepEqual(await legacyMenu.evaluate(select=>[...select.options].map(option=>[option.value,option.disabled])),[['',true],[docs,false],[extension,false]]);
   await legacyMenu.selectOption(docs);
@@ -1042,12 +1042,12 @@ async function checkDomainEditing(page, post) {
   domains={...domains,revision:7,assignments:{...domains.assignments,'worker-legacy':{domainId:docs,setBy:by('human')}}};
   await post({type:'domain.result',edit:'domain.assign'});await post({type:'project.tasks',entries,domains});
   assert.equal(await page.locator('[data-domain-key="'+docs+'"] ~ [data-center-worker]').first().getAttribute('data-center-worker'),'worker-legacy');
-  assert.match(await page.locator('.maestro-domain-field').getAttribute('title'),/Set by you/);
+  assert.match(await page.locator('.board-domain-field').getAttribute('title'),/Set by you/);
   assert.equal(await legacyMenu.evaluate(select=>select.options[0].value),docs,'A placed worker has no "choose" or empty entry: it only moves');
   // Move it again; a stale revision is reported and the latest list stays shown.
   await legacyMenu.selectOption(extension);
   await post({type:'domain.result',edit:'domain.assign',error:'Domains changed',code:'domain_conflict'});
-  assert.match(await page.locator('.maestro-domain-field').textContent(),/changed meanwhile/);
+  assert.match(await page.locator('.board-domain-field').textContent(),/changed meanwhile/);
   await post({type:'project.tasks',entries,domains});
   assert.equal(await legacyMenu.inputValue(),docs);
   // The recorded but unlisted name is created on request, then the worker is placed in it with the new revision.
@@ -1062,32 +1062,32 @@ async function checkDomainEditing(page, post) {
   domains={...domains,revision:9,assignments:{...domains.assignments,'worker-runtime':{domainId:runtime,setBy:by('human')}}};
   await post({type:'domain.result',edit:'domain.assign'});await post({type:'project.tasks',entries,domains});
   assert.equal(await page.locator('[data-domain="__required"]').count(),0,'Once every worker has a domain the section is gone');
-  assert.equal(await page.locator('#maestro-domain option[value="__required"]').count(),0);
+  assert.equal(await page.locator('#board-domain option[value="__required"]').count(),0);
   // An AI membership is labelled; the recorded allocation name stays visible as evidence.
   await page.locator('[data-select-worker=\"worker-ui\"]').click();
-  assert.match(await page.locator('.maestro-domain-field').getAttribute('title'),/Set by AI/);
-  assert.match(await page.locator('.maestro-domain-field').getAttribute('title'),/From the assignment record: Extension/,'The recorded allocation name stays available');
+  assert.match(await page.locator('.board-domain-field').getAttribute('title'),/Set by AI/);
+  assert.match(await page.locator('.board-domain-field').getAttribute('title'),/From the assignment record: Extension/,'The recorded allocation name stays available');
   await page.locator('[data-select-worker=\"worker-runtime\"]').click();
-  assert.match(await page.locator('.maestro-domain-field').getAttribute('title'),/Set by you.*From the assignment record: Runtime/);
+  assert.match(await page.locator('.board-domain-field').getAttribute('title'),/Set by you.*From the assignment record: Runtime/);
   // The kanban shows the same membership on each card.
-  await page.locator('#maestro-tasks-view').click();
-  assert.match(await page.locator('.maestro-card[data-center-task="flow-domains/legacy-task"]').textContent(),/Docs site/);
-  assert.match(await page.locator('.maestro-card[data-center-task="flow-domains/runtime-task"]').textContent(),/Runtime/);
-  await selectFilter(page, '#maestro-domain', docs);assert.equal(await page.locator('.maestro-card').count(),1);
-  await selectFilter(page, '#maestro-domain', '');await page.locator('#maestro-workers-view').click();
+  await page.locator('#board-tasks-view').click();
+  assert.match(await page.locator('.board-card[data-center-task="flow-domains/legacy-task"]').textContent(),/Docs site/);
+  assert.match(await page.locator('.board-card[data-center-task="flow-domains/runtime-task"]').textContent(),/Runtime/);
+  await selectFilter(page, '#board-domain', docs);assert.equal(await page.locator('.board-card').count(),1);
+  await selectFilter(page, '#board-domain', '');await page.locator('#board-workers-view').click();
   // A failed domain read keeps the tasks, reports the error and turns editing off.
   await post({type:'project.tasks',entries,domainsError:'Fixture domain store invalid'});
-  assert.match(await page.locator('#maestro-tasks .maestro-error').textContent(),/Fixture domain store invalid/);
-  assert.equal(await page.locator('#maestro-domain-add').isHidden(),true);assert.equal(await page.locator('.maestro-domain-edit').count(),0);
+  assert.match(await page.locator('#board-tasks .board-error').textContent(),/Fixture domain store invalid/);
+  assert.equal(await page.locator('#board-domain-add').isHidden(),true);assert.equal(await page.locator('.board-domain-edit').count(),0);
   assert.equal(await page.locator('[data-center-worker="worker-legacy"]').count(),1);
   await post({type:'project.tasks',entries,domains});
   // Toolbar: at the reference width the title, tabs, search and actions share one row; all three filters live in one
   // keyboard-accessible popover with a count of the non-default conditions.
-  await page.locator('#maestro-filter-toggle').click();
+  await page.locator('#board-filter-toggle').click();
   const toolbar=()=>page.evaluate(()=>{
     const box=id=>{const r=document.getElementById(id).getBoundingClientRect();return {top:Math.round(r.top),center:Math.round(r.top+r.height/2),left:Math.round(r.left),right:Math.round(r.right),width:Math.round(r.width)};};
-    const header=document.querySelector('.maestro-header');
-    return {tabs:box('maestro-workers-view'),scope:box('maestro-scope-switch'),search:box('maestro-search'),toggle:box('maestro-filter-toggle'),add:box('maestro-domain-add'),refresh:box('maestro-refresh'),header:header.getBoundingClientRect(),overflow:header.scrollWidth>header.clientWidth};
+    const header=document.querySelector('.board-header');
+    return {tabs:box('board-workers-view'),scope:box('board-scope-switch'),search:box('board-search'),toggle:box('board-filter-toggle'),add:box('board-domain-add'),refresh:box('board-refresh'),header:header.getBoundingClientRect(),overflow:header.scrollWidth>header.clientWidth};
   });
   // Measured with a proportional UI font like VS Code's; the shared fixture's 14px monospace is wider than any real UI font.
   await page.evaluate(()=>{document.documentElement.style.setProperty('--vscode-font-family','sans-serif');document.documentElement.style.setProperty('--vscode-font-size','13px');});
@@ -1097,61 +1097,61 @@ async function checkDomainEditing(page, post) {
     assert.equal(bar.overflow,false,width+': no header overflow');
     assert.ok(bar.search.width>=120,width+': search retains an operable width');
   }
-  assert.equal(await page.locator('#maestro-filter-count').isVisible(),false,'Default filter choices are not counted');
-  assert.equal(await page.locator('#maestro-filter-popover').getAttribute('role'),'group');
-  await page.locator('#maestro-search').fill('toolbar search');
-  assert.equal(await page.locator('#maestro-filter-count').isVisible(),false,'Search is not counted as a filter condition');
-  await page.locator('#maestro-search').fill('');
-  await selectFilter(page, '#maestro-status', 'running');
-  await selectFilter(page, '#maestro-scope', 'fixture-main');
-  await selectFilter(page, '#maestro-domain', '');
-  assert.equal(await page.locator('#maestro-filter-count').textContent(),'2','Only non-default filters are counted');
-  await selectFilter(page, '#maestro-status', '');await selectFilter(page, '#maestro-scope', '');
-  assert.equal(await page.locator('#maestro-filter-count').isVisible(),false);
+  assert.equal(await page.locator('#board-filter-count').isVisible(),false,'Default filter choices are not counted');
+  assert.equal(await page.locator('#board-filter-popover').getAttribute('role'),'group');
+  await page.locator('#board-search').fill('toolbar search');
+  assert.equal(await page.locator('#board-filter-count').isVisible(),false,'Search is not counted as a filter condition');
+  await page.locator('#board-search').fill('');
+  await selectFilter(page, '#board-status', 'running');
+  await selectFilter(page, '#board-scope', 'fixture-main');
+  await selectFilter(page, '#board-domain', '');
+  assert.equal(await page.locator('#board-filter-count').textContent(),'2','Only non-default filters are counted');
+  await selectFilter(page, '#board-status', '');await selectFilter(page, '#board-scope', '');
+  assert.equal(await page.locator('#board-filter-count').isVisible(),false);
   await page.keyboard.press('Escape');
-  assert.equal(await page.locator('#maestro-filter-popover').isHidden(),true);
-  assert.equal(await page.evaluate(()=>document.activeElement.id),'maestro-filter-toggle','Escape returns focus to the opener');
-  await page.locator('#maestro-filter-toggle').click();
-  await page.locator('#maestro-workers-view').click();
-  assert.equal(await page.locator('#maestro-filter-popover').isHidden(),true,'Outside click dismisses the popover');
+  assert.equal(await page.locator('#board-filter-popover').isHidden(),true);
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'board-filter-toggle','Escape returns focus to the opener');
+  await page.locator('#board-filter-toggle').click();
+  await page.locator('#board-workers-view').click();
+  assert.equal(await page.locator('#board-filter-popover').isHidden(),true,'Outside click dismisses the popover');
   for (const width of [465,320]) {
     await page.setViewportSize({width,height:600});const bar=await toolbar();
     assert.equal(bar.overflow,false,width+': no header overflow');
     assert.ok([bar.search,bar.toggle,bar.add,bar.refresh].every(item=>item.width>0),width+': controls remain available');
-    await page.locator('#maestro-filter-toggle').click();
-    assert.equal(await page.locator('#maestro-filter-popover').isVisible(),true,width+': filter popover opens');
-    assert.ok(await page.locator('#maestro-filter-popover').evaluate(element=>element.scrollWidth<=element.clientWidth+1),width+': filter controls fit');
-    assert.ok(await page.locator('#maestro-filter-popover').evaluate(element=>{const rect=element.getBoundingClientRect();return rect.left>=0&&rect.right<=innerWidth;}),width+': filter popover stays inside the viewport');
+    await page.locator('#board-filter-toggle').click();
+    assert.equal(await page.locator('#board-filter-popover').isVisible(),true,width+': filter popover opens');
+    assert.ok(await page.locator('#board-filter-popover').evaluate(element=>element.scrollWidth<=element.clientWidth+1),width+': filter controls fit');
+    assert.ok(await page.locator('#board-filter-popover').evaluate(element=>{const rect=element.getBoundingClientRect();return rect.left>=0&&rect.right<=innerWidth;}),width+': filter popover stays inside the viewport');
     await page.keyboard.press('Escape');
   }
   // Keyboard order follows visual order and the visible new-domain label names its control.
   await page.setViewportSize({width:890,height:600});
   const koreanToolbar=await page.evaluate(()=>{
     const byId=id=>document.getElementById(id),label=(id,value)=>{const element=byId(id).querySelector('[data-i18n]');element.textContent=value;};
-    const original={workers:byId('maestro-workers-view').querySelector('[data-i18n]').textContent,count:byId('maestro-workers-count').textContent,tasks:byId('maestro-tasks-view').textContent,active:byId('maestro-scope-active').textContent,all:byId('maestro-scope-all').textContent,search:byId('maestro-search').placeholder,filters:byId('maestro-filter-toggle').querySelector('[data-i18n]').textContent,domain:byId('maestro-domain-add').querySelector('[data-i18n]').textContent};
-    label('maestro-workers-view','수행자');byId('maestro-workers-count').textContent='14';byId('maestro-tasks-view').textContent='작업';byId('maestro-scope-active').textContent='진행·주의 0';byId('maestro-scope-all').textContent='전체 29';byId('maestro-search').placeholder='수행자, 작업 검색';label('maestro-filter-toggle','필터');label('maestro-domain-add','새 분류');
-    const ids=['maestro-workers-view','maestro-tasks-view','maestro-scope-switch','maestro-search','maestro-filter-toggle','maestro-domain-add','maestro-refresh'];
+    const original={workers:byId('board-workers-view').querySelector('[data-i18n]').textContent,count:byId('board-workers-count').textContent,tasks:byId('board-tasks-view').textContent,active:byId('board-scope-active').textContent,all:byId('board-scope-all').textContent,search:byId('board-search').placeholder,filters:byId('board-filter-toggle').querySelector('[data-i18n]').textContent,domain:byId('board-domain-add').querySelector('[data-i18n]').textContent};
+    label('board-workers-view','수행자');byId('board-workers-count').textContent='14';byId('board-tasks-view').textContent='작업';byId('board-scope-active').textContent='진행·주의 0';byId('board-scope-all').textContent='전체 29';byId('board-search').placeholder='수행자, 작업 검색';label('board-filter-toggle','필터');label('board-domain-add','새 분류');
+    const ids=['board-workers-view','board-tasks-view','board-scope-switch','board-search','board-filter-toggle','board-domain-add','board-refresh'];
     const centers=ids.map(id=>{const rect=byId(id).getBoundingClientRect();return Math.round(rect.top+rect.height/2);});
-    const header=document.querySelector('.maestro-header');
-    label('maestro-workers-view',original.workers);byId('maestro-workers-count').textContent=original.count;byId('maestro-tasks-view').textContent=original.tasks;byId('maestro-scope-active').textContent=original.active;byId('maestro-scope-all').textContent=original.all;byId('maestro-search').placeholder=original.search;label('maestro-filter-toggle',original.filters);label('maestro-domain-add',original.domain);
+    const header=document.querySelector('.board-header');
+    label('board-workers-view',original.workers);byId('board-workers-count').textContent=original.count;byId('board-tasks-view').textContent=original.tasks;byId('board-scope-active').textContent=original.active;byId('board-scope-all').textContent=original.all;byId('board-search').placeholder=original.search;label('board-filter-toggle',original.filters);label('board-domain-add',original.domain);
     return {centers,overflow:header.scrollWidth>header.clientWidth};
   });
   assert.ok(koreanToolbar.centers.every(center=>center===koreanToolbar.centers[0]),'890: Korean title, tabs, active/all counts, search, filters and actions share one row '+JSON.stringify(koreanToolbar));
   assert.equal(koreanToolbar.overflow,false,'890: localized toolbar has no horizontal overflow');
-  await page.locator('#maestro-search').focus();
+  await page.locator('#board-search').focus();
   const order=[];for(let i=0;i<2;i++){await page.keyboard.press('Tab');order.push(await page.evaluate(()=>document.activeElement.id));}
-  assert.deepEqual(order,['maestro-filter-toggle','maestro-domain-add']);
-  await page.locator('#maestro-filter-toggle').focus();
-  await page.keyboard.press('Enter');assert.equal(await page.locator('#maestro-filter-popover').isVisible(),true);
-  await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),'maestro-status-all');
+  assert.deepEqual(order,['board-filter-toggle','board-domain-add']);
+  await page.locator('#board-filter-toggle').focus();
+  await page.keyboard.press('Enter');assert.equal(await page.locator('#board-filter-popover').isVisible(),true);
+  await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),'board-status-all');
   await page.keyboard.press('Escape');
-  assert.notEqual(await page.locator('#maestro-filter-toggle').evaluate(element=>getComputedStyle(element).outlineStyle),'none');
-  assert.equal(await page.locator('#maestro-domain-add').getAttribute('aria-label'),null);
-  assert.equal(await page.locator('#maestro-domain-add').textContent(),'New domain','The visible label is the accessible name');
+  assert.notEqual(await page.locator('#board-filter-toggle').evaluate(element=>getComputedStyle(element).outlineStyle),'none');
+  assert.equal(await page.locator('#board-domain-add').getAttribute('aria-label'),null);
+  assert.equal(await page.locator('#board-domain-add').textContent(),'New domain','The visible label is the accessible name');
   await page.evaluate(()=>{document.documentElement.style.removeProperty('--vscode-font-family');document.documentElement.style.removeProperty('--vscode-font-size');});
   for (const [width,height] of [[465,556],[320,556]]) {
     await page.setViewportSize({width,height});
-    assert.ok(await page.locator('#maestro-center').evaluate(element=>element.scrollWidth<=element.clientWidth+1));
+    assert.ok(await page.locator('#board-center').evaluate(element=>element.scrollWidth<=element.clientWidth+1));
     if (process.env.CONTROL_CENTER_EVIDENCE) await page.screenshot({path:path.join(process.env.CONTROL_CENTER_EVIDENCE,'control-center-domain-edit-20261010-fixture-'+width+'.png')});
   }
   await page.setViewportSize({width:1100,height:760});
@@ -1175,32 +1175,32 @@ async function checkWorkerControl(page, post) {
   let domains={revision:1,domains:[],assignments:{},removedWorkers:{}};
   const entries=()=>[live(),old,idle];
   const sent=type=>page.evaluate(type=>window.sentMessages.filter(value=>value.type===type),type);
-  await page.locator('#maestro-workers-view').click();
-  await page.locator('#maestro-search').fill('');await selectFilter(page, '#maestro-status', '');await selectFilter(page, '#maestro-domain', '');
+  await page.locator('#board-workers-view').click();
+  await page.locator('#board-search').fill('');await selectFilter(page, '#board-status', '');await selectFilter(page, '#board-domain', '');
   await post({type:'project.tasks',entries:entries(),domains});
-  await page.locator('#maestro-scope-all').click();
+  await page.locator('#board-scope-all').click();
   const publishWorkerActivity=(status,liveActivity)=>post({type:'project.tasks',entries:entries(),domains,team:{status:'ok',workers:[{agentId:'worker-live',role:'work',availability:status==='running'?'busy':'idle',removed:false,current:[],queued:[],failed:[],holds:[],latestRun:{runId:'run-live',status,progressKey:'ui.running.command',activity:'Private commentary must not appear in the worker row',...(liveActivity?{liveActivity}:{})},taskCounts:{},runCount:1}]}});
   await publishWorkerActivity('running');
   // The worker first, then its latest task; a running worker is marked.
   const row=page.locator('[data-center-worker="worker-live"]');
   assert.equal(await row.count(),1);assert.equal(await row.getAttribute('data-running'),'true');
-  assert.equal(await row.locator('.maestro-worker-title').textContent(),'Not recorded','Column 2 line 1 is the sub-domain');assert.equal(await row.locator('.maestro-history-button').count(),0);
+  assert.equal(await row.locator('.board-worker-title').textContent(),'Not recorded','Column 2 line 1 is the sub-domain');assert.equal(await row.locator('.board-history-button').count(),0);
   // One line for the row's task (title and state not repeated); the finished task's result stays in the task history.
-  assert.equal(await row.locator('.maestro-worker-line').count(),1);
+  assert.equal(await row.locator('.board-worker-line').count(),1);
   // Running, no action recorded yet: line 2 keeps the task title; the provider phase and commentary are not shown as an action.
-  const purpose=row.locator('.maestro-worker-line .maestro-worker-purpose');
+  const purpose=row.locator('.board-worker-line .board-worker-purpose');
   assert.equal(await purpose.textContent(),'Live task','Without a recorded action the running row keeps its task title');
-  assert.equal(await row.locator('.maestro-worker-action').count(),0);
-  assert.equal(await row.locator('.maestro-worker-line').innerText().then(text=>text.includes('Private commentary')),false,'Commentary content is not exposed');
+  assert.equal(await row.locator('.board-worker-action').count(),0);
+  assert.equal(await row.locator('.board-worker-line').innerText().then(text=>text.includes('Private commentary')),false,'Commentary content is not exposed');
   assert.notEqual(await row.evaluate(element=>getComputedStyle(element,'::before').animationName),'none','A running row animates');
   // Running with a recorded action: line 2 is that action in the session row's words, with its glyph; hover gives the full text.
   const skillPath='/home/u/.claude/skills/agent/references/task-dispatch.md';
   await publishWorkerActivity('running',{category:'command',phase:'completed',text:'sed -n 1,80p '+skillPath,durationMs:40});
-  const action=row.locator('.maestro-worker-line .maestro-worker-action');
+  const action=row.locator('.board-worker-line .board-worker-action');
   assert.equal(await action.count(),1);
   assert.equal(await action.textContent(),'Read Skill agent · references/task-dispatch.md · 40ms');
   assert.equal(await action.getAttribute('data-activity-kind'),'skill');
-  assert.equal(await action.locator('svg.maestro-activity-icon').count(),1,'The session row glyph leads the action');
+  assert.equal(await action.locator('svg.board-activity-icon').count(),1,'The session row glyph leads the action');
   assert.match(await action.getAttribute('title'),new RegExp(skillPath.replaceAll('.','\\.')),'The full command is the hover text');
   const actionBox=await action.evaluate(element=>({overflow:getComputedStyle(element).textOverflow,wrap:getComputedStyle(element).whiteSpace,height:element.getBoundingClientRect().height}));
   assert.deepEqual([actionBox.overflow,actionBox.wrap],['ellipsis','nowrap'],'One ellipsized line');
@@ -1214,32 +1214,32 @@ async function checkWorkerControl(page, post) {
   assert.match(await action.getAttribute('title'),/\/runs\/run-live\/result\.md/);
   // Malformed host entries are dropped, never guessed: the task title stays.
   await publishWorkerActivity('running',{category:'bogus',phase:'started',text:'x'});
-  assert.equal(await row.locator('.maestro-worker-action').count(),0);assert.equal(await purpose.textContent(),'Live task');
+  assert.equal(await row.locator('.board-worker-action').count(),0);assert.equal(await purpose.textContent(),'Live task');
   await checkWorkerControls(page, 'Live worker');
   // Not running: line 2 falls back to the task title even when an older action is still in the record.
   for (const status of ['completed','failed','needs-human-decision','queued']) {
     await publishWorkerActivity(status,{category:'command',phase:'started',text:'npm test'});
-    assert.equal(await row.locator('.maestro-worker-action').count(),0,status+': an inactive run shows no live action');
+    assert.equal(await row.locator('.board-worker-action').count(),0,status+': an inactive run shows no live action');
     assert.equal(await purpose.textContent(),'Live task',status+': the task title stands in');
   }
   await publishWorkerActivity('running');
   await page.emulateMedia({reducedMotion:'reduce'});
   assert.equal(await row.evaluate(element=>getComputedStyle(element,'::before').animationName),'none','Reduced motion disables the running animation');
   await page.emulateMedia({reducedMotion:'no-preference'});
-  await row.locator('.maestro-session-open').click();
+  await row.locator('.board-session-open').click();
   assert.deepEqual(await page.evaluate(()=>window.sentMessages.filter(value=>value.type==='project.task.open').at(-1)),{type:'project.task.open',workflowId:'flow-live',taskId:'task-live',target:'run',agentId:'worker-live',runId:'run-live'},'The relocated session control keeps its exact run target');
-  await row.locator('.maestro-worker-select').click();
-  const detail=page.locator('#maestro-detail');
-  assert.deepEqual(await detail.locator('.maestro-running-task [data-center-task]').evaluateAll(items=>items.map(item=>item.dataset.centerTask)),['flow-live/task-live']);
-  assert.deepEqual(await detail.locator('.maestro-worker-tasks [data-center-task]').evaluateAll(items=>items.map(item=>item.dataset.centerTask)),['flow-old/task-old'],'History keeps finished tasks apart from running ones');
+  await row.locator('.board-worker-select').click();
+  const detail=page.locator('#board-detail');
+  assert.deepEqual(await detail.locator('.board-running-task [data-center-task]').evaluateAll(items=>items.map(item=>item.dataset.centerTask)),['flow-live/task-live']);
+  assert.deepEqual(await detail.locator('.board-worker-tasks [data-center-task]').evaluateAll(items=>items.map(item=>item.dataset.centerTask)),['flow-old/task-old'],'History keeps finished tasks apart from running ones');
   const remove=page.getByRole('button',{name:'Remove agent',exact:true});
   assert.equal(await remove.isDisabled(),true,'A running worker cannot be removed');
   assert.match(await remove.getAttribute("title"),/Stop the running task before removing this agent/);
   // Assignment and header stay visible; conversations use the existing session target.
-  assert.equal(await detail.locator('textarea, .maestro-instruction, .maestro-command-log, .maestro-command').count(),0);
-  assert.equal(await detail.locator('.maestro-detail-header [data-remove-worker="worker-live"]').count(),1);
-  assert.equal(await detail.locator('.maestro-detail-header [data-stop-loop="loop-live"]').count(),1);
-  assert.equal(await detail.locator('.maestro-detail-header [data-handoff-worker="worker-live"]').count(),1);
+  assert.equal(await detail.locator('textarea, .board-instruction, .board-command-log, .board-command').count(),0);
+  assert.equal(await detail.locator('.board-detail-header [data-remove-worker="worker-live"]').count(),1);
+  assert.equal(await detail.locator('.board-detail-header [data-stop-loop="loop-live"]').count(),1);
+  assert.equal(await detail.locator('.board-detail-header [data-handoff-worker="worker-live"]').count(),1);
   await detail.locator('[data-open-session="worker-live"]').click();
   assert.deepEqual((await sent('project.task.open')).at(-1),{type:'project.task.open',workflowId:'flow-live',taskId:'task-live',target:'run',agentId:'worker-live',runId:'run-live'});
   await page.locator('[data-select-worker="worker-idle"]').click();
@@ -1254,35 +1254,35 @@ async function checkWorkerControl(page, post) {
   assert.equal(await page.getByRole('button',{name:'Force stop · Live task',exact:true}).isDisabled(),false);
   await page.getByRole('button',{name:'Force stop · Live task',exact:true}).click();
   await post({type:'worker.result',action:'worker.stop',agentId:'worker-live',error:'Resolve the uncertain dispatch before stopping this task',code:'loop_stop_dispatch_uncertain'});
-  assert.match(await page.locator('#maestro-detail .maestro-worker-notice').textContent(),/Failed: Resolve the uncertain dispatch/);
-  assert.equal(await page.locator('.maestro-running-task').count(),1,'A failed stop is not shown as stopped');
+  assert.match(await page.locator('#board-detail .board-worker-notice').textContent(),/Failed: Resolve the uncertain dispatch/);
+  assert.equal(await page.locator('.board-running-task').count(),1,'A failed stop is not shown as stopped');
   await page.getByRole('button',{name:'Force stop · Live task',exact:true}).click();
   await post({type:'worker.result',action:'worker.stop',agentId:'worker-live',result:{}});
-  assert.equal(await page.locator('.maestro-running-task').count(),1,'Only the refreshed record shows the stop');
+  assert.equal(await page.locator('.board-running-task').count(),1,'Only the refreshed record shows the stop');
   await post({type:'project.tasks',entries:[live('cancelled'),old,idle],domains});
-  assert.equal(await page.locator('.maestro-running-task').count(),0);
-  assert.equal(await page.locator('[data-center-worker="worker-live"] .maestro-worker-status .maestro-state').textContent(),'Cancelled');
+  assert.equal(await page.locator('.board-running-task').count(),0);
+  assert.equal(await page.locator('[data-center-worker="worker-live"] .board-worker-status .board-state').textContent(),'Cancelled');
   await openWorkerTask(page,'flow-live/task-live','worker-live');
-  assert.match(await detail.locator('.maestro-command[data-status="undelivered"]').textContent(),/Not delivered · task ended/,'Saved messages remain readable in task detail');
+  assert.match(await detail.locator('.board-command[data-status="undelivered"]').textContent(),/Not delivered · task ended/,'Saved messages remain readable in task detail');
   await page.getByRole('button',{name:'Back to agent',exact:true}).click();
   // Removal: confirmed by the host, then the worker leaves the list; its tasks stay readable in the task view.
   await page.getByRole('button',{name:'Remove agent',exact:true}).click();
   assert.deepEqual((await sent('worker.remove')).at(-1),{type:'worker.remove',agentId:'worker-live',revision:1});
   assert.equal(await page.getByRole('button',{name:'Removing…',exact:true}).isDisabled(),true);
   await post({type:'worker.result',action:'worker.remove',agentId:'worker-live',error:'Stop this worker\'s running task before removing it',code:'worker_running'});
-  assert.match(await page.locator('#maestro-detail .maestro-worker-notice').textContent(),/Failed: Stop this worker's running task/);
+  assert.match(await page.locator('#board-detail .board-worker-notice').textContent(),/Failed: Stop this worker's running task/);
   assert.equal(await page.locator('[data-center-worker="worker-live"]').count(),1,'A refused removal keeps the worker');
   await page.getByRole('button',{name:'Remove agent',exact:true}).click();
   domains={...domains,revision:2,removedWorkers:{'worker-live':{removedBy:{actor:'human',at:new Date().toISOString(),source:'control-center'}}}};
   await post({type:'worker.result',action:'worker.remove',agentId:'worker-live',result:{}});await post({type:'project.tasks',entries:[live('cancelled'),old,idle],domains});
   assert.equal(await page.locator('[data-center-worker="worker-live"]').count(),0);
-  assert.equal(await page.locator('#maestro-workspace').getAttribute('data-layout'),'list');
-  await page.locator('#maestro-tasks-view').click();
-  assert.equal(await page.locator('.maestro-card[data-center-task="flow-old/task-old"]').count(),1,'History of a removed worker stays in the task view');
-  await page.locator('.maestro-card[data-center-task="flow-old/task-old"]').click();
-  assert.match(await page.locator('#maestro-detail').textContent(),/Removed from the agent list/);
-  assert.match(await page.locator('#maestro-detail').textContent(),/Old result/);
-  await page.locator('#maestro-workers-view').click();
+  assert.equal(await page.locator('#board-workspace').getAttribute('data-layout'),'list');
+  await page.locator('#board-tasks-view').click();
+  assert.equal(await page.locator('.board-card[data-center-task="flow-old/task-old"]').count(),1,'History of a removed worker stays in the task view');
+  await page.locator('.board-card[data-center-task="flow-old/task-old"]').click();
+  assert.match(await page.locator('#board-detail').textContent(),/Removed from the agent list/);
+  assert.match(await page.locator('#board-detail').textContent(),/Old result/);
+  await page.locator('#board-workers-view').click();
   // A long history scrolls without moving the header or assignment, even at short/narrow sizes.
   const historyTasks=Array.from({length:40},(_,i)=>({...old.tasks[0],id:'old-'+i,title:'Historical task '+i+' with a long title',runs:old.tasks[0].runs.map(run=>({...run,runId:'old-run-'+i}))}));
   historyTasks.at(-1).title='문서 관리 수행자 고용 시험: 모의 문서 목록 검사를 자기 세션에서 구현하고 여섯 개 사례를 각각 세 번 실행하여 실제 수행 증거를 제출하십시오.';
@@ -1293,23 +1293,23 @@ async function checkWorkerControl(page, post) {
   for (const [width,height] of [[1100,900],[783,900],[465,556],[721,402],[320,556]]) {
     await page.setViewportSize({width,height});
     const measure=()=>detail.evaluate(element=>{
-      const header=element.querySelector('.maestro-detail-header'),facts=element.querySelector('.maestro-worker-assignment'),history=element.querySelector('.maestro-worker-history-block');
+      const header=element.querySelector('.board-detail-header'),facts=element.querySelector('.board-worker-assignment'),history=element.querySelector('.board-worker-history-block');
       return {header:header.getBoundingClientRect().top,facts:facts.getBoundingClientRect().top,historyTop:history.scrollTop,
         historyHeight:history.clientHeight,historyTotal:history.scrollHeight,outerScroll:element.scrollTop,
         overflow:element.scrollWidth-element.clientWidth, bottom:history.getBoundingClientRect().bottom, paneBottom:element.getBoundingClientRect().bottom};
     });
-    await detail.locator('.maestro-worker-history-block').evaluate(element=>{element.scrollTop=0;});
+    await detail.locator('.board-worker-history-block').evaluate(element=>{element.scrollTop=0;});
     const before=await measure();
     assert.ok(before.historyHeight>=40,width+'x'+height+': usable history height '+JSON.stringify(before));
     assert.ok(before.historyTotal>before.historyHeight);
-    await detail.locator('.maestro-worker-history-block').evaluate(element=>{element.scrollTop=180;});
+    await detail.locator('.board-worker-history-block').evaluate(element=>{element.scrollTop=180;});
     const after=await measure();
     assert.ok(after.historyTop>0);assert.equal(after.header,before.header);assert.equal(after.facts,before.facts);
     assert.equal(after.outerScroll,0);assert.ok(after.overflow<=1);assert.ok(after.bottom<=after.paneBottom+1);
     await post({type:'project.tasks',entries:[live(),longHistory,idle],domains:{...domains,removedWorkers:{}}});
     assert.equal((await measure()).historyTop,after.historyTop,'Refresh preserves the reading position');
-    for (const selector of ['.maestro-worker-assignment','.maestro-detail-header .maestro-actions']) {
-      assert.equal(await detail.locator(selector).evaluate(element=>{const r=element.getBoundingClientRect(),p=element.closest('#maestro-detail').getBoundingClientRect();return r.top>=p.top&&r.bottom<=p.bottom&&r.right<=p.right+1;}),true,width+': fixed facts and actions stay reachable');
+    for (const selector of ['.board-worker-assignment','.board-detail-header .board-actions']) {
+      assert.equal(await detail.locator(selector).evaluate(element=>{const r=element.getBoundingClientRect(),p=element.closest('#board-detail').getBoundingClientRect();return r.top>=p.top&&r.bottom<=p.bottom&&r.right<=p.right+1;}),true,width+': fixed facts and actions stay reachable');
     }
     if (artifact) await page.screenshot({path:path.join(artifact,'performer-detail-'+width+'x'+height+'.png')});
   }
@@ -1317,20 +1317,20 @@ async function checkWorkerControl(page, post) {
   await post({type:'project.tasks',entries:[live(),longHistory,idle],domains:{...domains,removedWorkers:{}}});
   assert.equal(await detail.locator('[data-open-session="worker-live"]').evaluate(element=>element===document.activeElement),true,'Refresh retains header session focus');
   await page.keyboard.press('Tab');
-  await detail.locator('.maestro-worker-history-block').focus();
-  assert.notEqual(await detail.locator('.maestro-worker-history-block').evaluate(element=>getComputedStyle(element).outlineStyle),'none');
-  const scrollBefore=await detail.locator('.maestro-worker-history-block').evaluate(element=>element.scrollTop);
+  await detail.locator('.board-worker-history-block').focus();
+  assert.notEqual(await detail.locator('.board-worker-history-block').evaluate(element=>getComputedStyle(element).outlineStyle),'none');
+  const scrollBefore=await detail.locator('.board-worker-history-block').evaluate(element=>element.scrollTop);
   await page.keyboard.press('ArrowDown');
-  await page.waitForFunction(value=>document.querySelector('#maestro-detail .maestro-worker-history-block').scrollTop>value,scrollBefore);
+  await page.waitForFunction(value=>document.querySelector('#board-detail .board-worker-history-block').scrollTop>value,scrollBefore);
   await post({type:'project.tasks',entries:[live(),longHistory,idle],domains:{...domains,removedWorkers:{}}});
-  assert.equal(await detail.locator('.maestro-worker-history-block').evaluate(element=>element===document.activeElement),true,'Refresh retains keyboard scrolling focus');
+  assert.equal(await detail.locator('.board-worker-history-block').evaluate(element=>element===document.activeElement),true,'Refresh retains keyboard scrolling focus');
   for (const theme of ['vscode-light','vscode-high-contrast','vscode-dark']) {
     await page.evaluate(theme=>{
       document.body.className=theme;
       const colors=theme==='vscode-light'?['#fff','#333','#f3f3f3','#bbb']:theme==='vscode-high-contrast'?['#000','#fff','#000','#fff']:['#1e1e1e','#d4d4d4','#252526','#454545'];
       for(const [i,key] of ['--vscode-editor-background','--vscode-foreground','--vscode-editorWidget-background','--vscode-panel-border'].entries())document.documentElement.style.setProperty(key,colors[i]);
     },theme);
-    assert.equal(await detail.locator('.maestro-detail-header [data-open-session="worker-live"]').isVisible(),true);
+    assert.equal(await detail.locator('.board-detail-header [data-open-session="worker-live"]').isVisible(),true);
     assert.equal(await detail.evaluate(element=>element.scrollWidth<=element.clientWidth+1),true,theme+': no horizontal overflow');
     if (artifact) await page.screenshot({path:path.join(artifact,'performer-detail-'+theme+'.png')});
   }
@@ -1351,9 +1351,9 @@ async function checkWorkerDrag(page, post) {
     {id:fresh,name:'미분류',provisional:true,aliases:[],createdBy:by('human'),nameSetBy:by('human')}],
     assignments:{'coord-a':{domainId:coord,setBy:by('human')},'coord-b':{domainId:coord,setBy:by('human')}},removedWorkers:{}};
   const sent=()=>page.evaluate(()=>window.sentMessages.filter(value=>value.type==='domain.assign'));
-  const groupOf=agent=>page.locator('[data-center-worker="'+agent+'"]').evaluate(row=>{let node=row.previousElementSibling;while(node&&!node.classList.contains('maestro-domain-toggle'))node=node.previousElementSibling;return node?.dataset.dropTarget;});
-  await page.locator('#maestro-workers-view').click();
-  await page.locator('#maestro-search').fill('');await selectFilter(page, '#maestro-status', '');await selectFilter(page, '#maestro-scope', '');await selectFilter(page, '#maestro-domain', '');
+  const groupOf=agent=>page.locator('[data-center-worker="'+agent+'"]').evaluate(row=>{let node=row.previousElementSibling;while(node&&!node.classList.contains('board-domain-toggle'))node=node.previousElementSibling;return node?.dataset.dropTarget;});
+  await page.locator('#board-workers-view').click();
+  await page.locator('#board-search').fill('');await selectFilter(page, '#board-status', '');await selectFilter(page, '#board-scope', '');await selectFilter(page, '#board-domain', '');
   await post({type:'project.tasks',entries,domains});
   const before=(await sent()).length;
   assert.equal(await page.locator('[data-center-worker="coord-a"]').getAttribute('draggable'),'true');
@@ -1380,7 +1380,7 @@ async function checkWorkerDrag(page, post) {
   assert.equal(await groupOf('coord-a'),coord,'The list waits for the saved record');
   // A failed save (conflict) keeps the original group and says so.
   await post({type:'domain.result',edit:'domain.assign',error:'Domains changed',code:'domain_conflict'});
-  assert.match(await page.locator('.maestro-drag-error').textContent(),/changed meanwhile/);
+  assert.match(await page.locator('.board-drag-error').textContent(),/changed meanwhile/);
   assert.equal(await groupOf('coord-a'),coord);
   await page.locator('[data-center-worker="coord-a"]').dragTo(page.locator('[data-drop-target="'+empty+'"]'));
   domains={...domains,revision:11,assignments:{...domains.assignments,'coord-a':{domainId:empty,setBy:by('human')}}};
@@ -1408,13 +1408,13 @@ async function checkWorkerDrag(page, post) {
   await page.reload();await post({type:'project.tasks',entries,domains});
   assert.equal(await groupOf('scribe-c'),empty);assert.equal(await groupOf('coord-a'),coord);
   await page.locator('[data-select-worker=\"scribe-c\"]').click();
-  assert.equal(await page.locator('#maestro-detail [data-domain-assign="scribe-c"]').inputValue(),empty,'The keyboard menu shows the dragged membership');
+  assert.equal(await page.locator('#board-detail [data-domain-assign="scribe-c"]').inputValue(),empty,'The keyboard menu shows the dragged membership');
   // While a search or filter hides groups, dragging is off and the menu remains.
-  await page.locator('#maestro-search').fill('coord');
+  await page.locator('#board-search').fill('coord');
   assert.equal(await page.locator('[data-center-worker="coord-a"]').getAttribute('draggable'),'false');
   assert.equal(await page.locator('[data-drop-target]').count(),0);
   assert.match(await page.locator('[data-center-worker="coord-a"]').getAttribute('title'),/Clear search and filters/);
-  await page.locator('#maestro-search').fill('');
+  await page.locator('#board-search').fill('');
   if (process.env.WORKER_CONTROL_EVIDENCE) {
     await page.locator('[data-center-worker="coord-b"]').dispatchEvent('dragstart',{dataTransfer:await page.evaluateHandle(()=>new DataTransfer())});
     await page.locator('[data-drop-target="'+empty+'"]').dispatchEvent('dragover',{dataTransfer:await page.evaluateHandle(()=>new DataTransfer())});
@@ -1431,23 +1431,23 @@ async function checkWorkerColumns(page, post) {
   const task=(id,agent,title,status)=>({id,...(title===undefined?{}:{title}),workAgentId:agent,workStatus:status,runs:[{role:'work',agentId:agent,runId:'run-'+id,status,startedAt:now}],commands:[]});
   const entries=[{id:'c1',title:'c',status:'active',loopId:'lc1',workAgentId:longName,updatedAt:now,tasks:[task('long',longName,'A very long latest task title that keeps going well past the width of any editor split so it must shorten instead of pushing the history control away','running')]},
     {id:'c2',title:'c',status:'completed',loopId:'lc2',workAgentId:'w-empty',updatedAt:now,tasks:[task('empty','w-empty',undefined,'completed')]}];
-  await page.locator('#maestro-workers-view').click();
-  await page.locator('#maestro-search').fill('');await selectFilter(page, '#maestro-status', '');await selectFilter(page, '#maestro-domain', '');
+  await page.locator('#board-workers-view').click();
+  await page.locator('#board-search').fill('');await selectFilter(page, '#board-status', '');await selectFilter(page, '#board-domain', '');
   await post({type:'project.tasks',entries,domains:{revision:1,domains:[],assignments:{},removedWorkers:{}}});
-  if (await page.locator('#maestro-workspace').getAttribute('data-layout')==='split') await page.getByRole('button',{name:'Back to list',exact:true}).click();
+  if (await page.locator('#board-workspace').getAttribute('data-layout')==='split') await page.getByRole('button',{name:'Back to list',exact:true}).click();
   // Column 2 line 1 is the sub-domain; a finished row's line 2 says a missing title, never an ID in its place.
-  assert.equal(await page.locator('[data-center-worker="w-empty"] .maestro-worker-title').textContent(),'Not recorded');
-  assert.equal(await page.locator('[data-center-worker="w-empty"] .maestro-worker-purpose').textContent(),'Employment purpose not recorded','A missing title is said, not replaced by an ID');
+  assert.equal(await page.locator('[data-center-worker="w-empty"] .board-worker-title').textContent(),'Not recorded');
+  assert.equal(await page.locator('[data-center-worker="w-empty"] .board-worker-purpose').textContent(),'Employment purpose not recorded','A missing title is said, not replaced by an ID');
   for (const width of [1100,783,465,320]) {
     await page.setViewportSize({width,height:600});
-    const layout=await page.locator('.maestro-list').evaluate(list=>{
-      const rows=[...list.querySelectorAll('.maestro-worker-head, .maestro-worker-row')];
-      const box=element=>element.getBoundingClientRect();const cells=row=>row.classList.contains('maestro-worker-head')?[...row.children]:[row.querySelector('.maestro-role'),row.querySelector(':scope > .maestro-worker-title'),row.querySelector(':scope > .maestro-worker-status')];
+    const layout=await page.locator('.board-list').evaluate(list=>{
+      const rows=[...list.querySelectorAll('.board-worker-head, .board-worker-row')];
+      const box=element=>element.getBoundingClientRect();const cells=row=>row.classList.contains('board-worker-head')?[...row.children]:[row.querySelector('.board-role'),row.querySelector(':scope > .board-worker-title'),row.querySelector(':scope > .board-worker-status')];
       return {overflow:list.scrollWidth>list.clientWidth+1,
         order:rows.map(row=>cells(row).map(cell=>Math.round(box(cell).left))),
         inside:rows.every(row=>cells(row).every(cell=>box(cell).right<=box(list).right+1)),
-        history:[...list.querySelectorAll('.maestro-history-button')].every(button=>{const b=box(button),cell=box(button.parentElement);return b.width>20&&b.right<=box(list).right+1&&b.left>=cell.left-1;}),
-        oneLine:[...list.querySelectorAll('.maestro-worker-row')].every(row=>{const first=cell=>getComputedStyle(row).alignItems==='start'?box(cell).top:box(cell).top+box(cell).height/2;const tops=cells(row).slice(1).map(first);return Math.max(...tops)-Math.min(...tops)<=4;})};
+        history:[...list.querySelectorAll('.board-history-button')].every(button=>{const b=box(button),cell=box(button.parentElement);return b.width>20&&b.right<=box(list).right+1&&b.left>=cell.left-1;}),
+        oneLine:[...list.querySelectorAll('.board-worker-row')].every(row=>{const first=cell=>getComputedStyle(row).alignItems==='start'?box(cell).top:box(cell).top+box(cell).height/2;const tops=cells(row).slice(1).map(first);return Math.max(...tops)-Math.min(...tops)<=4;})};
     });
     assert.equal(layout.overflow,false,width+': no horizontal overflow');
     assert.ok(layout.inside&&layout.history,width+': cells and the history control stay visible');
@@ -1461,12 +1461,12 @@ async function checkWorkerColumns(page, post) {
   await page.locator('[data-select-worker="'+longName+'"]').focus();
   assert.notEqual(await page.evaluate(()=>getComputedStyle(document.activeElement).outlineStyle),'none');
   await page.keyboard.press('Enter');
-  assert.equal(await page.locator('#maestro-detail').getAttribute('data-worker-id'),longName);
-  assert.equal(await page.locator('#maestro-detail .maestro-worker-history-block').count(),1);
+  assert.equal(await page.locator('#board-detail').getAttribute('data-worker-id'),longName);
+  assert.equal(await page.locator('#board-detail .board-worker-history-block').count(),1);
   // Clicking the worker name or the row opens the same detail.
   await page.getByRole('button',{name:'Back to list',exact:true}).click();
-  await page.locator('[data-center-worker="w-empty"] .maestro-worker-title').click();
-  assert.equal(await page.locator('#maestro-detail').getAttribute('data-worker-id'),'w-empty');
+  await page.locator('[data-center-worker="w-empty"] .board-worker-title').click();
+  assert.equal(await page.locator('#board-detail').getAttribute('data-worker-id'),'w-empty');
 }
 
 
@@ -1502,16 +1502,16 @@ async function checkWorkerNames(page, post) {
   delete entries.find(entry=>entry.id==='roles').mainAgentId;
   const domains={revision:20,domains:[{id:customer,name:'고객',aliases:[],createdBy:by,nameSetBy:by}],
     assignments:Object.fromEntries(['work-api-7f3a','work-db-91c2','work-bug-0d11','work-ui-55e0','work-bug-2b77','work-long-title'].map(agent=>[agent,{domainId:customer,setBy:by}])),removedWorkers:{}};
-  await page.locator('#maestro-workers-view').click();
-  await page.locator('#maestro-search').fill('');await selectFilter(page, '#maestro-status', '');await selectFilter(page, '#maestro-domain', '');
+  await page.locator('#board-workers-view').click();
+  await page.locator('#board-search').fill('');await selectFilter(page, '#board-status', '');await selectFilter(page, '#board-domain', '');
   await post({type:'project.tasks',entries,domains});
-  if (await page.locator('#maestro-workspace').getAttribute('data-layout')==='split') await page.getByRole('button',{name:'Back to list',exact:true}).click();
-  const rows=await page.locator('.maestro-worker-row').evaluateAll(rows=>Object.fromEntries(rows.map(row=>[row.dataset.centerWorker,{
-    name:row.querySelector('.maestro-worker-model').textContent,area:row.querySelector('.maestro-worker-area')?.textContent,purpose:row.querySelector('.maestro-worker-purpose').textContent,
-    state:row.querySelector('.maestro-worker-status .maestro-state').dataset.status,history:row.querySelector('.maestro-history-button')?.textContent,
-    full:row.querySelector('.maestro-worker-title').title,height:Math.round(row.getBoundingClientRect().height),tips:[...row.querySelectorAll('.maestro-worker-line')].map(line=>line.title),
-    lines:[...row.querySelectorAll('.maestro-worker-line')].map(line=>[line.classList.contains('is-current')?'current':'result',line.dataset.lineTask,
-      line.querySelector('.maestro-worker-task-title')?.textContent,line.querySelector('.maestro-state')?.dataset.status,line.querySelector('.maestro-worker-summary')?.textContent,
+  if (await page.locator('#board-workspace').getAttribute('data-layout')==='split') await page.getByRole('button',{name:'Back to list',exact:true}).click();
+  const rows=await page.locator('.board-worker-row').evaluateAll(rows=>Object.fromEntries(rows.map(row=>[row.dataset.centerWorker,{
+    name:row.querySelector('.board-worker-model').textContent,area:row.querySelector('.board-worker-area')?.textContent,purpose:row.querySelector('.board-worker-purpose').textContent,
+    state:row.querySelector('.board-worker-status .board-state').dataset.status,history:row.querySelector('.board-history-button')?.textContent,
+    full:row.querySelector('.board-worker-title').title,height:Math.round(row.getBoundingClientRect().height),tips:[...row.querySelectorAll('.board-worker-line')].map(line=>line.title),
+    lines:[...row.querySelectorAll('.board-worker-line')].map(line=>[line.classList.contains('is-current')?'current':'result',line.dataset.lineTask,
+      line.querySelector('.board-worker-task-title')?.textContent,line.querySelector('.board-state')?.dataset.status,line.querySelector('.board-worker-summary')?.textContent,
       [...line.querySelectorAll('[data-document]')].map(doc=>doc.dataset.document+':'+(doc.tagName==='BUTTON'?'open':doc.textContent)).join(',')])}])));
   const api=rows['work-api-7f3a'];
   // Worker column: the model; title column: the narrower area and the row's task — its most urgent open task — whose
@@ -1548,107 +1548,107 @@ async function checkWorkerNames(page, post) {
   for (const agent of ['coord-matrix-e855264c','work-brief-1a2b','work-db-91c2','work-bug-0d11','work-long-title']) assert.ok(rows[agent].height<=56,agent+' row is two shared lines: '+rows[agent].height);
   // Role, hide and open above the model; disabled sessions reserve no space.
   await checkWorkerControls(page, 'Worker summary');
-  assert.equal(await page.locator('.maestro-worker-kind').evaluateAll(items=>items.filter(item=>item.textContent.startsWith('Result')).length),0,'No repeated "Result ·" label');
+  assert.equal(await page.locator('.board-worker-kind').evaluateAll(items=>items.filter(item=>item.textContent.startsWith('Result')).length),0,'No repeated "Result ·" label');
   // Same model and same purpose: numbered, each row still its own worker.
   assert.deepEqual([rows['work-bug-0d11'].name,rows['work-bug-2b77'].name].sort(),['gpt-6.1-sol · 1','gpt-6.1-sol · 2']);
   assert.deepEqual([rows['worker-roles-5b2748a4'].name,rows['worker-roles-5b2748a4'].area],['Model not recorded','Not recorded']);
-  assert.equal(await page.locator('.maestro-worker-model').evaluateAll(items=>items.some(item=>item.textContent.includes(item.dataset.openSession))),false,'No row shows its agent ID as the name');
-  assert.match(await page.locator('[data-open-session="work-api-7f3a"].maestro-session-open').getAttribute('title'),/work-api-7f3a\/run-t-api-2/,'The ID and run stay reachable on hover');
+  assert.equal(await page.locator('.board-worker-model').evaluateAll(items=>items.some(item=>item.textContent.includes(item.dataset.openSession))),false,'No row shows its agent ID as the name');
+  assert.match(await page.locator('[data-open-session="work-api-7f3a"].board-session-open').getAttribute('title'),/work-api-7f3a\/run-t-api-2/,'The ID and run stay reachable on hover');
   // The model reads as clickable: an open glyph and the "Open model session" hint; disabled models carry no glyph.
-  assert.equal(await page.locator('[data-open-session="work-api-7f3a"].maestro-session-open .maestro-open-glyph').count(),1);
-  assert.match(await page.locator('.maestro-worker-model[data-open-session="work-api-7f3a"]').getAttribute('title'),/^Open model session · /);
-  assert.equal(await page.locator('[data-open-session="worker-roles-5b2748a4"].maestro-session-open .maestro-open-glyph').count(),0);
-  await page.locator('.maestro-worker-model[data-open-session="work-db-91c2"]').focus();
+  assert.equal(await page.locator('[data-open-session="work-api-7f3a"].board-session-open .board-open-glyph').count(),1);
+  assert.match(await page.locator('.board-worker-model[data-open-session="work-api-7f3a"]').getAttribute('title'),/^Open model session · /);
+  assert.equal(await page.locator('[data-open-session="worker-roles-5b2748a4"].board-session-open .board-open-glyph').count(),0);
+  await page.locator('.board-worker-model[data-open-session="work-db-91c2"]').focus();
   await page.keyboard.press('Tab');await page.keyboard.press('Shift+Tab');
-  assert.equal(await page.locator('.maestro-worker-model[data-open-session="work-db-91c2"]').evaluate(e=>getComputedStyle(e).textDecorationLine),'underline','Focus shows the same cue as hover');
+  assert.equal(await page.locator('.board-worker-model[data-open-session="work-db-91c2"]').evaluate(e=>getComputedStyle(e).textDecorationLine),'underline','Focus shows the same cue as hover');
   // Column 1 focus order: hide → open → model, then the title column.
   const focusRow=page.locator('[data-center-worker="work-db-91c2"]');
   for (const key of ['Tab','ArrowDown']) {
-    await focusRow.locator('.maestro-worker-hide').focus();
-    for (const selector of ['.maestro-session-open','.maestro-worker-model','.maestro-worker-select']) {
+    await focusRow.locator('.board-worker-hide').focus();
+    for (const selector of ['.board-session-open','.board-worker-model','.board-worker-select']) {
       await page.keyboard.press(key);
       assert.equal(await focusRow.locator(selector).evaluate(element=>element===document.activeElement),true,key+': '+selector);
     }
   }
-  await focusRow.locator('.maestro-session-open').press('ArrowUp');
-  assert.equal(await focusRow.locator('.maestro-worker-hide').evaluate(element=>element===document.activeElement),true);
+  await focusRow.locator('.board-session-open').press('ArrowUp');
+  assert.equal(await focusRow.locator('.board-worker-hide').evaluate(element=>element===document.activeElement),true);
   // 1. Model open: the model opens that worker's own session through the existing "run" open, by exact agent/run —
   //    its running task first; a worker on the same model opens its own run, never another's.
   const opened=()=>page.evaluate(()=>window.sentMessages.filter(value=>value.type==='project.task.open').at(-1));
-  await page.locator('.maestro-worker-model[data-open-session="work-api-7f3a"]').click();
+  await page.locator('.board-worker-model[data-open-session="work-api-7f3a"]').click();
   assert.deepEqual(await opened(),{type:'project.task.open',workflowId:'api-now',taskId:'t-api-2',target:'run',agentId:'work-api-7f3a',runId:'run-t-api-2'});
-  assert.equal(await page.locator('#maestro-workspace').getAttribute('data-layout'),'list','Opening the session does not open the detail');
-  await page.locator('.maestro-worker-model[data-open-session="work-db-91c2"]').click();
+  assert.equal(await page.locator('#board-workspace').getAttribute('data-layout'),'list','Opening the session does not open the detail');
+  await page.locator('.board-worker-model[data-open-session="work-db-91c2"]').click();
   assert.deepEqual(await opened(),{type:'project.task.open',workflowId:'db',taskId:'t-db',target:'run',agentId:'work-db-91c2',runId:'run-t-db'});
   // Without a recorded Main conversation the host cannot open a session: the model says so and sends nothing.
-  const noMain=page.locator('.maestro-worker-model[data-open-session="worker-roles-5b2748a4"]');
+  const noMain=page.locator('.board-worker-model[data-open-session="worker-roles-5b2748a4"]');
   assert.equal(await noMain.isDisabled(),true);assert.match(await noMain.getAttribute('title'),/Main conversation not recorded/);
   const noSessionRow=page.locator('[data-center-worker="worker-roles-5b2748a4"]');
-  await noSessionRow.locator('.maestro-worker-hide').press('ArrowDown');
-  assert.equal(await noSessionRow.locator('.maestro-worker-select').evaluate(element=>element===document.activeElement),true,'Hidden session controls are skipped');
+  await noSessionRow.locator('.board-worker-hide').press('ArrowDown');
+  assert.equal(await noSessionRow.locator('.board-worker-select').evaluate(element=>element===document.activeElement),true,'Hidden session controls are skipped');
   // Requests and reports have moved to detail, bound to each exact agent/run.
   const openWorker=async id=>page.locator('[data-select-worker="'+id+'"]').click();
   await openWorker('coord-matrix-e855264c');
-  await page.locator('#maestro-detail [data-document="request"]').first().click();
+  await page.locator('#board-detail [data-document="request"]').first().click();
   assert.deepEqual(await opened(),{type:'project.task.open',workflowId:'coord',taskId:'t-coord',target:'request',agentId:'coord-matrix-e855264c',runId:'run-t-coord'});
   await openWorker('work-api-7f3a');
-  await page.locator('#maestro-detail [data-document="request"][data-document-run="work-api-7f3a/run-t-api-2"]').click();
+  await page.locator('#board-detail [data-document="request"][data-document-run="work-api-7f3a/run-t-api-2"]').click();
   assert.deepEqual(await opened(),{type:'project.task.open',workflowId:'api-now',taskId:'t-api-2',target:'request',agentId:'work-api-7f3a',runId:'run-t-api-2'});
   // Logical removal remains in detail and is blocked while a worker runs.
-  const removeApi=page.locator('#maestro-detail [data-remove-worker="work-api-7f3a"]');
+  const removeApi=page.locator('#board-detail [data-remove-worker="work-api-7f3a"]');
   assert.equal(await removeApi.isDisabled(),true);assert.match(await removeApi.getAttribute('title'),/Stop the running task/);
   await openWorker('work-db-91c2');
-  const removeDb=page.locator('#maestro-detail [data-remove-worker="work-db-91c2"]');
+  const removeDb=page.locator('#board-detail [data-remove-worker="work-db-91c2"]');
   assert.equal(await removeDb.isDisabled(),false);
   await removeDb.focus();await page.keyboard.press('Enter');
   assert.deepEqual(await page.evaluate(()=>window.sentMessages.filter(value=>value.type==='worker.remove')),[{type:'worker.remove',agentId:'work-db-91c2',revision:20}]);
   assert.equal(await removeDb.isDisabled(),true);
   await post({type:'worker.result',action:'worker.remove',agentId:'work-db-91c2',cancelled:true});
   assert.equal(await removeDb.isDisabled(),false);assert.equal(await page.locator('[data-center-worker="work-db-91c2"]').count(),1);
-  assert.match(await page.locator('[data-center-worker="work-api-7f3a"] .maestro-worker-title').getAttribute('title'),/Assignment reason: 주문 API 담당 한 명이 통합합니다\./);
-  assert.match(await page.locator('[data-center-worker="coord-matrix-e855264c"] .maestro-worker-line').getAttribute('title'),/48개 고유 사례를 각각 3회 실행하여/);
+  assert.match(await page.locator('[data-center-worker="work-api-7f3a"] .board-worker-title').getAttribute('title'),/Assignment reason: 주문 API 담당 한 명이 통합합니다\./);
+  assert.match(await page.locator('[data-center-worker="coord-matrix-e855264c"] .board-worker-line').getAttribute('title'),/48개 고유 사례를 각각 3회 실행하여/);
   await openWorker('coord-matrix-e855264c');
-  await page.locator('#maestro-detail [data-document="result"]').first().click();
+  await page.locator('#board-detail [data-document="result"]').first().click();
   assert.deepEqual(await page.evaluate(()=>window.sentMessages.filter(value=>value.target==='result').at(-1)),{type:'project.task.open',workflowId:'coord',taskId:'t-coord',target:'result',agentId:'coord-matrix-e855264c',runId:'run-t-coord'});
   // A listed task opens its own task detail.
   await page.locator('[data-center-worker="work-api-7f3a"] [data-center-task="api-now/t-api-3"]').click();
-  assert.equal(await page.locator('#maestro-detail').getAttribute('data-task-id'),'t-api-3');
+  assert.equal(await page.locator('#board-detail').getAttribute('data-task-id'),'t-api-3');
   await page.getByRole('button',{name:'Back to list',exact:true}).click();
   assert.equal(await page.evaluate(()=>document.activeElement.dataset.selectWorker),'work-api-7f3a','Returning focuses the worker');
   // Arrow keys reach the other open task after the worker title; removed links leave no focus stops.
   await page.keyboard.press('ArrowDown');assert.equal(await page.evaluate(()=>document.activeElement.dataset.centerTask),'api-now/t-api-3');
   // The detail heads with the model, the purpose and the agent ID.
-  await page.locator('[data-center-worker="work-api-7f3a"] .maestro-worker-select').click();
-  assert.equal(await page.locator('#maestro-detail').getAttribute('data-worker-id'),'work-api-7f3a');
-  assert.equal(await page.locator('#maestro-detail h2').textContent(),'claude-opus-5-5');
-  assert.match(await page.locator('#maestro-detail .maestro-worker-assignment').textContent(),/Task domainAPI 개발Employment purpose주문 조회 API 개발/);
-  assert.match(await page.locator('#maestro-detail [data-open-session="work-api-7f3a"]').getAttribute('title'),/work-api-7f3a/);
+  await page.locator('[data-center-worker="work-api-7f3a"] .board-worker-select').click();
+  assert.equal(await page.locator('#board-detail').getAttribute('data-worker-id'),'work-api-7f3a');
+  assert.equal(await page.locator('#board-detail h2').textContent(),'claude-opus-5-5');
+  assert.match(await page.locator('#board-detail .board-worker-assignment').textContent(),/Task domainAPI 개발Employment purpose주문 조회 API 개발/);
+  assert.match(await page.locator('#board-detail [data-open-session="work-api-7f3a"]').getAttribute('title'),/work-api-7f3a/);
   // Task history: each finished entry keeps its time and state and links that exact run's request and report.
-  const history=await page.locator('#maestro-detail .maestro-worker-history-item').evaluateAll(items=>items.map(item=>[item.querySelector('[data-center-task]').dataset.centerTask,item.querySelector('.maestro-state').dataset.status,Boolean(item.querySelector('.maestro-time')?.textContent),[...item.querySelectorAll('[data-document]')].map(doc=>doc.dataset.document+':'+(doc.dataset.documentRun||doc.textContent))]));
+  const history=await page.locator('#board-detail .board-worker-history-item').evaluateAll(items=>items.map(item=>[item.querySelector('[data-center-task]').dataset.centerTask,item.querySelector('.board-state').dataset.status,Boolean(item.querySelector('.board-time')?.textContent),[...item.querySelectorAll('[data-document]')].map(doc=>doc.dataset.document+':'+(doc.dataset.documentRun||doc.textContent))]));
   assert.deepEqual(history,[['api-done/t-api-4','completed',true,['request:work-api-7f3a/run-t-api-4','result:work-api-7f3a/run-t-api-4']],['api-origin/t-api-1','completed',true,['request:No request','result:work-api-7f3a/run-t-api-1']]]);
-  await page.locator('#maestro-detail .maestro-worker-history-item [data-document="request"]').first().click();
+  await page.locator('#board-detail .board-worker-history-item [data-document="request"]').first().click();
   assert.deepEqual(await opened(),{type:'project.task.open',workflowId:'api-done',taskId:'t-api-4',target:'request',agentId:'work-api-7f3a',runId:'run-t-api-4'});
   await page.getByRole('button',{name:'Back to list',exact:true}).click();
   // Search by the agent ID, the model or the area still finds the worker.
-  await page.locator('#maestro-search').fill('work-db-91c2');assert.equal(await page.locator('.maestro-worker-row').count(),1);
-  await page.locator('#maestro-search').fill('gpt-6.1-sol');assert.equal(await page.locator('.maestro-worker-row').count(),3);
-  await page.locator('#maestro-search').fill('UI/UX');assert.equal(await page.locator('.maestro-worker-row').count(),1);
-  await page.locator('#maestro-search').fill('');
+  await page.locator('#board-search').fill('work-db-91c2');assert.equal(await page.locator('.board-worker-row').count(),1);
+  await page.locator('#board-search').fill('gpt-6.1-sol');assert.equal(await page.locator('.board-worker-row').count(),3);
+  await page.locator('#board-search').fill('UI/UX');assert.equal(await page.locator('.board-worker-row').count(),1);
+  await page.locator('#board-search').fill('');
   // Long names shorten without pushing the columns; the four columns stay aligned and the work area stays inside.
   for (const width of [1100,783,465,320]) {
     await page.setViewportSize({width,height:900});
-    const layout=await page.locator('.maestro-list').evaluate(list=>{const rows=[...list.querySelectorAll('.maestro-worker-head, .maestro-worker-row')];const box=element=>element.getBoundingClientRect();const cells=row=>row.classList.contains('maestro-worker-head')?[...row.children]:[row.querySelector('.maestro-role'),row.querySelector(':scope > .maestro-worker-title'),row.querySelector(':scope > .maestro-worker-status')];
+    const layout=await page.locator('.board-list').evaluate(list=>{const rows=[...list.querySelectorAll('.board-worker-head, .board-worker-row')];const box=element=>element.getBoundingClientRect();const cells=row=>row.classList.contains('board-worker-head')?[...row.children]:[row.querySelector('.board-role'),row.querySelector(':scope > .board-worker-title'),row.querySelector(':scope > .board-worker-status')];
       return {overflow:list.scrollWidth>list.clientWidth+1,lefts:rows.map(row=>cells(row).map(cell=>Math.round(box(cell).left))),
-        inside:[...list.querySelectorAll('.maestro-worker-row > *, .maestro-worker-work button, .maestro-worker-summary, .maestro-worker-kind, .maestro-worker-work .maestro-state')].find(cell=>box(cell).width>0&&box(cell).right>box(list).right+1)?.outerHTML.slice(0,160)??true,
-        oneLine:[...list.querySelectorAll('.maestro-worker-row')].every(row=>{const first=cell=>getComputedStyle(row).alignItems==='start'?box(cell).top:box(cell).top+box(cell).height/2;const tops=cells(row).slice(1).map(first);return Math.max(...tops)-Math.min(...tops)<=4;}),
-        under:[...list.querySelectorAll('.maestro-worker-row')].every(row=>{const work=row.querySelector('.maestro-worker-work');return !work||box(work).top>=Math.max(...cells(row).map(cell=>box(cell).bottom))-1;}),
-        controls:[...list.querySelectorAll('.maestro-worker-doc:not(.is-missing), .maestro-worker-model, .maestro-worker-remove, .maestro-worker-select, .maestro-worker-work .maestro-worker-task')].every(element=>box(element).width>20)};});
+        inside:[...list.querySelectorAll('.board-worker-row > *, .board-worker-work button, .board-worker-summary, .board-worker-kind, .board-worker-work .board-state')].find(cell=>box(cell).width>0&&box(cell).right>box(list).right+1)?.outerHTML.slice(0,160)??true,
+        oneLine:[...list.querySelectorAll('.board-worker-row')].every(row=>{const first=cell=>getComputedStyle(row).alignItems==='start'?box(cell).top:box(cell).top+box(cell).height/2;const tops=cells(row).slice(1).map(first);return Math.max(...tops)-Math.min(...tops)<=4;}),
+        under:[...list.querySelectorAll('.board-worker-row')].every(row=>{const work=row.querySelector('.board-worker-work');return !work||box(work).top>=Math.max(...cells(row).map(cell=>box(cell).bottom))-1;}),
+        controls:[...list.querySelectorAll('.board-worker-doc:not(.is-missing), .board-worker-model, .board-worker-remove, .board-worker-select, .board-worker-work .board-worker-task')].every(element=>box(element).width>20)};});
     assert.equal(layout.overflow,false,width+': no overflow');assert.ok(layout.inside===true,width+': everything inside '+layout.inside);
     for (const index of [1,2]) assert.equal(new Set(layout.lefts.map(value=>value[index])).size,1,width+': column '+(index+1)+' aligned');
     assert.ok(layout.oneLine&&layout.under&&layout.controls,width+': one summary line, work below it, controls usable '+JSON.stringify(layout));
-    assert.equal(await page.locator('.maestro-list [data-document], .maestro-list .maestro-history-button, .maestro-list [data-remove-worker]').count(),0,width+': document, history and removal controls are in detail');
+    assert.equal(await page.locator('.board-list [data-document], .board-list .board-history-button, .board-list [data-remove-worker]').count(),0,width+': document, history and removal controls are in detail');
     // Role first: the recorded role badge is the leftmost item of every row, before the model, at every width.
-    const roleFirst=await page.locator('.maestro-worker-row').evaluateAll(rows=>rows.map(row=>{const cell=row.querySelector('.maestro-worker-cell');const role=cell.querySelector('.maestro-role'),name=cell.querySelector('.maestro-worker-model');
+    const roleFirst=await page.locator('.board-worker-row').evaluateAll(rows=>rows.map(row=>{const cell=row.querySelector('.board-worker-cell');const role=cell.querySelector('.board-role'),name=cell.querySelector('.board-worker-model');
       const r=role.getBoundingClientRect(),n=name.getBoundingClientRect();return [cell.firstElementChild.firstElementChild===role,r.left<=n.left+1&&(r.top<n.top-1||r.right<=n.left+1)];}));
     assert.ok(roleFirst.every(([dom,box])=>dom&&box),width+': role precedes the model '+JSON.stringify(roleFirst));
     await checkWorkerControls(page, width + 'px');
@@ -1659,14 +1659,14 @@ async function checkWorkerNames(page, post) {
   // request · report links and the task-history button at the task-history column, and the domain menu at the title column.
   for (const width of [1200,850,816,600,480,360,320]) {
     await page.setViewportSize({width,height:900});
-    const misaligned=await page.locator('.maestro-list').evaluate(list=>{
+    const misaligned=await page.locator('.board-list').evaluate(list=>{
       const L=element=>element.getBoundingClientRect().left;
-      const head=[...list.querySelectorAll('.maestro-worker-head > [role="columnheader"]')].map(L);
-      const checks=[['.maestro-role',0],['.maestro-worker-model',0],['.maestro-worker-title',1],['.maestro-worker-status',2],['.maestro-history-button',3],['.maestro-worker-kind',1],
-        ['.maestro-worker-line-main',1],['.maestro-worker-summary',1],['.maestro-worker-line-state',2],['.maestro-worker-line > .maestro-worker-docs',3],
+      const head=[...list.querySelectorAll('.board-worker-head > [role="columnheader"]')].map(L);
+      const checks=[['.board-role',0],['.board-worker-model',0],['.board-worker-title',1],['.board-worker-status',2],['.board-history-button',3],['.board-worker-kind',1],
+        ['.board-worker-line-main',1],['.board-worker-summary',1],['.board-worker-line-state',2],['.board-worker-line > .board-worker-docs',3],
       ];
       const out=[];let count=0;
-      for (const row of list.querySelectorAll('.maestro-worker-row')) for (const [selector,column] of checks) for (const element of row.querySelectorAll(selector)) {
+      for (const row of list.querySelectorAll('.board-worker-row')) for (const [selector,column] of checks) for (const element of row.querySelectorAll(selector)) {
         count++; const delta=L(element)-head[column]; if (Math.abs(delta)>1) out.push(row.dataset.centerWorker+' '+selector+' '+delta.toFixed(1));
       }
       return {count,out,overflow:list.scrollWidth>list.clientWidth+1};
@@ -1677,14 +1677,14 @@ async function checkWorkerNames(page, post) {
     // Two shared horizontal lines per row: line 1 (role, title, state, task-history button) and line 2 (model, result text,
     // request · report links) each sit on one centre line (within 2px), and line 2 lies below line 1.
     await checkWorkerControls(page, width + 'px alignment');
-    const lines=await page.locator('.maestro-list').evaluate(list=>{
+    const lines=await page.locator('.board-list').evaluate(list=>{
       const mid=element=>{const box=element.getBoundingClientRect();return (box.top+box.bottom)/2;};
       // Line 2 may hold wrapped text (narrow: "No request / No report" on two lines); its reference is the first 18px text line.
       const first=element=>element.getBoundingClientRect().top+9;
       let worst1=0,worst2=0,order=0,count=0;
-      for (const row of list.querySelectorAll('.maestro-worker-row')) {
-        const one=['.maestro-role','.maestro-worker-title','.maestro-worker-status .maestro-state','.maestro-history-button'].map(selector=>row.querySelector(selector)).filter(Boolean).map(mid);
-        const two=['.maestro-worker-model','.maestro-worker-line-main','.maestro-worker-docs'].map(selector=>row.querySelector(selector)).filter(Boolean).map(first);
+      for (const row of list.querySelectorAll('.board-worker-row')) {
+        const one=['.board-role','.board-worker-title','.board-worker-status .board-state','.board-history-button'].map(selector=>row.querySelector(selector)).filter(Boolean).map(mid);
+        const two=['.board-worker-model','.board-worker-line-main','.board-worker-docs'].map(selector=>row.querySelector(selector)).filter(Boolean).map(first);
         worst1=Math.max(worst1,Math.max(...one)-Math.min(...one));worst2=Math.max(worst2,Math.max(...two)-Math.min(...two));if (Math.min(...two)-9<Math.max(...one)) order++;count++;
       }
       return {worst1,worst2,order,count};
@@ -1693,22 +1693,22 @@ async function checkWorkerNames(page, post) {
     assert.ok(lines.worst1<=2&&lines.worst2<=2,width+': both lines share one centre line '+JSON.stringify(lines));
     // The column header row is not shown: no height, no separator and no gap above the first worker row,
     // while its accessible column names remain.
-    const hidden=await page.locator('.maestro-list').evaluate(list=>{const head=list.querySelector('.maestro-worker-head');const first=head.nextElementSibling;const style=getComputedStyle(head);
+    const hidden=await page.locator('.board-list').evaluate(list=>{const head=list.querySelector('.board-worker-head');const first=head.nextElementSibling;const style=getComputedStyle(head);
       return {height:head.getBoundingClientRect().height,border:style.borderBottomWidth,gap:Math.round(first.getBoundingClientRect().top-head.getBoundingClientRect().bottom),
         names:[...head.querySelectorAll('[role="columnheader"]')].map(cell=>cell.textContent)};});
     assert.deepEqual([hidden.height,hidden.border],[0,'0px'],width+': header row has no visible height or separator');
     assert.ok(hidden.gap<=6,width+': the next list item follows with only its first-item spacing '+hidden.gap);
     assert.equal(hidden.names.filter(Boolean).length,3,width+': accessible column names remain');
     await page.setViewportSize({width,height:360});
-    await page.locator('.maestro-list').evaluate(list=>{list.scrollTop=list.scrollHeight;});
-    assert.ok(await page.locator('.maestro-list').evaluate(list=>list.scrollTop>0),width+': the list scrolled');
+    await page.locator('.board-list').evaluate(list=>{list.scrollTop=list.scrollHeight;});
+    assert.ok(await page.locator('.board-list').evaluate(list=>list.scrollTop>0),width+': the list scrolled');
     if (process.env.WORKER_ALIGN_EVIDENCE) await page.screenshot({path:path.join(process.env.WORKER_ALIGN_EVIDENCE,'after-20261011-header-flush-scrolled-fixture-'+width+'.png')});
-    await page.locator('.maestro-list').evaluate(list=>{list.scrollTop=0;});await page.setViewportSize({width,height:900});
+    await page.locator('.board-list').evaluate(list=>{list.scrollTop=0;});await page.setViewportSize({width,height:900});
     if (process.env.WORKER_ALIGN_EVIDENCE) await page.screenshot({path:path.join(process.env.WORKER_ALIGN_EVIDENCE,'after-20261011-alignment-fixture-'+width+'.png'),fullPage:true});
   }
   // Dragging still moves the worker by its ID.
   await page.setViewportSize({width:1100,height:700});
-  await page.locator('[data-center-worker="work-brief-1a2b"] .maestro-role').dragTo(page.locator('[data-drop-target="'+customer+'"]'));
+  await page.locator('[data-center-worker="work-brief-1a2b"] .board-role').dragTo(page.locator('[data-drop-target="'+customer+'"]'));
   assert.deepEqual(await page.evaluate(()=>window.sentMessages.filter(value=>value.type==='domain.assign').at(-1)),{type:'domain.assign',agentId:'work-brief-1a2b',domainId:customer,revision:20});
 }
 
@@ -1734,22 +1734,22 @@ async function checkWorkerReorder(page, post) {
     assignments:Object.fromEntries(['perf-run','perf-twin-a','perf-twin-b','perf-gpt','perf-new'].map(agent=>[agent,{domainId:area,setBy:by}])),removedWorkers:{}};
   // The previous check left its membership save open; answer it so no edit is still saving.
   await post({type:'domain.result',edit:'domain.assign'});
-  await page.locator('#maestro-workers-view').click();
-  await page.locator('#maestro-search').fill('');await selectFilter(page, '#maestro-status', '');await selectFilter(page, '#maestro-scope', '');await selectFilter(page, '#maestro-domain', '');
+  await page.locator('#board-workers-view').click();
+  await page.locator('#board-search').fill('');await selectFilter(page, '#board-status', '');await selectFilter(page, '#board-scope', '');await selectFilter(page, '#board-domain', '');
   await post({type:'project.tasks',entries,domains,workerOrder:[]});
-  if (await page.locator('#maestro-workspace').getAttribute('data-layout')==='split') await page.getByRole('button',{name:'Back to list',exact:true}).click();
-  const shown=()=>page.locator('.maestro-worker-row').evaluateAll(rows=>rows.map(row=>row.dataset.centerWorker));
+  if (await page.locator('#board-workspace').getAttribute('data-layout')==='split') await page.getByRole('button',{name:'Back to list',exact:true}).click();
+  const shown=()=>page.locator('.board-worker-row').evaluateAll(rows=>rows.map(row=>row.dataset.centerWorker));
   const orders=()=>page.evaluate(()=>window.sentMessages.filter(value=>value.type==='worker.order'));
   const others=()=>page.evaluate(()=>window.sentMessages.filter(value=>['worker.command','worker.stop','worker.remove','worker.handoff','domain.assign','project.task.open'].includes(value.type)).length);
   const row=agent=>page.locator('[data-center-worker="'+agent+'"]');
-  const names=()=>page.locator('.maestro-worker-row').evaluateAll(rows=>Object.fromEntries(rows.map(row=>[row.dataset.centerWorker,row.querySelector('.maestro-worker-model').textContent])));
+  const names=()=>page.locator('.board-worker-row').evaluateAll(rows=>Object.fromEntries(rows.map(row=>[row.dataset.centerWorker,row.querySelector('.board-worker-model').textContent])));
   assert.equal(await page.locator('[data-membership-required="true"]').count(),0,'All four workers are members of a real domain');
   const initial=await shown();
   assert.deepEqual(initial,['perf-run','perf-twin-a','perf-twin-b','perf-gpt'],'Without a saved order the usual order is kept');
   const twinNames=await names();
   assert.notEqual(twinNames['perf-twin-a'],twinNames['perf-twin-b'],'Same model and purpose are told apart');
   // The drag handle and its dedicated empty cell have been removed.
-  assert.equal(await page.locator('.maestro-worker-grip, .maestro-worker-row > .maestro-worker-history').count(),0);
+  assert.equal(await page.locator('.board-worker-grip, .board-worker-row > .board-worker-history').count(),0);
   assert.equal(await row('perf-gpt').getAttribute('draggable'),'true');
   // Reordering keeps the selected performer and its open detail.
   await page.locator('[data-select-worker="perf-twin-b"]').click();
@@ -1791,7 +1791,7 @@ async function checkWorkerReorder(page, post) {
   await drag('perf-run','perf-twin-b','after');
   assert.deepEqual(await shown(),['perf-gpt','perf-twin-a','perf-twin-b','perf-run']);
   // Display only: selection, detail, typed draft, running mark and numbered names stay with their agent IDs.
-  assert.equal(await page.locator('#maestro-detail').getAttribute('data-worker-id'),'perf-twin-b');
+  assert.equal(await page.locator('#board-detail').getAttribute('data-worker-id'),'perf-twin-b');
   assert.equal(await page.evaluate(()=>window.saved.centerSelection.agentId),'perf-twin-b');
   assert.equal(await row('perf-twin-b').getAttribute('aria-current'),'true');
   assert.equal(await row('perf-run').getAttribute('data-running'),'true');
@@ -1822,13 +1822,13 @@ async function checkWorkerReorder(page, post) {
   // A failed save shows the order the host kept, with the error.
   await drag('perf-gpt','perf-twin-a','after');
   await post({type:'worker.order.result',order:saved,error:'Fixture storage unavailable'});
-  assert.match(await page.locator('.maestro-order-error').textContent(),/could not be saved: Fixture storage unavailable/);
+  assert.match(await page.locator('.board-order-error').textContent(),/could not be saved: Fixture storage unavailable/);
   assert.deepEqual(await shown(),saved);
   // Reopen: a new tab restores the host's saved order (here also different from the tab's own saved state).
   await page.evaluate(()=>sessionStorage.setItem('submission-restoration-fixture',JSON.stringify({...window.saved,workerOrder:undefined})));
   await page.reload();
   await post({type:'project.tasks',entries,domains,workerOrder:saved});
-  if (await page.locator('#maestro-workspace').getAttribute('data-layout')==='split') await page.getByRole('button',{name:'Back to list',exact:true}).click();
+  if (await page.locator('#board-workspace').getAttribute('data-layout')==='split') await page.getByRole('button',{name:'Back to list',exact:true}).click();
   assert.deepEqual(await shown(),saved,'The saved order returns after reopening');
   // Added and removed workers: a new worker leads (usual order), a gone worker leaves no gap, stale IDs are ignored.
   entries=[...entries.filter(entry=>entry.workAgentId!=='perf-twin-a'),loop('o-new','perf-new',[task('t-new','perf-new','새 작업',{minutes:0})])];
@@ -1840,8 +1840,8 @@ async function checkWorkerReorder(page, post) {
   await post({type:'worker.order.result',order:(await orders()).at(-1).order});
   // Narrow editor: no handle or empty control cell; whole-row dragging remains usable.
   await page.setViewportSize({width:320,height:640});
-  assert.equal(await page.locator('.maestro-worker-grip, .maestro-worker-row > .maestro-worker-history').count(),0);
-  assert.equal(await page.locator('#maestro-tasks').evaluate(element=>element.scrollWidth<=element.clientWidth+1),true,'320: no horizontal overflow');
+  assert.equal(await page.locator('.board-worker-grip, .board-worker-row > .board-worker-history').count(),0);
+  assert.equal(await page.locator('#board-tasks').evaluate(element=>element.scrollWidth<=element.clientWidth+1),true,'320: no horizontal overflow');
   release=await hold('perf-run','perf-gpt','before');
   await shot('dragging-320');
   await release();
@@ -1849,10 +1849,10 @@ async function checkWorkerReorder(page, post) {
   assert.deepEqual(await shown(),['perf-run','perf-gpt','perf-twin-b','perf-new']);
   await post({type:'worker.order.result',order:(await orders()).at(-1).order});
   // Filtering hides workers, so rows and handles wait until the full list is shown.
-  await page.locator('#maestro-search').fill('perf-gpt');
+  await page.locator('#board-search').fill('perf-gpt');
   assert.equal(await row('perf-gpt').getAttribute('draggable'),'false');
   assert.equal(await page.locator('[data-reorder-worker]').count(),0);
-  await page.locator('#maestro-search').fill('');
+  await page.locator('#board-search').fill('');
   await page.setViewportSize({width:1100,height:760});
   await shot('after-1100');
 }
@@ -1868,28 +1868,28 @@ async function checkWorkerDisplay(page, post) {
     return {id:'flow-'+status,title:status,mainAgentId:index%2?'main-b':'main-a',workAgentId:agentId,loopId:'loop-'+status,status:status==='completed'?'completed':status==='decision'?'needs-human-decision':['failed','cancelled'].includes(status)?status:'active',decisionReason:status==='blocked'?'external prerequisite unavailable':undefined,updatedAt:'2026-10-12T13:00:00Z',tasks:[{id:'task-'+status,title:status+' 상세 원본',domain:index%2?'분류 B':'분류 A',workStatus:status==='verifying'?'completed':status==='waiting'?'pending':status,verificationStatus:status==='verifying'?'pending':undefined,runs:[run]}]};
   });
   await post({type:'project.tasks',entries,domains,hiddenWorkers:[]});
-  await page.locator('#maestro-scope-all').click();
-  assert.equal(await page.locator('#maestro-center-title').count(),0);
-  assert.equal(await page.locator('.maestro-worker-row').count(),9);
-  assert.equal(await page.locator('.maestro-worker-grip, [data-reorder-worker], .maestro-worker-row > .maestro-worker-history').count(),0);
-  assert.equal(await page.locator('.maestro-list').evaluate(el=>getComputedStyle(el).gridTemplateColumns.trim().split(/\s+/).length),3,'The dedicated fourth column is removed');
-  assert.equal(await page.locator('.maestro-list .maestro-history-button, .maestro-list [data-document], .maestro-list [data-remove-worker]').count(),0);
-  assert.deepEqual(await page.locator('.maestro-worker-head [role="columnheader"]').allTextContents(),['수행자','제목','상태']);
-  const count=await page.locator('#maestro-workers-count').textContent();
+  await page.locator('#board-scope-all').click();
+  assert.equal(await page.locator('#board-center-title').count(),0);
+  assert.equal(await page.locator('.board-worker-row').count(),9);
+  assert.equal(await page.locator('.board-worker-grip, [data-reorder-worker], .board-worker-row > .board-worker-history').count(),0);
+  assert.equal(await page.locator('.board-list').evaluate(el=>getComputedStyle(el).gridTemplateColumns.trim().split(/\s+/).length),3,'The dedicated fourth column is removed');
+  assert.equal(await page.locator('.board-list .board-history-button, .board-list [data-document], .board-list [data-remove-worker]').count(),0);
+  assert.deepEqual(await page.locator('.board-worker-head [role="columnheader"]').allTextContents(),['수행자','제목','상태']);
+  const count=await page.locator('#board-workers-count').textContent();
   const source=JSON.stringify(entries);
   const hide=page.locator('[data-visibility-worker="display-running"]');
   assert.match(await hide.getAttribute('aria-label'),/목록에서 숨기기/);
-  assert.notEqual(await hide.locator('path').getAttribute('d'),await page.locator('[data-center-worker="display-running"] .maestro-session-open path').getAttribute('d'));
+  assert.notEqual(await hide.locator('path').getAttribute('d'),await page.locator('[data-center-worker="display-running"] .board-session-open path').getAttribute('d'));
   await hide.focus();await page.keyboard.press('Enter');
   const messages=()=>page.evaluate(()=>window.sentMessages);
   assert.deepEqual((await messages()).at(-1),{type:'worker.visibility',agentId:'display-running',hidden:true});
   await post({type:'worker.visibility.result',hiddenWorkers:['display-running']});
   assert.equal(await page.locator('[data-center-worker="display-running"]').count(),0);
-  assert.equal(await page.locator('#maestro-workers-count').textContent(),count);
+  assert.equal(await page.locator('#board-workers-count').textContent(),count);
   await post({type:'project.tasks',entries,domains,hiddenWorkers:['display-running']});
   assert.equal(await page.locator('[data-center-worker="display-running"]').count(),0,'Refresh restores the host preference');
-  await page.locator('#maestro-filter-toggle').click();
-  await page.locator('#maestro-show-hidden').check();
+  await page.locator('#board-filter-toggle').click();
+  await page.locator('#board-show-hidden').check();
   assert.equal(await page.locator('[data-center-worker="display-running"]').count(),1);
   assert.match(await page.locator('[data-visibility-worker="display-running"]').getAttribute('aria-label'),/목록에 다시 표시/);
   await page.keyboard.press('Escape');
@@ -1899,35 +1899,35 @@ async function checkWorkerDisplay(page, post) {
   assert.equal(JSON.stringify(entries),source,'Hiding does not mutate tasks or runs');
   assert.equal((await messages()).filter(m=>['worker.stop','worker.remove'].includes(m.type)).length,0);
   await page.locator('[data-select-worker="display-completed"]').click();
-  assert.equal(await page.locator('#maestro-detail .maestro-worker-history-block').count(),1);
-  await page.locator('#maestro-detail [data-document="request"]').first().click();
+  assert.equal(await page.locator('#board-detail .board-worker-history-block').count(),1);
+  await page.locator('#board-detail [data-document="request"]').first().click();
   assert.deepEqual((await messages()).at(-1),{type:'project.task.open',workflowId:'flow-completed',taskId:'task-completed',target:'request',agentId:'display-completed',runId:'run-completed'});
-  assert.equal(await page.locator('#maestro-detail button').filter({hasText:'수행자 삭제'}).count(),1,'Logical deletion remains available in detail');
-  await page.locator('#maestro-detail .maestro-close').click();
-  await page.locator('#maestro-filter-toggle').click();
-  await page.locator('#maestro-status-running').check();
-  await page.locator('#maestro-status-completed').check();
-  assert.equal(await page.locator('#maestro-filter-popover').isVisible(),true);
+  assert.equal(await page.locator('#board-detail button').filter({hasText:'수행자 삭제'}).count(),1,'Logical deletion remains available in detail');
+  await page.locator('#board-detail .board-close').click();
+  await page.locator('#board-filter-toggle').click();
+  await page.locator('#board-status-running').check();
+  await page.locator('#board-status-completed').check();
+  assert.equal(await page.locator('#board-filter-popover').isVisible(),true);
   assert.deepEqual((await page.locator('[data-center-worker]').evaluateAll(rows=>rows.map(r=>r.dataset.centerWorker))).sort(),['display-completed','display-running','display-verifying']);
-  assert.match(await page.locator('#maestro-status-summary').textContent(),/실행 중.*완료/);
-  await page.locator('#maestro-domain').selectOption('domain-a');
-  await page.locator('#maestro-scope').selectOption('main-a');
+  assert.match(await page.locator('#board-status-summary').textContent(),/실행 중.*완료/);
+  await page.locator('#board-domain').selectOption('domain-a');
+  await page.locator('#board-scope').selectOption('main-a');
   assert.deepEqual(await page.locator('[data-center-worker]').evaluateAll(rows=>rows.map(r=>r.dataset.centerWorker)),['display-running']);
-  await page.locator('#maestro-status-all').check();
-  assert.equal(await page.locator('#maestro-status-running').isChecked(),false);
-  assert.equal(await page.locator('#maestro-domain').inputValue(),'domain-a');
-  assert.equal(await page.locator('#maestro-scope').inputValue(),'main-a');
-  await page.locator('#maestro-domain').selectOption('');await page.locator('#maestro-scope').selectOption('');
+  await page.locator('#board-status-all').check();
+  assert.equal(await page.locator('#board-status-running').isChecked(),false);
+  assert.equal(await page.locator('#board-domain').inputValue(),'domain-a');
+  assert.equal(await page.locator('#board-scope').inputValue(),'main-a');
+  await page.locator('#board-domain').selectOption('');await page.locator('#board-scope').selectOption('');
   // Every option fits the popover without internal scrolling; the popover stays within each viewport.
   for(const [width,height] of [[890,600],[320,480],[890,300],[320,320]]) {
     await page.setViewportSize({width,height});
     await page.waitForTimeout(30);
-    const geometry=await page.locator('#maestro-filter-popover').evaluate(el=>{
+    const geometry=await page.locator('#board-filter-popover').evaluate(el=>{
       const r=el.getBoundingClientRect();
       return {sizes:[el.scrollWidth,el.clientWidth,el.scrollHeight,el.clientHeight],overflow:[...el.querySelectorAll('*')].filter(c=>c.getBoundingClientRect().right>r.right||c.getBoundingClientRect().bottom>r.bottom).map(c=>c.outerHTML.slice(0,150)),fits:el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1,viewport:r.left>=0&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<=innerHeight+1,options:[...el.querySelectorAll('[data-status]')].every(input=>{const b=input.getBoundingClientRect();return b.left>=r.left&&b.right<=r.right&&b.top>=r.top&&b.bottom<=r.bottom;})};
     });
     assert.deepEqual({fits:geometry.fits,viewport:geometry.viewport,options:geometry.options},{fits:true,viewport:true,options:true},JSON.stringify({width,height,geometry}));
-    assert.equal(await page.locator('#maestro-status-options [data-status]').count(),10);
+    assert.equal(await page.locator('#board-status-options [data-status]').count(),10);
     if(process.env.WORKER_DISPLAY_EVIDENCE&&width===320&&height===480) await page.screenshot({path:path.join(process.env.WORKER_DISPLAY_EVIDENCE,'worker-display-320.png')});
   }
   for(const theme of ['vscode-light','vscode-high-contrast','vscode-dark']) {
@@ -1937,35 +1937,35 @@ async function checkWorkerDisplay(page, post) {
       for(const [index,key] of ['--vscode-editor-background','--vscode-foreground','--vscode-editorWidget-background','--vscode-panel-border'].entries())document.documentElement.style.setProperty(key,colors[index]);
     },theme);
     await page.setViewportSize({width:320,height:320});
-    for(const status of statuses)await page.locator('#maestro-status-'+status).check();
-    assert.ok(await page.locator('#maestro-filter-popover').evaluate(el=>{const r=el.getBoundingClientRect();return el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1&&r.bottom<=innerHeight+1;}),theme+': all statuses remain visible');
-    await page.locator('#maestro-status-all').check();
+    for(const status of statuses)await page.locator('#board-status-'+status).check();
+    assert.ok(await page.locator('#board-filter-popover').evaluate(el=>{const r=el.getBoundingClientRect();return el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1&&r.bottom<=innerHeight+1;}),theme+': all statuses remain visible');
+    await page.locator('#board-status-all').check();
     await checkWorkerControls(page, theme);
   }
-  await page.locator('#maestro-status-all').focus();await page.keyboard.press('Tab');
-  assert.equal(await page.evaluate(()=>document.activeElement.id),'maestro-status-running');
-  await page.keyboard.press('Space');assert.equal(await page.locator('#maestro-status-running').isChecked(),true);
+  await page.locator('#board-status-all').focus();await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'board-status-running');
+  await page.keyboard.press('Space');assert.equal(await page.locator('#board-status-running').isChecked(),true);
   await page.keyboard.press('Escape');
-  assert.equal(await page.locator('#maestro-filter-popover').isHidden(),true);
-  assert.equal(await page.evaluate(()=>document.activeElement.id),'maestro-filter-toggle');
+  assert.equal(await page.locator('#board-filter-popover').isHidden(),true);
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'board-filter-toggle');
   await page.setViewportSize({width:890,height:600});
-  await page.locator('#maestro-filter-toggle').click();await page.locator('#maestro-status-all').check();await page.keyboard.press('Escape');
+  await page.locator('#board-filter-toggle').click();await page.locator('#board-status-all').check();await page.keyboard.press('Escape');
   if(process.env.WORKER_DISPLAY_EVIDENCE) await page.screenshot({path:path.join(process.env.WORKER_DISPLAY_EVIDENCE,'worker-display-890.png')});
   // The same multi-status union applies to tasks, including all nine recorded status categories.
-  await page.locator('#maestro-tasks-view').click();await page.locator('#maestro-filter-toggle').click();
+  await page.locator('#board-tasks-view').click();await page.locator('#board-filter-toggle').click();
   for(const status of statuses) {
-    await page.locator('#maestro-status-all').check();await page.locator('#maestro-status-'+status).check();
-    assert.deepEqual(await page.locator('.maestro-card').evaluateAll(cards=>cards.map(card=>card.dataset.centerTask)),['flow-'+status+'/task-'+status]);
+    await page.locator('#board-status-all').check();await page.locator('#board-status-'+status).check();
+    assert.deepEqual(await page.locator('.board-card').evaluateAll(cards=>cards.map(card=>card.dataset.centerTask)),['flow-'+status+'/task-'+status]);
   }
-  await page.locator('#maestro-status-running').check();
-  assert.deepEqual((await page.locator('.maestro-card').evaluateAll(cards=>cards.map(card=>card.dataset.centerTask))).sort(),['flow-running/task-running','flow-unknown/task-unknown']);
+  await page.locator('#board-status-running').check();
+  assert.deepEqual((await page.locator('.board-card').evaluateAll(cards=>cards.map(card=>card.dataset.centerTask))).sort(),['flow-running/task-running','flow-unknown/task-unknown']);
   await page.keyboard.press('Escape');
   // Legacy saved single-status selections remain usable; hidden IDs come from the project host after reopening.
   await page.evaluate(()=>sessionStorage.setItem('submission-restoration-fixture',JSON.stringify({...window.saved,centerView:'workers',centerScope:'all',centerFilter:{status:'running'}})));
   await page.reload();await post({type:'project.tasks',entries,domains,hiddenWorkers:['display-running']});
   assert.equal(await page.locator('[data-center-worker="display-running"]').count(),0);
-  await page.locator('#maestro-filter-toggle').click();await page.locator('#maestro-show-hidden').check();
-  assert.equal(await page.locator('#maestro-status-running').isChecked(),true);
+  await page.locator('#board-filter-toggle').click();await page.locator('#board-show-hidden').check();
+  assert.equal(await page.locator('#board-status-running').isChecked(),true);
   assert.equal(await page.locator('[data-center-worker="display-running"]').count(),1);
   await page.keyboard.press('Escape');
 }
@@ -1984,21 +1984,21 @@ async function checkWorkerStatusTime(page, post) {
           model: 'GPT', ...(status === 'running' ? {startedAt: at} : {finishedAt: at}),
           ...(status === 'completed' ? {receipt: {outcome: 'completed'}} : {})}]}]};
   });
-  await page.locator('#maestro-workers-view').click();
-  await page.locator('#maestro-search').fill('');
-  await selectFilter(page, '#maestro-status', '');
-  await selectFilter(page, '#maestro-domain', '');
+  await page.locator('#board-workers-view').click();
+  await page.locator('#board-search').fill('');
+  await selectFilter(page, '#board-status', '');
+  await selectFilter(page, '#board-domain', '');
   await post({type: 'project.tasks', entries, domains: {revision: 1, domains: [], assignments: {}, removedWorkers: {}}});
-  await page.locator('#maestro-scope-all').click();
-  if (await page.locator('#maestro-workspace').getAttribute('data-layout') === 'split')
-    await page.locator('#maestro-detail .maestro-close').click();
+  await page.locator('#board-scope-all').click();
+  if (await page.locator('#board-workspace').getAttribute('data-layout') === 'split')
+    await page.locator('#board-detail .board-close').click();
   const inspect = async context => {
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-    const sizes = await page.locator('.maestro-worker-row > .maestro-worker-status').evaluateAll(cells => cells.map(cell => {
-      const time = cell.querySelector('.maestro-time');
-      const badge = cell.querySelector('.maestro-state');
+    const sizes = await page.locator('.board-worker-row > .board-worker-status').evaluateAll(cells => cells.map(cell => {
+      const time = cell.querySelector('.board-time');
+      const badge = cell.querySelector('.board-state');
       const bounds = cell.getBoundingClientRect();
-      const list = cell.closest('.maestro-list').getBoundingClientRect();
+      const list = cell.closest('.board-list').getBoundingClientRect();
       const fits = element => {
         if (!element) return false;
         const rect = element.getBoundingClientRect();
@@ -2007,28 +2007,28 @@ async function checkWorkerStatusTime(page, post) {
       };
       const sameLine = !!time && Math.abs((time.getBoundingClientRect().top+time.getBoundingClientRect().bottom-badge.getBoundingClientRect().top-badge.getBoundingClientRect().bottom)/2)<=1;
       const wrapped = !!time && time.getBoundingClientRect().top>=badge.getBoundingClientRect().bottom-.5;
-      return {text:time?.textContent,time:fits(time),badge:fits(badge),arranged:cell.closest('.maestro-list').clientWidth>400?sameLine:sameLine||wrapped};
+      return {text:time?.textContent,time:fits(time),badge:fits(badge),arranged:cell.closest('.board-list').clientWidth>400?sameLine:sameLine||wrapped};
     }));
     assert.equal(sizes.length, ages.length, context + ': every worker has a status cell');
     assert.ok(sizes.every(size => size.text && size.time && size.badge && size.arranged), context + ': ' + JSON.stringify(sizes));
-    assert.equal(await page.locator('.maestro-list.is-workers').evaluate(list => list.scrollWidth <= list.clientWidth + 1), true, context + ': no horizontal overflow');
+    assert.equal(await page.locator('.board-list.is-workers').evaluate(list => list.scrollWidth <= list.clientWidth + 1), true, context + ': no horizontal overflow');
   };
   for (const width of [1100, 783, 465, 320]) {
     await page.setViewportSize({width, height: 700});
     await inspect(width + 'px');
   }
-  await page.locator('.maestro-list .maestro-time').evaluateAll(times => times.forEach(time => {time.style.fontSize = '20px';}));
+  await page.locator('.board-list .board-time').evaluateAll(times => times.forEach(time => {time.style.fontSize = '20px';}));
   await inspect('320px enlarged time text');
-  await page.locator('.maestro-list .maestro-time').evaluateAll(times => times.forEach(time => {time.style.removeProperty('font-size');}));
+  await page.locator('.board-list .board-time').evaluateAll(times => times.forEach(time => {time.style.removeProperty('font-size');}));
   await page.setViewportSize({width: 1100, height: 700});
   await page.locator('[data-select-worker="status-time-0"]').click();
-  await page.locator('.maestro-list.is-workers').evaluate(list => {list.style.width = '300px';});
+  await page.locator('.board-list.is-workers').evaluate(list => {list.style.width = '300px';});
   try {
-    await page.waitForFunction(() => document.querySelector('.maestro-list.is-workers')?.dataset.compact === 'true');
+    await page.waitForFunction(() => document.querySelector('.board-list.is-workers')?.dataset.compact === 'true');
     await inspect('300px compact split pane');
   } finally {
-    await page.locator('.maestro-list.is-workers').evaluate(list => {list.style.removeProperty('width');});
-    await page.locator('#maestro-detail .maestro-close').click();
+    await page.locator('.board-list.is-workers').evaluate(list => {list.style.removeProperty('width');});
+    await page.locator('#board-detail .board-close').click();
   }
 }
 
@@ -2038,12 +2038,12 @@ async function checkWorkerRowMotionView(page) {
   // Isolate the existing row renderer from the domain shell and removed legacy list tabs.
   const fixtureStyle = new URL('/row-motion-fixture.css', page.url()).href;
   await page.route(fixtureStyle, route => route.fulfill({ contentType: 'text/css',
-    body: '#maestro-workspace { display: grid !important; } #domain-center, #domain-tools { display: none !important; }' }));
+    body: '#board-workspace { display: grid !important; } #domain-center, #domain-tools { display: none !important; }' }));
   await page.addStyleTag({ url: fixtureStyle });
   await page.evaluate(() => {
     window.workerMotionState = { centerView: 'workers', centerScope: 'all', centerFilter: {}, centerDetailOpen: false,
       centerCollapsed: {}, projectTasks: [], timeline: [] };
-    window.workerMotionCenter = globalThis.AgentFactoryChat.maestro({ state: window.workerMotionState,
+    window.workerMotionCenter = globalThis.AgentFactoryChat.helperBoard({ state: window.workerMotionState,
       t: (key, ...args) => globalThis.AgentFactoryI18n.format(key, 'ko', ...args), language: 'ko',
       vscode: { postMessage() {} }, persist() {} });
   });
@@ -2060,7 +2060,7 @@ async function checkWorkerRowMotionView(page) {
       availability: 'busy', failed: [], latestRun: {runId: 'direct-run', status: 'running'}}]};
   });
   await post({type: 'project.tasks', entries: []});
-  const direct = page.locator('[data-team-worker="motion-direct"] .maestro-worker-status .maestro-state');
+  const direct = page.locator('[data-team-worker="motion-direct"] .board-worker-status .board-state');
   await direct.evaluate(el => { el.getAnimations({subtree: true})[0].currentTime = 700; });
   await post({type: 'project.tasks', entries: []});
   assert.ok(await direct.evaluate(el => el.getAnimations({subtree: true})[0].currentTime >= 700),
@@ -2071,10 +2071,10 @@ async function checkWorkerRowMotionView(page) {
 // The running status dot moves over a fixed tint; terminal/waiting/blocked work stays still.
 async function checkWorkerRowMotion(page, post, { isolated = false } = {}) {
   if (!isolated) {
-    await page.locator('#maestro-search').fill('');
-    await page.locator('#maestro-workers-view').click();
-    if (await page.locator('#maestro-scope-all').isVisible()) await page.locator('#maestro-scope-all').click();
-    await selectFilter(page, '#maestro-status', '');
+    await page.locator('#board-search').fill('');
+    await page.locator('#board-workers-view').click();
+    if (await page.locator('#board-scope-all').isVisible()) await page.locator('#board-scope-all').click();
+    await selectFilter(page, '#board-status', '');
   }
   const entries = ['running', 'completed', 'waiting', 'blocked'].map(status => ({
     id: 'motion-' + status, title: 'Motion fixture', status: status === 'completed' ? 'completed' : 'active',
@@ -2087,12 +2087,12 @@ async function checkWorkerRowMotion(page, post, { isolated = false } = {}) {
   const row = page.locator('[data-center-worker="motion-running"]');
   const sample = () => row.evaluate(element => {
     const box = element.getBoundingClientRect();
-    const state = element.querySelector('.maestro-worker-status .maestro-state');
+    const state = element.querySelector('.board-worker-status .board-state');
     // The status dot is the common component (unit E8): an element beside the label, pulsing with af-status-pulse.
     const dot = getComputedStyle(state.querySelector('.af-status-dot'));
     const label = state.getBoundingClientRect();
     const textRange = document.createRange();
-    textRange.selectNodeContents(state.querySelector('.maestro-state-label'));
+    textRange.selectNodeContents(state.querySelector('.board-state-label'));
     const text = textRange.getBoundingClientRect();
     return {opacity: getComputedStyle(element, '::before').opacity, tint: getComputedStyle(element, '::before').backgroundColor,
       rowAnimation: getComputedStyle(element, '::before').animationName, scanContent: getComputedStyle(element, '::after').content,
@@ -2112,7 +2112,7 @@ async function checkWorkerRowMotion(page, post, { isolated = false } = {}) {
       const before = await sample();
       await page.waitForFunction(previous => {
         const el = document.querySelector('[data-center-worker="motion-running"]');
-        const state = el.querySelector('.maestro-worker-status .maestro-state');
+        const state = el.querySelector('.board-worker-status .board-state');
         const dot = getComputedStyle(state.querySelector('.af-status-dot'));
         return dot.animationName === 'af-status-pulse' && (dot.opacity !== previous.dot.opacity || dot.transform !== previous.dot.transform);
       }, before);
@@ -2132,23 +2132,23 @@ async function checkWorkerRowMotion(page, post, { isolated = false } = {}) {
       for (const status of ['completed', 'waiting', 'blocked']) {
         assert.ok(await page.locator('[data-center-worker="motion-' + status + '"]').evaluate(el =>
           ['::before', '::after'].every(pseudo => getComputedStyle(el, pseudo).animationName === 'none')
-          && getComputedStyle(el.querySelector('.maestro-worker-status .maestro-state .af-status-dot')).animationName === 'none'), status + ' stays static');
+          && getComputedStyle(el.querySelector('.board-worker-status .board-state .af-status-dot')).animationName === 'none'), status + ' stays static');
       }
     }
   }
   await page.emulateMedia({reducedMotion: 'reduce'});
   assert.ok(await row.evaluate(el => {
     const pulse = getComputedStyle(el, '::before'), scan = getComputedStyle(el, '::after');
-    const dot = getComputedStyle(el.querySelector('.maestro-worker-status .maestro-state .af-status-dot'));
+    const dot = getComputedStyle(el.querySelector('.board-worker-status .board-state .af-status-dot'));
     return pulse.animationName === 'none' && scan.animationName === 'none' && scan.content === 'none'
       && pulse.opacity === '1' && pulse.backgroundColor !== 'rgba(0, 0, 0, 0)'
       && dot.animationName === 'none' && dot.opacity === '1' && dot.transform === 'none';
   }), 'Reduced motion leaves static status dot and subtle row tint');
   await page.emulateMedia({reducedMotion: 'no-preference'});
-  const pulseTime = () => row.evaluate(el => el.querySelector('.maestro-worker-status .maestro-state')
+  const pulseTime = () => row.evaluate(el => el.querySelector('.board-worker-status .board-state')
     .getAnimations({subtree: true}).find(animation => animation.animationName === 'af-status-pulse')?.currentTime);
   const seedPulse = () => row.evaluate(el => {
-    el.querySelector('.maestro-worker-status .maestro-state').getAnimations({subtree: true})
+    el.querySelector('.board-worker-status .board-state').getAnimations({subtree: true})
       .find(animation => animation.animationName === 'af-status-pulse').currentTime = 700;
   });
   await seedPulse();
@@ -2178,7 +2178,7 @@ async function checkWorkerRowMotion(page, post, { isolated = false } = {}) {
   await page.waitForFunction(() => {
     const row = document.querySelector('[data-center-worker="motion-running"]');
     return getComputedStyle(row, '::before').animationName === 'none'
-      && getComputedStyle(row.querySelector('.maestro-worker-status .maestro-state .af-status-dot')).animationName === 'none';
+      && getComputedStyle(row.querySelector('.board-worker-status .board-state .af-status-dot')).animationName === 'none';
   });
   await page.setViewportSize({width: 795, height: 700});
 }
@@ -2194,17 +2194,17 @@ async function checkWorkerColumn2(page, post) {
   const tasks=[makeTask('current',currentTitle,'running','2026-10-12T14:00:00Z','작업 칸 서브 도메인'),makeTask('latest',latestTitle,'completed','2026-10-12T15:00:00Z','작업 칸 서브 도메인')];
   const entry={id:'col2-flow',title:'Column 2 fixture',status:'active',mainAgentId:'main-col2',workAgentId:'col2-worker',loopId:'col2-loop',updatedAt:'2026-10-12T15:00:00Z',tasks};
   await post({type:'project.tasks',entries:[entry],domains:{version:1,domains:[{id:'col2-domain',name:'상위 도메인'}],assignments:{'col2-worker':{domainId:'col2-domain'}}},hiddenWorkers:[]});
-  await page.locator('#maestro-scope-all').click();
+  await page.locator('#board-scope-all').click();
   const row=page.locator('[data-center-worker="col2-worker"]');
   for (const width of [1000,465,320]) {
     await page.setViewportSize({width,height:700});
     for (const theme of ['vscode-dark','vscode-light','vscode-high-contrast']) {
       await page.evaluate(theme=>{document.body.className=theme;},theme);
-      assert.equal(await row.locator('.maestro-worker-area').textContent(),'작업 칸 서브 도메인');
-      assert.equal(await row.locator('.maestro-worker-purpose').textContent(),currentTitle,'Open task precedes the newer completed task');
-      assert.ok((await row.locator('.maestro-worker-purpose').getAttribute('title')).startsWith(currentTitle));
+      assert.equal(await row.locator('.board-worker-area').textContent(),'작업 칸 서브 도메인');
+      assert.equal(await row.locator('.board-worker-purpose').textContent(),currentTitle,'Open task precedes the newer completed task');
+      assert.ok((await row.locator('.board-worker-purpose').getAttribute('title')).startsWith(currentTitle));
       const geometry=await row.evaluate(row=>{
-        const area=row.querySelector('.maestro-worker-area'), purpose=row.querySelector('.maestro-worker-purpose');
+        const area=row.querySelector('.board-worker-area'), purpose=row.querySelector('.board-worker-purpose');
         const a=area.getBoundingClientRect(),p=purpose.getBoundingClientRect(),r=row.getBoundingClientRect(),style=getComputedStyle(purpose);
         return {stacked:a.bottom<=p.top+1,aligned:Math.abs(a.left-p.left)<=6,inside:p.right<=r.right+1,
           ellipsis:style.textOverflow==='ellipsis'&&style.whiteSpace==='nowrap',clipped:purpose.scrollWidth>purpose.clientWidth};
@@ -2215,15 +2215,15 @@ async function checkWorkerColumn2(page, post) {
   }
   tasks[0].workStatus='completed';tasks[0].runs[0].status='completed';tasks[0].runs[0].receipt={outcome:'completed'};entry.status='completed';
   await post({type:'project.tasks',entries:[entry]});
-  assert.equal(await row.locator('.maestro-worker-purpose').textContent(),latestTitle,'Idle worker shows newest task');
-  assert.match(await row.locator('.maestro-worker-purpose').getAttribute('title'),/결과 문장은 상세 화면에서 보존됩니다/);
-  assert.equal(await row.locator('.maestro-worker-summary').count(),0,'Result sentence leaves the task line');
+  assert.equal(await row.locator('.board-worker-purpose').textContent(),latestTitle,'Idle worker shows newest task');
+  assert.match(await row.locator('.board-worker-purpose').getAttribute('title'),/결과 문장은 상세 화면에서 보존됩니다/);
+  assert.equal(await row.locator('.board-worker-summary').count(),0,'Result sentence leaves the task line');
   await row.locator('[data-select-worker]').click();
-  assert.ok(await page.locator('#maestro-detail [data-document="request"]').count());
-  assert.ok(await page.locator('#maestro-detail [data-document="result"]').count());
-  await page.locator('#maestro-detail .maestro-close').click();
+  assert.ok(await page.locator('#board-detail [data-document="request"]').count());
+  assert.ok(await page.locator('#board-detail [data-document="result"]').count());
+  await page.locator('#board-detail .board-close').click();
   for(const task of tasks)delete task.domain;
   await post({type:'project.tasks',entries:[entry]});
-  assert.equal(await row.locator('.maestro-worker-area').textContent(),'Not recorded');
-  assert.equal(await row.locator('.maestro-worker-area.is-empty').count(),1,'Missing sub-domain has a muted label');
+  assert.equal(await row.locator('.board-worker-area').textContent(),'Not recorded');
+  assert.equal(await row.locator('.board-worker-area.is-empty').count(),1,'Missing sub-domain has a muted label');
 }

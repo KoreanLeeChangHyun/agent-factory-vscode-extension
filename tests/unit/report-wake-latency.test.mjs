@@ -4,7 +4,7 @@
  * at 15:54:05 (and the next helper's, queued 15:54:02, at 15:56:50). The collect the report triggered was given an older
  * Human input waiting in the same ledger, answered "taken", and the host stopped waiting; after that input's run ended
  * nothing took the report until another outside trigger. These checks run the session controller on the real plugin
- * ledger (`conductor_queue.py`) with run records that carry each batch's dispatch id, as `exec.py send` writes them.
+ * ledger (`chat_queue.py`) with run records that carry each batch's dispatch id, as `exec.py send` writes them.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -32,7 +32,7 @@ function pluginProject(t) {
   const projects = join(base, "home", "projects");
   const agentsRoot = join(projects, readdirSync(projects)[0], "agents");
   const queueCommand = args => new Promise((done, fail) => {
-    const child = spawn("python3", [join(PLUGIN, "conductor_queue.py"), ...args, "--project-root", project], { env });
+    const child = spawn("python3", [join(PLUGIN, "chat_queue.py"), ...args, "--project-root", project], { env });
     let stdout = "", stderr = "";
     child.stdout.on("data", chunk => { stdout += chunk; });
     child.stderr.on("data", chunk => { stderr += chunk; });

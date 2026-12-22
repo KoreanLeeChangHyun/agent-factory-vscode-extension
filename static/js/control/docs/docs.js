@@ -90,8 +90,8 @@
     const search = node("input"); search.type = "search"; search.placeholder = t("docs.search");
     search.setAttribute("aria-label", t("docs.search")); search.value = query; search.spellcheck = false;
     toolbar.append(search);
-    const refresh = node("button", undefined, "maestro-icon-button"); refresh.type = "button";
-    refresh.setAttribute("aria-label", t("maestro.refresh")); refresh.title = t("maestro.refresh");
+    const refresh = node("button", undefined, "board-icon-button"); refresh.type = "button";
+    refresh.setAttribute("aria-label", t("helperBoard.refresh")); refresh.title = t("helperBoard.refresh");
     const refreshIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg"); refreshIcon.setAttribute("viewBox", "0 0 16 16"); refreshIcon.setAttribute("aria-hidden", "true"); refreshIcon.setAttribute("focusable", "false");
     const refreshPath = document.createElementNS("http://www.w3.org/2000/svg", "path"); refreshPath.setAttribute("d", "M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3");
     refreshIcon.append(refreshPath); refresh.append(refreshIcon); toolbar.append(refresh);
@@ -142,7 +142,7 @@
     // Checking and syncing show the shared spinner (unit E10); the other states keep their state icon.
     const syncIcon = icon => icon === "busy" ? globalThis.AgentFactoryComponents.spinner() : svg("docs-sync-icon", SYNC_ICONS[icon]);
     syncStatus.append(syncIcon("busy"), syncLabel, svg("docs-sync-chevron", ["M4.5 6.5 8 10l3.5-3.5"]));
-    const syncButton = node("button", t("sync.run"), "maestro-button"); syncButton.type = "button";
+    const syncButton = node("button", t("sync.run"), "board-button"); syncButton.type = "button";
     syncButton.dataset.syncRun = "true"; syncButton.disabled = true;
     syncTools.append(syncStatus, syncButton);
     let switchMode;
@@ -150,7 +150,7 @@
       const modes = node("select"); modes.setAttribute("aria-label", t("experience.browse")); modes.dataset.experienceMode = "true";
       for (const id of ["documents", "runs", "lessons", ...(artifactMode ? ["artifacts"] : [])]) { const option = node("option", t("experience." + id)); option.value = id; modes.append(option); }
       toolbar.prepend(modes);
-      const find = node("button", t("experience.search"), "maestro-button"); find.type = "button"; find.hidden = true;
+      const find = node("button", t("experience.search"), "board-button"); find.type = "button"; find.hidden = true;
       find.addEventListener("click", () => experience.search(search.value)); toolbar.append(find);
       switchMode = next => {
         if (mode === "artifacts" && next !== "artifacts") artifactMode.deactivate();
@@ -621,19 +621,19 @@
       path.title = (message.source !== "project" ? t("docs.source." + message.source) + " · " : "") + message.path;
       const actions = node("div", undefined, "docs-actions");
       if (trail.length) {
-        const back = node("button", t("docs.back"), "maestro-button"); back.type = "button";
+        const back = node("button", t("docs.back"), "board-button"); back.type = "button";
         back.addEventListener("click", () => { const previous = trail.pop(); if (previous) open(previous, previous.anchor, false); });
         actions.append(back);
       }
-      const original = node("button", t("docs.openSource"), "maestro-button"); original.type = "button";
+      const original = node("button", t("docs.openSource"), "board-button"); original.type = "button";
       original.addEventListener("click", () => vscode.postMessage({ type: "docs.open", source: message.source, path: message.path }));
-      const shut = node("button", t("docs.close"), "maestro-button"); shut.type = "button";
+      const shut = node("button", t("docs.close"), "board-button"); shut.type = "button";
       shut.addEventListener("click", close);
       actions.append(original, shut);
       if (experience && message.source === "project" && message.revision) {
         actions.prepend(experience.useButton({ kind: "document", path: message.path, revision: message.revision }));
       } else if (experience && message.evidenceError) {
-        const unavailable = node("button", t("experience.use"), "maestro-button"); unavailable.type = "button";
+        const unavailable = node("button", t("experience.use"), "board-button"); unavailable.type = "button";
         unavailable.disabled = true; unavailable.title = message.evidenceError; actions.prepend(unavailable);
       }
       header.append(path, actions);

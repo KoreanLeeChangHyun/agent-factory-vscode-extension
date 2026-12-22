@@ -25,6 +25,8 @@ export type { SessionOptions as SessionControllerOptions } from "../owners/index
 
 export interface SessionControllerEvents {
   readonly onRoute?: (route: MessageRoute) => void;
+  /** An input this window did not send started: another owner's `@S003` mention the plugin queued for this chat. */
+  readonly onReceived?: (id: string, text: string, attachments: readonly AttachmentReference[], submission: MessageSubmission) => void;
   /** `change` is set when the output differs from the previous revision only by text appended to one run. */
   readonly onOutput?: (output: ChatOutput, change?: OutputAppend) => void;
   readonly onHandoffError?: (error: unknown) => void;
@@ -140,7 +142,7 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
 
   /** The chat's merge of an owner lane's messages into one request with its guidance (OwnerLanes). */
   protected mergeSends(items: readonly PendingSend[], advertised: DelegationCapabilities) {
-    return mergePendingSends(items, advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.modelRecommendation, advertised.conductorGuidance);
+    return mergePendingSends(items, advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.modelRecommendation, advertised.delegationGuidance);
   }
 
   protected attachmentImages(attachments: readonly AttachmentReference[]) { return runtimeImages(attachments); }
@@ -413,7 +415,7 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
   /** One batch of the primary queue as one run of the primary session. */
   protected async dispatchBatch(next: PendingSend[], started: () => void, dispatchId?: string): Promise<void> {
     const advertised = await this.delegationCapabilities(next[0]!.execution);
-    const merged = mergePendingSends(next, advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.modelRecommendation, advertised.conductorGuidance);
+    const merged = mergePendingSends(next, advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.modelRecommendation, advertised.delegationGuidance);
     if (next.length > 1) this.events.onProgress(localize("ui.submitting.0.queued.messages.as.one.request.task.mode.model.and.reasoning.use.the.first.message.settings.permissions.use.their.common.allowed.scope", next.length));
     // An older runtime rejects the unknown flag; the guidance then reports the limitation instead.
     const { workIsolation, ...withoutIsolation } = merged.execution;
@@ -430,7 +432,9 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
       for (const item of next) if (!item.execution.deliveryId) this.remember("human", item.text);
       next.forEach((item, index) => {
         const submission = merged.submissions[index]!;
-        item.onStarted?.({ ...submission, runId: this.currentRunId, acceptedAt: new Date().toISOString(), guidance: (submission.guidance ?? "") + (preparationGuidance ?? "") });
+        const accepted = { ...submission, runId: this.currentRunId, acceptedAt: new Date().toISOString(), guidance: (submission.guidance ?? "") + (preparationGuidance ?? "") };
+        if (item.onStarted) item.onStarted(accepted);
+        else if (!item.execution.deliveryId && item.execution.messageId) this.events.onReceived?.(item.execution.messageId, item.text, item.attachments, accepted);
       });
     }, handoffIds);
   }

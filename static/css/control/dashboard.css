@@ -2,7 +2,7 @@
 .dashboard-content { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
 .dashboard-toolbar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; }
 /* In the shared header the tabs keep its one row: 26px like the single chat's screen entries, scrolling instead of wrapping. */
-.maestro-header .dashboard-toolbar { flex-wrap: nowrap; min-width: 0; padding-bottom: 0; }
+.board-header .dashboard-toolbar { flex-wrap: nowrap; min-width: 0; padding-bottom: 0; }
 .dashboard-tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; }
 .dashboard-tabs > button { flex: 0 0 auto; height: 26px; padding: 0 10px; border: 0; border-radius: 4px; background: transparent; color: var(--af-muted); font: inherit; font-size: 12px; cursor: pointer; }
 .dashboard-tabs > button[aria-selected="true"] { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
@@ -63,7 +63,7 @@
 .dashboard-filters[data-custom="true"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .dashboard-filters > label, .dashboard-provider-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; color: var(--af-muted); }
 .dashboard-section-header > .dashboard-provider-field { flex-direction: row; align-items: center; gap: 8px; }
-.maestro-scope-switch.dashboard-provider-switch { flex-wrap: wrap; max-width: 100%; box-sizing: border-box; margin: 0; order: 0; }
+.board-scope-switch.dashboard-provider-switch { flex-wrap: wrap; max-width: 100%; box-sizing: border-box; margin: 0; order: 0; }
 .dashboard-provider-switch > button { display: inline-flex; align-items: center; gap: 4px; }
 .dashboard-provider-switch > button:not([aria-pressed="true"]) .dashboard-provider-dot { opacity: .4; }
 .dashboard-filters[data-custom="true"] .dashboard-provider-field { grid-column: 1 / -1; }
@@ -87,7 +87,7 @@
 .dashboard-account-meta { display: flex; justify-content: center; align-items: baseline; gap: 4px; min-width: 0; white-space: nowrap; }
 .dashboard-account-context { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .dashboard-account-meta time { flex-shrink: 0; }
-.maestro-scope-switch.dashboard-quota-switch { order: 0; margin: 0; }
+.board-scope-switch.dashboard-quota-switch { order: 0; margin: 0; }
 .dashboard-account-table { table-layout: fixed; }
 .dashboard-table.dashboard-account-table th, .dashboard-table.dashboard-account-table td { padding: 2px 8px; text-align: start; white-space: normal; vertical-align: middle; overflow-wrap: break-word; }
 .dashboard-account-table th:first-child { width: 28%; }

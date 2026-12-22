@@ -214,7 +214,7 @@ globalThis.AgentFactoryChat.navigation = function (host) {
   // A long answer shows the words around its first match.
   function snippet(text, query) { return textMatch.snippet(text, query, uiLocale()); }
   // Every helper of the chat from the helper dock's list, drawn in the timeline or not (single-uiux L); a drawn one keeps
-  // its place after its owner's message. A chat without the dock (a conductor chat) finds the helper lines drawn.
+  // its place after its owner's message. A chat without the dock (an archived chat) finds the helper lines drawn.
   function helperEntries(positions) {
     const seen = new Set();
     const drawn = [...document.querySelectorAll("#timeline .helper-row[data-row-key]")].flatMap(row => {

@@ -1,5 +1,5 @@
 /* UI status groups leave the recorded stages intact for navigation and execution history. */
-globalThis.AgentFactoryConductorFlowStatus = function (item) {
+globalThis.AgentFactoryOwnerFlowStatus = function (item) {
   "use strict";
   const status = item.tracked?.stage || item.status;
   if (["interviewing", "planning"].includes(status)) return item.tracked?.next === "user" ? "waiting" : "running";
@@ -9,7 +9,7 @@ globalThis.AgentFactoryConductorFlowStatus = function (item) {
 };
 
 /* Read-only graph projection. Only recorded identities establish ownership or request relationships. */
-globalThis.AgentFactoryConductorFlowModel = function (source) {
+globalThis.AgentFactoryOwnerFlowModel = function (source) {
   "use strict";
   // When a run started: its record, else the time in its id (run-20261115T011204…).
   const runStart = run => {
@@ -67,19 +67,18 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
     return Number.isFinite(used) && used >= 0 && Number.isFinite(window) && window > 0 ? { used, window } : undefined;
   }
   // Each recorded session owns its own queries, including internal sessions of the same chat.
-  function conductor(agentId, title, requests = [], prefix = "agent") {
-    const id = key(prefix, agentId), owner = nodes.get(id);
+  function ownerNode(agentId, title, requests = []) {
+    const id = key("agent", agentId), owner = nodes.get(id);
     if (owner) {
       for (const requestId of requests) owner.requests.add(requestId);
       return owner;
     }
     // Accumulate links across routes, tasks and queue rows. The header pass publishes them in insertion order.
-    return add({ id, kind: "conductor", rank: 1, title: title || agentId, agentId: prefix === "agent" ? agentId : undefined,
-      identity: agentId, queueConductorId: prefix === "queue-conductor" ? agentId : undefined, status: "unknown", requests: new Set(requests),
-      context: prefix === "agent" ? contextOf(ownerContext[agentId]) : undefined });
+    return add({ id, kind: "owner", rank: 1, title: title || agentId, agentId, identity: agentId, status: "unknown", requests: new Set(requests),
+      context: contextOf(ownerContext[agentId]) });
   }
   function observed(status, restored) { return restored && !terminal(status) ? "unknown" : statusOf(status); }
-  function conductorModel(owner, run) {
+  function ownerModel(owner, run) {
     // The session header shows its last recorded model; an execution without metadata cannot erase it.
     if (!run.model) return;
     // Runtime IDs contain their start time. A late older answer must not replace the latest model.
@@ -88,9 +87,9 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
   }
 
   for (const chat of chats) {
-    // An owner chat's numbered session is listed before its first query, as a former conductor chat's sessions were.
-    if (chat.sessionRole === "conductor" || chat.sessionRole === "soloist") for (const agentId of new Set([...Object.keys(chat.sessionNumbers || {}), ...Object.keys(chat.sessionLabels || {})])) {
-      Object.assign(conductor(agentId, chat.title), { registeredSession: true, chatId: chat.chatId, sessionRole: chat.sessionRole,
+    // An owner chat's numbered session is listed before its first query, as an archived chat's sessions are.
+    if (chat.sessionRole === "owner" || chat.sessionRole === "archived") for (const agentId of new Set([...Object.keys(chat.sessionNumbers || {}), ...Object.keys(chat.sessionLabels || {})])) {
+      Object.assign(ownerNode(agentId, chat.title), { registeredSession: true, chatId: chat.chatId, sessionRole: chat.sessionRole,
         sessionNumber: chat.sessionNumbers?.[agentId], sessionLabel: chat.sessionLabels?.[agentId], sessionClosed: Boolean(chat.closedSessions && Object.hasOwn(chat.closedSessions, agentId)) });
     }
     const routes = new Map((chat.routes || []).map(route => [route.messageId, route]));
@@ -115,8 +114,8 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
         if (run) {
           requestOfRun.set(run.runId, followed);
           runRequests.set(key(run.agentId, run.runId), [followed, ...runRequests.get(key(run.agentId, run.runId)) || []]);
-          const owner = conductor(run.agentId, chat.title || run.agentId, [followed]);
-          conductorModel(owner, run);
+          const owner = ownerNode(run.agentId, chat.title || run.agentId, [followed]);
+          ownerModel(owner, run);
           owner.sessionRole = chat.sessionRole;
           owner.chatId = chat.chatId;
           owner.sessionLabel = chat.sessionLabels?.[run.agentId];
@@ -152,7 +151,7 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
       // Older cached internal deliveries have this explicit runtime marker. They are reports, never new user requests.
       const report = title.startsWith("[Engine workflow result — not a new Human request]");
       const activity = requestStatus === "running" && !run?.final ? run?.activity?.text || run?.commentary : undefined;
-      const request = add({ id, kind: report ? "report" : "request", rank: 0, title, interviewAnswer, titleKey: report ? "conductorFlow.report" : undefined, status: requestStatus,
+      const request = add({ id, kind: report ? "report" : "request", rank: 0, title, interviewAnswer, titleKey: report ? "ownerFlow.report" : undefined, status: requestStatus,
         chatId: chat.chatId, chatTitle: chat.title, sessionRole: chat.sessionRole, messageId, identity: messageId, requests, acknowledged: Boolean(chat.acknowledged?.[messageId]),
         model: run?.model, reasoningEffort: run?.reasoningEffort,
         agentId: run?.agentId, runId: run?.runId, resultText: run?.text, outcome: run?.outcome, executionStatus: run ? observed(run.status, output.restored && !run.settled) : undefined, taskMode: run?.taskMode, routing: route && { status: observed(route.status, route.restored), agentId: route.agentId, selection: route.selection, explanation: route.explanation, reason: route.reason }, activity, activityPhase: activity ? run?.activity?.phase : undefined, activityEvent: activity && run?.activity && !run?.commentary ? run.activity : undefined, detail: activity || run?.commentary || (startFailed ? route.startFailure.message || route.sessionError || route.explanation : route?.explanation),
@@ -165,15 +164,15 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
         connect(id, router.id, "routing", requests, router.status); continue;
       }
       bindMessage(agentId, messageId, id);
-      const owner = conductor(agentId, route?.topic || chat.title || agentId, requests);
-      if (run) conductorModel(owner, run);
+      const owner = ownerNode(agentId, route?.topic || chat.title || agentId, requests);
+      if (run) ownerModel(owner, run);
       owner.chatTitle = chat.title;
       owner.sessionRole = chat.sessionRole;
       owner.chatId = chat.chatId;
       owner.sessionLabel = chat.sessionLabels?.[agentId];
       owner.sessionNumber = chat.sessionNumbers?.[agentId];
       owner.sessionClosed = Boolean(chat.closedSessions && Object.hasOwn(chat.closedSessions, agentId));
-      // Assigned but not started: the request waits in this conductor (Human decision 2026-10-20).
+      // Assigned but not started: the request waits in this owner (Human decision 2026-10-20).
       owner.states.push(run ? observed(run.status, output.restored && !run.settled) : requestStatus === "waiting" ? "waiting" : "unknown");
       // Header navigation must use this session's own run.
       if (run && run.agentId === owner.agentId) owner.runId = run.runId;
@@ -191,10 +190,10 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
     }
   }
 
-  // Managed loops work even when the optional conductor queue is disabled.
+  // Managed loops work without any queue record.
   for (const entry of entries) {
     if (!entry.mainAgentId) continue;
-    const owner = conductor(entry.mainAgentId, undefined);
+    const owner = ownerNode(entry.mainAgentId, undefined);
     for (const task of entry.tasks || []) {
       const taskId = key("task", entry.id, task.id);
       const taskRuns = task.runs || [];
@@ -224,7 +223,7 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
         // the status it judged; a newer live status is read by the same rules (shared/components/state-mark.js runState).
         const shown = helperState(live?.status || run.status, (live?.status || run.status) === run.status ? run.judgement : undefined);
         const state = shown.flow;
-        // A helper is named after the owner session that called it (A04-1): its number among that owner's helpers.
+        // A helper is named by its number among its owner's helpers (보조자 1).
         const helperNumber = helperNumbers[entry.mainAgentId]?.[run.agentId];
         const worker = add({ id: key("run", run.agentId, run.runId), kind: run.role === "verification" ? "verification" : "performer", rank: 3,
           title: task.title, status: state, runState: shown, requests, agentId: run.agentId, runId: run.runId, identity: run.agentId,
@@ -244,7 +243,7 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
     }
   }
 
-  for (const owner of nodes.values()) if (owner.kind === "conductor") {
+  for (const owner of nodes.values()) if (owner.kind === "owner") {
     const states = owner.states, children = owner.children;
     owner.attention = [...states, ...children].includes("needs-human-decision");
     owner.status = states.includes("running") ? "running" : states.includes("needs-human-decision") ? "needs-human-decision"
@@ -303,15 +302,15 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
     if (!["request", "report"].includes(node.kind)) continue;
     node.status = stageStatus[item.stage] || node.status; node.tracked = item;
     // The ledger binds internal result reports to the original query by recorded parent-run identity.
-    // Carry that binding into the displayed path instead of dropping the conductor's integrated result.
+    // Carry that binding into the displayed path instead of dropping the owner's integrated result.
     for (const run of item.runs || []) if (run.kind === "report") linkReport(node, run);
     if (item.updatedAt) node.updatedAt = item.updatedAt;
   }
   for (const member of linkedMembers) member.requests = [...member.requests];
-  // A conductor's header follows the same ledger states as its query rows (observed 2026-10-29: every row had settled
+  // An owner's header follows the same ledger states as its query rows (observed 2026-10-29: every row had settled
   // while raw observations of older messages kept the header at "상태 미확인"). Running performers still count.
   const headerStatus = { "not-started": "waiting", interviewing: "running", planning: "running", "result-check": "idle", completed: "idle", failed: "idle", cancelled: "idle" };
-  for (const owner of nodes.values()) if (owner.kind === "conductor" && !owner.queueConductorId) {
+  for (const owner of nodes.values()) if (owner.kind === "owner") {
     const assigned = [...edges.values()].filter(edge => edge.to === owner.id && edge.label === "assigned").map(edge => nodes.get(edge.from))
       .filter(node => node && ["request", "report"].includes(node.kind));
     if (!assigned.some(node => node.tracked)) continue;
@@ -374,7 +373,7 @@ globalThis.AgentFactoryWorkAttempts = function (worker) {
 };
 
 /* Filter whole recorded request paths, retaining their ownership and result context. */
-globalThis.AgentFactoryConductorFlowView = function (model, filter) {
+globalThis.AgentFactoryOwnerFlowView = function (model, filter) {
   "use strict";
   filter = filter || {};
   const byId = new Map(model.nodes.map(node => [node.id, node]));
@@ -415,22 +414,22 @@ globalThis.AgentFactoryConductorFlowView = function (model, filter) {
   for (const [id, members] of nodesByRequest) {
     const nodes = filter.showHidden ? members : members.filter(node => !node.hidden);
     const original = byId.get(id);
-    const root = original && (filter.showHidden || !original.hidden) ? original : nodes.find(node => !["conductor", "output"].includes(node.kind));
+    const root = original && (filter.showHidden || !original.hidden) ? original : nodes.find(node => !["owner", "output"].includes(node.kind));
     if (!root) continue;
-    const owners = nodes.filter(node => ["conductor", "router"].includes(node.kind));
+    const owners = nodes.filter(node => ["owner", "router"].includes(node.kind));
     const tasks = nodes.filter(node => node.kind === "task");
     // Current task state governs earlier attempts; an old failed attempt does not reopen a completed task.
     const states = [root.status, ...tasks.map(node => node.status), ...nodes.filter(node => node.kind === "question").map(node => node.status),
       ...(!tasks.length ? nodes.filter(node => ["performer", "verification"].includes(node.kind)).map(node => node.status) : [])];
     // A request the host ledger tracks has exactly that state; the ledger already weighed its tasks.
-    const status = globalThis.AgentFactoryConductorFlowStatus(root.tracked ? root : { status: priority.find(value => states.includes(value)) || "unknown" });
+    const status = globalThis.AgentFactoryOwnerFlowStatus(root.tracked ? root : { status: priority.find(value => states.includes(value)) || "unknown" });
     // Confirmation is a UI observation, not execution completion. Never hide a live descendant.
     const active = value => ["running", "needs-human-decision", "waiting-worker", "waiting", "not-started", "interviewing", "planning"].includes(value);
     const liveChildren = tasks.some(node => active(node.status)) || (!tasks.length && nodes.some(node => ["performer", "verification"].includes(node.kind) && active(node.status)));
     if (filter.attentionOnly && (root.acknowledged || root.tracked?.stage === "completed") && !active(root.status) && !liveChildren) continue;
-    const times = nodes.filter(node => !["conductor", "router"].includes(node.kind)).map(node => timestamp(node.updatedAt)).filter(Number.isFinite);
+    const times = nodes.filter(node => !["owner", "router"].includes(node.kind)).map(node => timestamp(node.updatedAt)).filter(Number.isFinite);
     const updatedAt = times.length ? Math.max(...times) : undefined;
-    if (filter.conductor && !owners.some(node => node.id === filter.conductor)) continue;
+    if (filter.owner && !owners.some(node => node.id === filter.owner)) continue;
     if (!selectedStatuses.some(value => value === "all" || value === status)) continue;
     if (!periodMatches(updatedAt)) continue;
     if (query && !nodes.some(node => [node.title, node.chatTitle, node.sessionLabel, node.detail, node.identity, node.agentId, node.runId, node.model, node.workProfile].some(value => String(value || "").toLocaleLowerCase().includes(query)))) continue;
@@ -444,16 +443,16 @@ globalThis.AgentFactoryConductorFlowView = function (model, filter) {
     if (!groups.has(id)) groups.set(id, { owner, flows: [] });
     groups.get(id).flows.push(flow);
   }
-  // A recorded idle conductor remains visible when no request filter asks for a matching path.
+  // A recorded idle owner remains visible when no request filter asks for a matching path.
   if (!filter.attentionOnly && selectedStatuses.includes("all") && !query && selectedPeriods.includes("all")) {
-    for (const owner of model.nodes.filter(node => node.kind === "conductor" && !node.requests.length && (!filter.conductor || node.id === filter.conductor))) {
+    for (const owner of model.nodes.filter(node => node.kind === "owner" && !node.requests.length && (!filter.owner || node.id === filter.owner))) {
       if (!groups.has(owner.id)) groups.set(owner.id, { owner, flows: [] });
     }
   }
   return { flows, groups: [...groups.values()] };
 };
 
-/* Conductor parents with chronological query children, then the performers that conductor called with their current
+/* Owner parents with chronological query children, then the performers that owner called with their current
    state (Human request 2026-11-07, message d8bdae8d); only recorded assignments supply performers. */
 globalThis.AgentFactoryWorkTree = function (view) {
   "use strict";
@@ -490,15 +489,15 @@ globalThis.AgentFactoryWorkTree = function (view) {
   function sessions(flows) {
     const owners = new Map(), unassigned = [];
     for (const group of view.groups) if (group.owner?.registeredSession) owners.set(group.owner.id, { owner: group.owner, flows: new Map() });
-    // A soloist session owns its queries and helpers as a conductor's owner does (live audit L1, 2026-12-04: the tree read
-    // "질의가 없습니다" while a soloist's two helpers ran); a helper's own session (performer) is listed under its owner.
+    // An owner session owns its queries and helpers (live audit L1, 2026-12-04: the tree read
+    // "질의가 없습니다" while an owner's two helpers ran); a helper's own session (performer) is listed under its owner.
     for (const flow of flows.filter(flow => !["report", "domain"].includes(flow.root.kind) && flow.root.sessionRole !== "performer" && !flow.owners.some(owner => owner.sessionRole === "performer"))) {
-      const conductors = flow.owners.filter(owner => owner.kind === "conductor");
-      if (!conductors.length) {
+      const sessions = flow.owners.filter(owner => owner.kind === "owner");
+      if (!sessions.length) {
         const status = globalThis.AgentFactoryRunStatus.flow.routing.includes(flow.root.routing?.status) ? flow.root.routing.status : "unknown";
         if (flow.root.kind === "request") unassigned.push({ ...flow.root, workers: [], assignmentKey: "work.routing." + status });
       }
-      for (const owner of conductors) {
+      for (const owner of sessions) {
         if (!owners.has(owner.id)) owners.set(owner.id, { owner, flows: new Map() });
         owners.get(owner.id).flows.set(flow.id, flow);
       }
@@ -510,7 +509,7 @@ globalThis.AgentFactoryWorkTree = function (view) {
         const workers = workersOf(flow, owner);
         if (flow.root.kind === "request" && flow.root.sourceMessage !== false) queries.push({ ...flow.root, assignedSessionId: owner.agentId || owner.identity,
           workers: workers.map(branch => ({ ...branch.item, attempts: branch.attempts })) });
-        // Every performer this conductor called, across all of its requests: one row per performer, its live or latest run first.
+        // Every performer this owner called, across all of its requests: one row per performer, its live or latest run first.
         for (const branch of workers) {
           const id = branch.item.agentId || branch.item.identity;
           // Recorded order is kept so equal times resolve like a query's own performer cell (the later record first).

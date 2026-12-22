@@ -1,7 +1,7 @@
 const { artifactDirectory } = require('../support/artifact-output.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
-// Renders the control center's work screen from real records, so the conductor sessions, their queries and the
+// Renders the control center's work screen from real records, so the owner sessions, their queries and the
 // performers they called are checked against what the user actually sees (Human request 2026-11-07, message d8bdae8d).
 // AF_REAL_WORK_TREE names a JSON file with { chats, tasks } where tasks is a project.tasks message body; optional `owners`
 // (the control.flow.owners chats: each chat's primary session, so the owner header shows its buttons) and `sessionDisplay`

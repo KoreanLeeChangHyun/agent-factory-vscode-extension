@@ -1,5 +1,5 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
-// The general settings rows of a Conductor chat: the periodic documents check, followed by
+// The general settings rows of an owner chat: the periodic documents check, followed by
 // the model and provider settings (split from agent-settings.js at unit 30).
 globalThis.AgentFactoryChat.generalPermissions = function (host) {
   "use strict";

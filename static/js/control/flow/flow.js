@@ -3,7 +3,7 @@ globalThis.AgentFactoryControlFlow = function (host) {
   "use strict";
   const { container, vscode, t, show } = host;
   const chats = new Map();
-  const graph = globalThis.AgentFactoryConductorFlowGraph({ t, vscode, saved: host.saved, sessionCount: host.sessionCount, persistSessionCount: host.persistSessionCount, perSession: host.perSession, persistPerSession: host.persistPerSession, persist: host.persist, openDetail: host.openDetail, teamRooms: host.teamRooms });
+  const graph = globalThis.AgentFactoryOwnerFlowGraph({ t, vscode, saved: host.saved, sessionCount: host.sessionCount, persistSessionCount: host.persistSessionCount, perSession: host.perSession, persistPerSession: host.persistPerSession, persist: host.persist, openDetail: host.openDetail, teamRooms: host.teamRooms });
   let entries = [], helperNumbers = {}, ownerContext = {}, team, teamError, tasksError, modelAliases = {}, hiddenWorkers = [], workerOrder = [];
   let selection, visible = false, tracked = [];
   const node = (tag, text, className) => {
@@ -142,7 +142,7 @@ globalThis.AgentFactoryControlFlow = function (host) {
   function render() {
     if (!visible) return;
     const error = tasksError || teamError || (team?.status === "error" ? team.error : "");
-    const model = globalThis.AgentFactoryConductorFlowModel({ chats: [...chats.values()].map(chat => chat.raw), entries, helperNumbers, ownerContext, team, modelAliases, hiddenWorkers, workerOrder,
+    const model = globalThis.AgentFactoryOwnerFlowModel({ chats: [...chats.values()].map(chat => chat.raw), entries, helperNumbers, ownerContext, team, modelAliases, hiddenWorkers, workerOrder,
       tasksError: Boolean(tasksError || teamError || team?.status === "error"), tracked });
     host.onModel?.(model);
     const moves = renderQueue(model);

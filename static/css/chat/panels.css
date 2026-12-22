@@ -137,7 +137,7 @@
 .notes-panel button:not([role="tab"]):hover:not(:disabled) { background: var(--af-list-hover); }
 .notes-panel button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .notes-panel button:disabled { opacity: var(--af-disabled-opacity); cursor: default; }
-.notes-panel :is(input, textarea, select), .maestro-filters input { width: 100%; }
+.notes-panel :is(input, textarea, select), .board-filters input { width: 100%; }
 
 .notes-explorer { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .notes-explorer-tools, .notes-editor-tools { display: flex; align-items: center; gap: 4px; min-height: 28px; flex: none; padding-bottom: 6px; }

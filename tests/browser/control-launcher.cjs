@@ -5,14 +5,14 @@ const { artifactDirectory } = require('../support/artifact-output.cjs');
 const { revealSetting } = require('./settings-fit.cjs');
 const { settleTransitions } = require('../support/settle-transitions.cjs');
 
-// The conductor's top row opens the six screens in the agreed order, then the settings gear at the row's right end
+// The owner's top row opens the six screens in the agreed order, then the settings gear at the row's right end
 // (Human 2026-11-30: "지휘자에 상단에 한줄 만들어서 저거 부를 수 있게").
-async function checkConductorPanelBar(page, artifact, views) {
+async function checkPanelBar(page, artifact, views) {
   const emit = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
   const capability = { model: true, reasoningEffort: true, fast: true, agentModels: true, agentPermissions: true, taskMode: true };
   const initialize = fields => emit({ type: 'host.initialize', panelId: 'panel-bar', agentId: 'main-chat', conversationId: 'panel-bar', role: 'main', title: '지휘자',
     model: 'main-model', reasoning: 'medium', runtimeAvailable: true, capabilities: { submit: capability, send: capability }, ...fields });
-  const bar = page.locator('#conductor-panel-bar');
+  const bar = page.locator('#panel-bar');
   const opened = before => page.evaluate(before => window.sentMessages.slice(before).filter(message => ['control.view.open', 'control.home.settings'].includes(message.type)), before);
   for (const [width, height, labelled] of [[1280, 860, true], [795, 700, true], [520, 700, true], [360, 640, false], [280, 520, false]]) {
     await page.setViewportSize({ width, height });
@@ -47,12 +47,12 @@ async function checkConductorPanelBar(page, artifact, views) {
       await bar.locator('[data-control-open="secrets"]').focus(); await page.keyboard.press('Tab');
       assert.equal(await page.evaluate(() => document.activeElement?.dataset.artifactToggle), 'panel', 'Tab reaches the artifact toggle after the screens');
       await page.keyboard.press('Tab');
-      assert.equal(await page.evaluate(() => document.activeElement?.id), 'conductor-settings-button', 'Tab reaches the gear last');
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'panel-bar-settings-button', 'Tab reaches the gear last');
       await page.keyboard.press('Enter');
       assert.deepEqual(await opened(before), [{ type: 'control.home.settings', section: 'general' }], 'the gear opens the existing settings');
-      assert.notEqual(await page.locator('#conductor-settings-button').evaluate(element => getComputedStyle(element).outlineStyle), 'none', 'the keyboard focus shows');
+      assert.notEqual(await page.locator('#panel-bar-settings-button').evaluate(element => getComputedStyle(element).outlineStyle), 'none', 'the keyboard focus shows');
     }
-    await page.screenshot({ path: path.join(artifact, 'conductor-row-' + width + '.png') });
+    await page.screenshot({ path: path.join(artifact, 'panel-bar-' + width + '.png') });
   }
   // Helper chats have no screen row.
   await initialize({ role: 'work' });
@@ -73,7 +73,7 @@ async function checkConductorPanelBar(page, artifact, views) {
       return { ratio: (Math.max(a, b) + .05) / (Math.min(a, b) + .05), fg: getComputedStyle(element).color, bg: getComputedStyle(surface || document.body).backgroundColor, surface: surface?.tagName + '.' + surface?.className };
     });
     assert.ok(contrast.ratio >= 4.5, theme + ': the screen names stay readable ' + JSON.stringify(contrast));
-    await page.screenshot({ path: path.join(artifact, 'conductor-row-' + theme + '.png') });
+    await page.screenshot({ path: path.join(artifact, 'panel-bar-' + theme + '.png') });
   }
 }
 
@@ -82,10 +82,10 @@ async function checkControlLauncher(page) {
   fs.mkdirSync(artifact, { recursive: true });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  // The six screens open from the conductor's top row, so the settings tab holds settings only (Human 2026-11-30).
+  // The six screens open from the owner's top row, so the settings tab holds settings only (Human 2026-11-30).
   const views = ['flow', 'dashboard', 'docs', 'notes', 'connections', 'secrets'];
   const feature = { flow: '#control-flow', dashboard: '#control-dashboard', docs: '#control-docs', notes: '#notes-panel', connections: '#control-connections-panel' };
-  await checkConductorPanelBar(page, artifact, views);
+  await checkPanelBar(page, artifact, views);
   for (const [width, height] of [[879, 1049], [841, 700], [840, 700], [1280, 860], [721, 402], [465, 556], [320, 402]]) {
     await page.setViewportSize({ width, height });
     await page.goto(new URL('/center?lang=ko&view=home', page.url()).href);
@@ -93,10 +93,10 @@ async function checkControlLauncher(page) {
     assert.equal(await page.locator('#control-home-title').innerText(), '설정');
     assert.equal(await page.locator('#settings-tab-usage, #settings-panel-usage, #account-usage').count(), 0, 'usage belongs to the independent dashboard');
     assert.equal(await page.evaluate(() => window.sentMessages.some(message => ['usage.refresh', 'usage.request', 'usage.account.request'].includes(message.type))), false, 'settings does not poll usage');
-    assert.equal(await page.locator('.maestro-views').count(), 0, 'the old tabs are removed');
-    assert.equal(await page.locator('.maestro-header').isVisible(), false);
+    assert.equal(await page.locator('.board-views').count(), 0, 'the old tabs are removed');
+    assert.equal(await page.locator('.board-header').isVisible(), false);
     assert.equal(await page.locator('#control-launcher [data-control-open], .control-home-shortcuts').count(), 0, 'the settings tab no longer repeats the screen launchers');
-    assert.equal(await page.locator('#conductor-panel-bar').isVisible(), false, 'the settings document shows no conductor row');
+    assert.equal(await page.locator('#panel-bar').isVisible(), false, 'the settings document shows no owner row');
     const geometry = () => page.locator('#control-home-settings').boundingBox();
     const loadingPosition = await geometry();
     await page.evaluate(() => {
@@ -165,7 +165,7 @@ async function checkControlLauncher(page) {
     await page.goto(new URL('/center?lang=ko&view=' + view, page.url()).href);
     assert.equal(await page.locator('#control-launcher').isVisible(), false);
     assert.equal(await page.locator(feature[view]).isVisible(), true, view + ' owns its editor surface');
-    assert.equal(await page.locator('.maestro-views').count(), 0);
+    assert.equal(await page.locator('.board-views').count(), 0);
     if (view === 'docs') {
       await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'control.docs.open', source: 'project', path: 'docs/design.md' } })));
       assert.ok(await page.evaluate(() => window.sentMessages.some(message => message.type === 'docs.read.request' && message.path === 'docs/design.md')));
@@ -173,7 +173,7 @@ async function checkControlLauncher(page) {
     if (view === 'notes') {
       assert.equal(await page.locator('#notes-panel').getAttribute('role'), null, 'notes are a screen rather than a dialog');
       assert.equal(await page.locator('#notes-close').count(), 0, 'the VS Code tab owns closing');
-      assert.equal(await page.locator('.maestro-header').isVisible(), false);
+      assert.equal(await page.locator('.board-header').isVisible(), false);
       const postNote = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
       await postNote({ type: 'control.notes.select', scope: 'global', id: 'saved-note' });
       await postNote({ type: 'notes.list.result', scope: 'global', notes: [{ id: 'saved-note', title: '고정 노트', body: '기존 내용', revision: 1 }], folders: [] });

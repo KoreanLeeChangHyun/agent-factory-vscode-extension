@@ -99,7 +99,7 @@ test('usage reads coalesce: a request during a read reads once more, a former co
   const client = { conversationUsage: async agentId => { calls += 1; await new Promise(resolve => { release = resolve; });
     return { kind: 'conversation-usage', agentId, conversationId: 'c', answers: {}, helpers: {}, total: { inputTokens: calls, outputTokens: 1 } }; } };
   const posted = [];
-  const host = { post: async (_panel, message) => { posted.push(message); }, connectPanelRuntime: async () => ({ available: true, client }), isFormerConductorChat: state => state.conductor === true };
+  const host = { post: async (_panel, message) => { posted.push(message); }, connectPanelRuntime: async () => ({ available: true, client }), isArchivedChat: state => state.conductor === true };
   const managed = { panel: {}, state: { agentId: 'main-1', role: 'main' } };
   const first = refreshConversationUsage(host, managed);
   await settle();

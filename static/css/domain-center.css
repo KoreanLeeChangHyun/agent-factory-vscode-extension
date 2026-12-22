@@ -21,9 +21,9 @@
 .domain-result-transcript :is(code, pre) { font-size: 0.95em; }
 .domain-result-transcript .message { margin: 0; content-visibility: visible; }
 /* Management/report actions remain contextual to the single Domains navigation. */
-#maestro-workspace[data-domain-detail="true"] { grid-template-columns: minmax(0, 1fr); }
-#maestro-workspace[data-domain-detail="true"] > :is(#maestro-tasks, #maestro-splitter) { display: none; }
-#maestro-workspace[data-domain-detail="true"] > #maestro-detail { min-width: 0; border: 0; }
+#board-workspace[data-domain-detail="true"] { grid-template-columns: minmax(0, 1fr); }
+#board-workspace[data-domain-detail="true"] > :is(#board-tasks, #board-splitter) { display: none; }
+#board-workspace[data-domain-detail="true"] > #board-detail { min-width: 0; border: 0; }
 
 /* Provider identity colours for the model name; role colours stay on the role text. */
 /* Codex (OpenAI) in purple, as in the dashboard and usage bar (Human 2026-11-15, message 13f3329a). */
@@ -43,11 +43,11 @@
 }
 
 /* Control-center header (this sheet loads before maestro.css, so tool rules are scoped under .control-tools): the selected tab's filters and actions on the left, the tabs on the right. */
-.maestro-header > .control-tools { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; padding-block: 1px; }
+.board-header > .control-tools { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; padding-block: 1px; }
 /* With room for both, the tabs keep the top-right corner and long tool sets wrap inside the left area. */
 @media (min-width: 601px) {
-  .maestro-header:has(> .control-tools) { flex-wrap: nowrap; }
-  .maestro-header > .control-tools { flex: 1 1 0; }
+  .board-header:has(> .control-tools) { flex-wrap: nowrap; }
+  .board-header > .control-tools { flex: 1 1 0; }
 }
 .control-tools [hidden] { display: none !important; }
 .control-tools > .control-tab-tools { flex: 0 1 auto; align-items: center; gap: 4px 10px; min-width: 0; }

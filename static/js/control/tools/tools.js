@@ -6,7 +6,7 @@
   const GROUPS = [["image", ["imagegen"]], ["messages", ["messages"]], ["memory", ["memory"]],
     ["documents", ["search_documents", "catalog_documents", "experience", "sync_documents", "export_documents"]],
     ["lessons", ["lessons"]], ["runs", ["exec", "operation_records"]], ["evidence", ["evidence"]], ["testing", ["testing"]],
-    ["diagrams", ["archify"]], ["conductor", ["loop", "coordination", "commit"]]];
+    ["diagrams", ["archify"]], ["owner", ["loop", "coordination", "commit"]]];
   const ROLES = ["main", "work", "explore", "verification"];
   globalThis.AgentFactoryControlTools = function ({ container, vscode, t }) {
     const node = (tag, text, className) => { const el = document.createElement(tag); if (text) el.textContent = text; if (className) el.className = className; return el; };
@@ -64,7 +64,7 @@
       if (!tools) {
         count.textContent = "";
         list.replaceChildren(node("p", error || t("tools.loading"), "control-tools-note"));
-        if (error) { const retry = node("button", t("tools.retry"), "maestro-button"); retry.type = "button"; retry.addEventListener("click", request); list.append(retry); }
+        if (error) { const retry = node("button", t("tools.retry"), "board-button"); retry.type = "button"; retry.addEventListener("click", request); list.append(retry); }
         return;
       }
       const shown = tools.filter(matches);

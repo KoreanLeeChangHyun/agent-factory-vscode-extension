@@ -2,18 +2,18 @@ const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
 
 // An owner chat runs with its own (direct) settings, apart from every delegated helper profile (Human request
-// 2026-10-19, message 82b9a0a9); the conductor and its mode button were removed (사용자님 2026-12-20).
+// 2026-10-19, message 82b9a0a9); the owner and its mode button were removed (사용자님 2026-12-20).
 // The floating companion is the top layer and may cover composer menus by design (companion.cjs), so these
 // composer checks run with the companion off.
-async function checkSoloistProviders(page) {
+async function checkOwnerProviders(page) {
   const fs = require('node:fs'), path = require('node:path');
-  const artifactDir = artifactDirectory('soloist-providers');
+  const artifactDir = artifactDirectory('owner-providers');
   fs.mkdirSync(artifactDir, { recursive: true });
   const emit = async data => { await page.evaluate(data => window.postMessage(data, '*'), data); await page.evaluate(() => new Promise(requestAnimationFrame)); };
   const messages = type => page.evaluate(type => window.sentMessages.filter(m => m.type === type), type);
   // The plugin moves an owner's conversation to another provider (runs/capabilities.py providerMigration).
   const capability = { model: true, reasoning: true, fast: true, taskModes: ['direct'], providerMigration: true };
-  const initialize = extra => emit({ type: 'host.initialize', panelId: 'soloist-providers', role: 'main', locale: 'ko', runtimeAvailable: true, running: false,
+  const initialize = extra => emit({ type: 'host.initialize', panelId: 'owner-providers', role: 'main', locale: 'ko', runtimeAvailable: true, running: false,
     statusItems: [], queueCount: 0, reasoning: 'medium', fastMode: false, botsEnabled: false,
     agentModels: { direct: { model: 'gpt-6.1-sol', reasoningEffort: 'high', fast: false } }, ...extra });
   await page.setViewportSize({ width: 795, height: 900 });
@@ -32,7 +32,7 @@ async function checkSoloistProviders(page) {
       await row.locator('[data-field="model"]').click();
       assert.deepEqual(await row.locator('.model-vendor-tab').evaluateAll(tabs => tabs.map(tab => tab.disabled)), [false, false, false], 'All offered providers remain selectable: ' + provider);
       await row.locator('.model-vendor-tab[data-vendor="' + vendor + '"]').click();
-      if (provider === 'codex') await page.screenshot({ path: path.join(artifactDir, 'soloist-picker-' + vendor + '.png') });
+      if (provider === 'codex') await page.screenshot({ path: path.join(artifactDir, 'owner-picker-' + vendor + '.png') });
       await row.locator('.model-picker-option[data-value="' + model + '"]').click();
       const fast = row.locator('[data-field="fast"]');
       if (vendor === 'openai' && await fast.getAttribute('aria-pressed') !== 'true') await fast.click();
@@ -67,7 +67,7 @@ async function checkSoloistProviders(page) {
   await page.locator('#model-button').click();
   assert.equal(await effort.getAttribute('aria-valuetext'), '보통', 'Reopening keeps the edited effort');
   assert.equal(await page.locator('#agent-preset-picker').isVisible(), false);
-  await page.locator('#model-menu').screenshot({ path: path.join(artifactDir, 'soloist-restored-set.png') });
+  await page.locator('#model-menu').screenshot({ path: path.join(artifactDir, 'owner-restored-set.png') });
   await page.keyboard.press('Escape');
 }
 
@@ -126,4 +126,4 @@ async function checkProjectChatKinds(page) {
   assert.equal(await page.locator('#model-menu').isVisible(), false);
   assert.equal(await page.locator('#model-button').evaluate(element => element === document.activeElement), true, 'Escape restores focus to the trigger');
 }
-module.exports = { checkProjectChatKinds, checkSoloistProviders };
+module.exports = { checkProjectChatKinds, checkOwnerProviders };

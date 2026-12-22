@@ -14,27 +14,27 @@ import { backgroundWorkflowGuidance, delegatedModelGuidance, delegatedPermission
 /** A queued message (the queue item of `modules/chat-queue`). */
 export type PendingSend = QueuedMessage;
 
-export function mergePendingSends(items: readonly PendingSend[], workProfileRecorded = false, failureClassReported = false, taskWorkspaces = false, workIsolation = false, restrictedProfiles = false, roleDirectExceptions = false, taskAllocation = false, modelRecommendation = false, conductorGuidance = false): Pick<PendingSend, "text" | "attachments" | "execution"> & { submissions: MessageSubmission[] } {
+export function mergePendingSends(items: readonly PendingSend[], workProfileRecorded = false, failureClassReported = false, taskWorkspaces = false, workIsolation = false, restrictedProfiles = false, roleDirectExceptions = false, taskAllocation = false, modelRecommendation = false, delegationGuidance = false): Pick<PendingSend, "text" | "attachments" | "execution"> & { submissions: MessageSubmission[] } {
   const first = items[0]!;
   if (items.length > 1 && items.some(item => item.execution.intentAnswer)) {
     throw new Error("A linked clarification answer must retain its own request and source message");
   }
   const mode = first.execution.taskMode ?? "direct";
   // Off (the default) keeps the shared checkout; only the Human's toggle selects isolated Work Units.
-  // An owner's helpers wait in their worktrees for the Human's merge; a conductor's tasks are integrated by the runtime.
+  // An owner's helpers wait in their worktrees for the Human's merge; delegated tasks are integrated by the runtime.
   const workspaceGuidance = mode === "direct" ? ownerWorkspaceGuidance : taskWorkspaceGuidance;
   const isolationGuidance = first.execution.workIsolation !== true ? ""
     : taskWorkspaces && workIsolation ? workspaceGuidance : workIsolationUnavailableGuidance;
-  // A runtime advertising conductorGuidance states every conductor-mode rule in its route instruction; the host then adds
+  // A runtime advertising delegationGuidance states every delegation-mode rule in its route instruction; the host then adds
   // only the Human-selected settings, so each rule reaches Main once.
-  const routeOwnsConductor = mode === "orchestrate" && conductorGuidance;
+  const routeOwnsDelegation = mode === "orchestrate" && delegationGuidance;
   const routeGuidance = mode !== "orchestrate" ? backgroundWorkflowGuidance
-    : routeOwnsConductor ? "" : orchestratorModeGuidance(workProfileRecorded, failureClassReported, restrictedProfiles, roleDirectExceptions, taskAllocation, modelRecommendation);
+    : routeOwnsDelegation ? "" : orchestratorModeGuidance(workProfileRecorded, failureClassReported, restrictedProfiles, roleDirectExceptions, taskAllocation, modelRecommendation);
   // A direct session works itself and may start helpers (Human decision 2026-11-10), so it gets the Human-selected
-  // helper models and permissions, without any conductor-mode route guidance.
+  // helper models and permissions, without any delegation-mode route guidance.
   const modelGuidance = mode === "direct"
     ? delegatedModelGuidance(first.execution.agentModels, workProfileRecorded, false, first.execution.providerSwitch) + delegatedPermissionGuidance(first.execution.agentPermissions) + isolationGuidance
-    : routeGuidance + delegatedModelGuidance(first.execution.agentModels, workProfileRecorded, routeOwnsConductor, first.execution.providerSwitch) + delegatedPermissionGuidance(first.execution.agentPermissions) + isolationGuidance;
+    : routeGuidance + delegatedModelGuidance(first.execution.agentModels, workProfileRecorded, routeOwnsDelegation, first.execution.providerSwitch) + delegatedPermissionGuidance(first.execution.agentPermissions) + isolationGuidance;
   const inspectionGuidance = first.execution.inspectionOnly ? withInspectionGuidance("") : "";
   const workflowGuidanceParts: string[] = [];
   const submissions = items.map(item => {

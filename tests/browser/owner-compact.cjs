@@ -14,7 +14,7 @@ async function checkOwnerCompact(page) {
   const run = (agentId, runId, messageId, request, model, status = 'completed') => ({ agentId, runId, messageIds: [messageId], request, status,
     final: status === 'completed', text: '', startedAt: at(Number(runId.slice(1))), model, ...(status === 'running' ? { executionStatus: 'running' } : {}) });
   const owners = { 'main-chat': 'A01', 'main-chat-c1': 'A02', 'main-chat-c2': 'A03', 'main-chat-c3': 'A04' };
-  const chat = (secondStatus = 'running') => ({ chatId: 'chat-main', title: '지휘자', sessionRole: 'conductor', sessionNumbers: owners,
+  const chat = (secondStatus = 'running') => ({ chatId: 'chat-main', title: '지휘자', sessionRole: 'owner', sessionNumbers: owners,
     routes: [
       { messageId: 'q1', producer: 'host', revision: 1, request: '화면 고쳐 줘', agentId: 'main-chat', status: 'completed', observedAt: at(1) },
       { messageId: 'q2', producer: 'host', revision: secondStatus === 'running' ? 1 : 2, request: '문서 정리', agentId: 'main-chat-c1', status: secondStatus, observedAt: at(2) },
@@ -30,8 +30,8 @@ async function checkOwnerCompact(page) {
     'main-chat': { usedTokens: 180000, contextWindowTokens: 1000000 }, 'main-chat-c1': { usedTokens: 96000, contextWindowTokens: 258000 },
     'main-chat-c2': { usedTokens: 40000, contextWindowTokens: 1000000 }, 'main-chat-c3': { usedTokens: 210000, contextWindowTokens: 258000 } } });
   const tree = page.locator('.work-tree.work-queries');
-  await tree.locator('[data-kind="conductor"]').first().waitFor();
-  const header = number => tree.locator('[data-kind="conductor"]', { has: page.locator('.work-session-name', { hasText: number }) });
+  await tree.locator('[data-kind="owner"]').first().waitFor();
+  const header = number => tree.locator('[data-kind="owner"]', { has: page.locator('.work-session-name', { hasText: number }) });
   const compact = number => header(number).locator('.work-owner-compact');
   const sent = () => page.evaluate(() => window.sentMessages.filter(message => message.type === 'work.session.compact'));
 

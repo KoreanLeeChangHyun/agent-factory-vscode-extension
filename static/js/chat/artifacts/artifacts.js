@@ -83,8 +83,8 @@ globalThis.AgentFactoryChat.artifacts = function (host) {
   if (Number(saved.width) > 0) shell.style.setProperty("--artifact-panel-width", Math.round(saved.width) + "px");
 
   // The chat's top row of screens gains the panel's toggle; it opens the last artifact or the project list.
-  const links = document.querySelector("#conductor-panel-bar .conductor-panel-links");
-  const toggle = element("button", "conductor-panel-link artifact-toggle");
+  const links = document.querySelector("#panel-bar .panel-bar-links");
+  const toggle = element("button", "panel-bar-link artifact-toggle");
   toggle.type = "button"; toggle.dataset.artifactToggle = "panel"; toggle.title = t("artifact.toggle"); toggle.setAttribute("aria-pressed", "false");
   // Icon only, named by its tooltip: a seventh label would push the row past the gear in a narrow chat.
   toggle.append(draw(PATHS.artifact));

@@ -6,7 +6,7 @@ const { setFlowFilter } = require('./control-toolbar.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 
-async function checkConductorFlow(page) {
+async function checkOwnerFlow(page) {
   // This suite retains the standalone diagram's path, filter and large-history coverage.
   // The work editor's new inline navigation is exercised by --work-queries-only.
   await installStandaloneFlow(page);
@@ -33,8 +33,8 @@ async function checkConductorFlow(page) {
   await emit({ type: 'control.flow.snapshot', chats: [{ ...chats[0], routes: [{ ...route('m1'), revision: 0, agentId: 'wrong-owner' }, route('m2')],
     outputs: ['m1', 'm2'].map(id => ({ id: 'output-' + id, producer: 'host', revision: 0, runs: [{ ...run(id), status: 'running', final: false, text: '' }] })) }] });
   const board = page.locator('#control-flow'), graph = board.locator('.flow-graph');
-  const status = page.locator('[data-flow-filter="conductorFlow.filter.status"]');
-  assert.equal(await page.locator('#control-tools').getByRole('combobox', { name: '지휘자', exact: true }).count(), 0, 'The conductor dropdown is removed');
+  const status = page.locator('[data-flow-filter="ownerFlow.filter.status"]');
+  assert.equal(await page.locator('#control-tools').getByRole('combobox', { name: '지휘자', exact: true }).count(), 0, 'The owner dropdown is removed');
   const search = page.locator('#control-tools').getByRole('searchbox', { name: '검색', exact: true });
   await checkFlowControlTheme(page, board);
   assert.equal(await board.locator('.flow-records, .flow-message, .flow-sources').count(), 0);
@@ -43,9 +43,9 @@ async function checkConductorFlow(page) {
   assert.equal(await graph.locator('[data-kind="request"]').count(), 2, 'All requests are visible by default');
   await setFlowFilter(page, 'status', 'all');
   assert.equal(await graph.locator('[data-kind="request"]').count(), 2);
-  assert.equal(await graph.locator('[data-kind="conductor"]').count(), 1);
+  assert.equal(await graph.locator('[data-kind="owner"]').count(), 1);
   assert.equal(await graph.locator('[data-node-id*="wrong-owner"]').count(), 0);
-  assert.equal(await graph.locator('[data-kind="conductor"]').getAttribute('data-status'), 'waiting');
+  assert.equal(await graph.locator('[data-kind="owner"]').getAttribute('data-status'), 'waiting');
   assert.equal(await graph.locator('[data-performer-link]').count(), 2, 'Recorded performers are connected to their requests');
   assert.equal(await graph.locator('[data-kind="assignment"]').count(), 0, 'The overview does not repeat the delegated task in another row');
   assert.equal(await graph.locator('.flow-node-activity').count(), 0, 'Long status reasons stay out of the overview rows');
@@ -99,7 +99,7 @@ async function checkConductorFlow(page) {
   await emit({ type: 'control.center.project', view: 'flow', flowCollapsed: savedFolds });
   await emit({ type: 'control.flow.snapshot', chats }); await postTasks('키보드 탐색 확인 중');
   assert.equal(await fold.getAttribute('aria-expanded'), 'false', 'A new editor restores project folding without webview state');
-  const foldingEvidence = artifactDirectory('conductor-folding');
+  const foldingEvidence = artifactDirectory('owner-folding');
   fs.mkdirSync(foldingEvidence, { recursive: true });
   await page.screenshot({ path: path.join(foldingEvidence, 'restored-collapsed.png') });
   await fold.focus(); await page.keyboard.press('Enter');
@@ -203,7 +203,7 @@ async function checkConductorFlow(page) {
   await board.locator('.flow-pathbar button').click();
   assert.equal(await limit.inputValue(), '5');
   assert.equal(await graph.locator('[data-kind="request"]').count(), 15, 'Returning from a path retains the limit');
-  const limitEvidence = artifactDirectory('conductor-session-limit'); fs.mkdirSync(limitEvidence, { recursive: true });
+  const limitEvidence = artifactDirectory('owner-session-limit'); fs.mkdirSync(limitEvidence, { recursive: true });
   for (const width of [1280, 465, 320]) {
     await page.setViewportSize({ width, height: 700 });
     await page.waitForTimeout(50);
@@ -213,8 +213,8 @@ async function checkConductorFlow(page) {
   await page.setViewportSize({ width: 1280, height: 820 });
   await limit.fill('100');
   assert.equal(await graph.locator('[data-kind="request"]').count(), 43, 'All history remains available with a larger display limit');
-  assert.equal(await graph.locator('[data-kind="conductor"]').count(), 3);
-  const evidence = artifactDirectory('conductor-flow-filters');
+  assert.equal(await graph.locator('[data-kind="owner"]').count(), 3);
+  const evidence = artifactDirectory('owner-flow-filters');
   fs.mkdirSync(evidence, { recursive: true });
 
   // Back from a request path restores the list the path was entered from.
@@ -301,7 +301,7 @@ async function checkConductorFlow(page) {
     const rowHeight = await graph.evaluate(svg => Math.max(...[...svg.querySelectorAll('[data-kind="request"] rect')].map(rect => rect.getBoundingClientRect().height)));
     console.log('flow-row-height', width, rowHeight);
     if (!baseline) assert.equal(rowHeight, 22, 'Request cells remain one line even on narrow screens');
-    assert.ok(await graph.locator('[data-kind="conductor"] > rect').evaluateAll(rects => rects.every(rect => rect.getBoundingClientRect().height === 22)), 'Session headers remain one line at every width');
+    assert.ok(await graph.locator('[data-kind="owner"] > rect').evaluateAll(rects => rects.every(rect => rect.getBoundingClientRect().height === 22)), 'Session headers remain one line at every width');
     const layout = await graph.evaluate(svg => {
       const requests = [...svg.querySelectorAll('[data-kind="request"]')], performers = [...svg.querySelectorAll('[data-performer-link]')];
       const paired = svg.parentElement.clientWidth >= 700;
@@ -312,9 +312,9 @@ async function checkConductorFlow(page) {
           if (paired ? Math.abs(box.top - r.top - i * 24) > 1 || box.left <= r.right : box.top < r.bottom + i * 24) return { error: request.dataset.nodeId };
         }
       }
-      const roots = [...svg.querySelectorAll('.flow-node:not([data-performer-link]):not([data-kind="conductor"]):not([data-kind="router"])')];
+      const roots = [...svg.querySelectorAll('.flow-node:not([data-performer-link]):not([data-kind="owner"]):not([data-kind="router"])')];
       const extraRows = performers.length - (paired ? roots.filter(request => request.dataset.hasPerformers).length : 0);
-      const groups = svg.querySelectorAll('[data-kind="conductor"], [data-kind="router"]').length;
+      const groups = svg.querySelectorAll('[data-kind="owner"], [data-kind="router"]').length;
       const unownedGroup = roots.some(node => ['performer', 'verification'].includes(node.dataset.kind)) ? 1 : 0;
       return { budget: 8 + (paired ? 18 : 0) + (roots.length + extraRows + groups) * 24 + (groups + unownedGroup) * 4, attempts: performers.length };
     });
@@ -351,7 +351,7 @@ async function checkConductorFlow(page) {
     outputs: [{ id: 'output-ask', producer: 'host', revision: 1, runs: [{ ...run('ask'), status: 'needs-human-decision', text: '확인이 필요합니다' }] }] };
   const workRun = (status, extra = {}) => ({ agentId: 'work-topic', runId: 'run-work-1', messageIds: [], request: '', status, final: false, text: '', conflicts: [], ...extra });
   const workChat = (runs, extra = {}) => ({ chatId: 'worker-chat', title: 'Work agent · work-topic', routes: [], outputs: [{ id: 'output-run-work-1', producer: 'chat', revision: 2, runs, ...extra }] });
-  const cardState = async () => graph.evaluate(svg => Object.fromEntries([...svg.querySelectorAll('[data-node-id]:not([data-kind="conductor"])')].map(node =>
+  const cardState = async () => graph.evaluate(svg => Object.fromEntries([...svg.querySelectorAll('[data-node-id]:not([data-kind="owner"])')].map(node =>
     [node.querySelector('.flow-node-title').textContent, node.querySelector('.flow-node-state').textContent])));
   await setFlowFilter(page, 'status', 'all');
   await emit({ type: 'control.flow.snapshot', chats: [decision, workChat([workRun('running')])] });
@@ -403,14 +403,14 @@ async function checkConductorFlow(page) {
 
   // Equal display names and shared ID prefixes still expose the full recorded session identity.
   const sessionIds = ['main-aaaaaaaa-1111-2222-3333-444444444444', 'main-aaaaaaaa-5555-6666-7777-888888888888'];
-  const sessionChats = sessionIds.map((agentId, i) => ({ chatId: 'identity-' + i, title: '담당자', sessionRole: 'soloist',
+  const sessionChats = sessionIds.map((agentId, i) => ({ chatId: 'identity-' + i, title: '담당자', sessionRole: 'owner',
     routes: [{ ...route('identity-' + i), agentId }], outputs: [] }));
   await emit({ type: 'control.flow.snapshot', chats: sessionChats });
   await emit({ type: 'project.tasks', entries: [], team: { status: 'ok', workers: [] } });
-  const sessionCards = graph.locator('[data-kind="conductor"]');
+  const sessionCards = graph.locator('[data-kind="owner"]');
   assert.equal(await sessionCards.count(), 2);
   assert.deepEqual(await sessionCards.locator('.flow-session-id').allTextContents(), sessionIds);
-  const sessionEvidence = artifactDirectory('conductor-session-ids'); fs.mkdirSync(sessionEvidence, { recursive: true });
+  const sessionEvidence = artifactDirectory('owner-session-ids'); fs.mkdirSync(sessionEvidence, { recursive: true });
   for (const width of [1280, 465, 320]) {
     await page.setViewportSize({ width, height: 600 });
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -434,13 +434,13 @@ async function checkConductorFlow(page) {
   await foldSession.click();
   await sessionCards.first().focus(); await page.keyboard.press('Enter');
   assert.equal(await board.locator('.flow-node-detail dd.flow-identity').first().textContent(), sessionIds[0], 'Details preserve the copyable full ID');
-  await checkConductorRowMotion(page, emit);
+  await checkOwnerRowMotion(page, emit);
   assert.deepEqual(errors, []);
 }
-module.exports = { checkConductorFlow };
+module.exports = { checkOwnerFlow };
 
 // The attached overview's running request uses the performer's dot and whole-row recipe.
-async function checkConductorRowMotion(page, emit) {
+async function checkOwnerRowMotion(page, emit) {
   await page.keyboard.press('Escape');
   await page.getByRole('spinbutton', { name: '세션당 질의 수', exact: true }).fill('10');
   await emit({ type: 'requests.state', requests: [] });
@@ -456,7 +456,7 @@ async function checkConductorRowMotion(page, emit) {
   await emit({ type: 'requests.state', requests: ['not-started', 'result-check', 'waiting-internal'].map(stage => ({
     id: JSON.stringify(['message', 'row-motion', 'motion-' + statuses.indexOf(stage)]), chatId: 'row-motion',
     messageId: 'motion-' + statuses.indexOf(stage), text: '동작 확인 ' + stage, stage,
-    next: stage === 'result-check' ? 'user' : 'conductor', reason: stage === 'result-check' ? 'answer-delivered' : 'queued', corrections: [], runs: []
+    next: stage === 'result-check' ? 'user' : 'owner', reason: stage === 'result-check' ? 'answer-delivered' : 'queued', corrections: [], runs: []
   })) });
   const graph = page.locator('#control-flow .flow-graph');
   const row = graph.locator('[data-kind="request"]').filter({ hasText: '동작 확인 running' });
@@ -470,7 +470,7 @@ async function checkConductorRowMotion(page, emit) {
       dot: getComputedStyle(dot).transform,
       times: Object.fromEntries(element.getAnimations({ subtree: true }).map(animation => [animation.animationName, animation.currentTime])) };
   });
-  const evidence = artifactDirectory('conductor-row-motion');
+  const evidence = artifactDirectory('owner-row-motion');
   for (const width of [795, 320]) {
     await page.setViewportSize({ width, height: 650 });
     for (const theme of ['dark', 'light', 'high-contrast']) {
@@ -490,7 +490,7 @@ async function checkConductorRowMotion(page, emit) {
       assert.match(await graph.locator('[data-kind="request"]').filter({ hasText: '동작 확인 needs-human-decision' }).locator('.flow-node-state').textContent(), /입력 필요/);
       assert.match(await graph.locator('[data-kind="request"]').filter({ hasText: '동작 확인 result-check' }).locator('.flow-node-state').textContent(), /답변 전달/);
       assert.match(await graph.locator('[data-kind="request"]').filter({ hasText: '동작 확인 waiting-internal' }).locator('.flow-node-state').textContent(), /보고 대기/,
-        'Finished performers awaiting a conductor report are distinguished from active work');
+        'Finished performers awaiting an owner report are distinguished from active work');
       assert.notEqual(await graph.locator('.flow-session-header > rect:first-of-type').evaluate(node => getComputedStyle(node).fill), 'rgba(0, 0, 0, 0)',
         'Session headers retain their role-colour background rather than the transparent request-cell style');
       const palette = await graph.locator('[data-kind="request"]').evaluateAll(nodes => {
@@ -515,7 +515,7 @@ async function checkConductorRowMotion(page, emit) {
       const before = await sample();
       await page.waitForTimeout(240);
       const after = await sample();
-      assert.deepEqual(Object.keys(after.times), ['maestro-status-dot-pulse'], 'The status dot is the only repeating cue');
+      assert.deepEqual(Object.keys(after.times), ['board-status-dot-pulse'], 'The status dot is the only repeating cue');
       assert.equal(after.tint, before.tint, 'The supporting tint stays fixed');
       assert.equal(after.tintOpacity, '1');
       assert.equal(after.tintAnimation, 'none');
@@ -571,11 +571,11 @@ async function checkFlowControlTheme(page, _board) {
   const hostFocus = route => route.fulfill({ contentType: 'text/css', body: 'input:focus, select:focus, textarea:focus { outline: 1px solid -webkit-focus-ring-color; outline-offset: -1px; }' });
   await page.route(hostStyleUrl, hostFocus);
   const hostStyle = await page.addStyleTag({ url: hostStyleUrl });
-  const evidence = artifactDirectory('conductor-control-theme');
+  const evidence = artifactDirectory('owner-control-theme');
   fs.mkdirSync(evidence, { recursive: true });
   const select = page.locator('[data-flow-filter-field="status"] > .flow-filter-toggle');
   const search = page.locator('#control-tools').getByRole('searchbox', { name: '검색', exact: true });
-  const refresh = page.locator('#maestro-refresh');
+  const refresh = page.locator('#board-refresh');
   const palette = locator => locator.evaluate(node => {
     const style = getComputedStyle(node);
     return { background: style.backgroundColor, foreground: style.color, border: style.borderTopColor, outline: style.outlineColor,
@@ -594,7 +594,7 @@ async function checkFlowControlTheme(page, _board) {
       await settleTransitions(page);
       const inputStyle = await palette(select), buttonStyle = await palette(refresh);
       assert.equal(buttonStyle.background, 'rgba(0, 0, 0, 0)', 'Refresh remains a quiet icon action');
-      const referenceStyle = await palette(page.locator('#maestro-filter-toggle'));
+      const referenceStyle = await palette(page.locator('#board-filter-toggle'));
       assert.equal(inputStyle.background, referenceStyle.background, 'filter triggers reuse the existing shared filter-button surface');
       assert.equal(inputStyle.foreground, referenceStyle.foreground);
       await select.click();

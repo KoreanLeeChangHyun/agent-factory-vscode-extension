@@ -54,7 +54,7 @@ const scenarios = [
   ['--output-presenter-only', page => require('./output-presenter.cjs').checkOutputPresenter(page), true],
   ['--streaming-output-only', page => require('./streaming-output.cjs').checkStreamingOutput(page), true],
   ['--message-flow-only', page => require('./output-presenter.cjs').checkMessageFlow(page), true],
-  ['--conductor-flow-only', page => require('./conductor-flow.cjs').checkConductorFlow(page), true],
+  ['--owner-flow-only', page => require('./owner-flow.cjs').checkOwnerFlow(page), true],
   ['--control-flow-refresh-only', page => require('./control-flow-refresh.cjs').checkControlFlowRefresh(page), true],
   ['--real-flow-refresh-only', page => require('./control-flow-refresh.cjs').measureControlFlowRefresh(page), true],
   ['--helper-state-parity-only', page => require('./helper-state-parity.cjs').checkHelperStateParity(page), true],
@@ -77,8 +77,8 @@ const scenarios = [
   ['--control-logs-only', page => require('./control-logs.cjs').checkControlLogs(page), false],
   ['--control-dashboard-only', page => require('./control-dashboard.cjs').checkControlDashboard(page), false],
   ['--control-launcher-only', page => require('./control-launcher.cjs').checkControlLauncher(page), false],
-  ['--request-format-only', page => require('./maestro.cjs').checkMaestro(page), false],
-  ['--worker-row-motion-only', page => require('./maestro.cjs').checkWorkerRowMotionView(page), true],
+  ['--request-format-only', page => require('./helper-board.cjs').checkHelperBoard(page), false],
+  ['--worker-row-motion-only', page => require('./helper-board.cjs').checkWorkerRowMotionView(page), true],
   ['--prompt-shortcuts-only', page => require('./prompt-shortcuts.cjs').checkPromptShortcuts(page), false],
   ['--composer-input-only', page => require('./composer-input.cjs').checkComposerInput(page), true],
   ['--context-compaction-only', page => require('./context-compaction.cjs').checkContextCompaction(page), true],
@@ -159,9 +159,9 @@ const scenarios = [
   ['--request-tracking-only', page => require('./request-tracking.cjs').checkRequestTracking(page), true],
   ['--control-toolbar-only', page => require('./control-toolbar.cjs').checkControlToolbar(page), true],
   ['--tab-row-height-only', page => require('./tab-row-height.cjs').checkTabRowHeight(page), true],
-  ['--conductor-sessions-only', page => require('./conductor-sessions.cjs').checkConductorSessions(page), true],
+  ['--owner-sessions-only', page => require('./owner-sessions.cjs').checkOwnerSessions(page), true],
   ['--agent-settings-consistency-only', page => require('./agent-presets.cjs').checkAgentSettingsConsistency(page), true],
-  ['--soloist-providers-only', page => require('./mode-switch.cjs').checkSoloistProviders(page), true],
+  ['--owner-providers-only', page => require('./mode-switch.cjs').checkOwnerProviders(page), true],
   ['--project-chat-kinds-only', page => require('./mode-switch.cjs').checkProjectChatKinds(page), true],
   ['--model-candidates-only', page => require('./model-candidates.cjs').checkModelCandidates(page), true],
   ['--role-artwork-only', page => require('./role-artwork.cjs').checkRoleArtwork(page), true],
@@ -180,6 +180,11 @@ const scenarios = [
   ['--settings-tab-order-only', page => require('./settings-tab-order.cjs').checkSettingsTabOrder(page), true],
   ['--settings-fit-only', page => require('./settings-fit.cjs').checkSettingsFit(page), true],
   ['--test-environment-only', page => require('./test-environment.cjs').checkTestEnvironment(page), true],
+  ['--tab-loading-only', page => require('./tab-loading.cjs').checkTabLoading(page), true],
+  ['--loading-states-only', page => require('./loading-states.cjs').checkLoadingStates(page), true],
+  ['--revision-limit-only', page => require('./revision-limit.cjs').checkRevisionLimit(page), true],
+  ['--control-screens-only', page => require('./control-screens.cjs').checkControlScreens(page), true],
+  ['--desktop-bot-webview-only', page => require('./desktop-bot-webview.cjs').checkDesktopBotWebview(page), true],
   ['--general-preferences-only', page => require('./general-preferences.cjs').checkGeneralPreferences(page), true],
   ['--performer-chat-only', page => require('./performer-chat.cjs').checkPerformerChatViewOnly(page), true],
   ['--general-settings-only', page => checkGeneralSettings(page), true],
@@ -266,7 +271,7 @@ async function main() {
         hostLanguage: ["ko", "en", "fr"].includes(url.searchParams.get("lang")) ? url.searchParams.get("lang") : "en", cspSource: "'self'", nonce: 'browser-regression', styleUri: url.pathname === '/archify' ? '/static/css/archify.css' : url.pathname === '/gallery' ? '/static/css/loading-animation-gallery.css' : '/static/css/chat.css',
         localizationScriptUri: '/static/js/localization.js', chatModuleBaseUri: '/static/js', chatStyleBaseUri: '/static/css', scriptUri: url.pathname === '/archify' ? '/static/js/archify.js' : url.pathname === '/gallery' ? '/static/js/loading-animation-gallery.js' : '/static/js/chat.js', markdownScriptUri: '/static/vendor/markdown-it.min.js',
         svgScriptUri: '/static/js/archify-svg.js', syntaxScriptUri: '/static/vendor/syntax-highlighter.js', ansiScriptUri: '/static/js/ansi-renderer.js', executionReferencesScriptUri: '/static/js/execution-references.js', iconUri: '/static/images/agent-factory.svg',
-        performerArtUri: '/static/images/role-soloist.svg'
+        performerArtUri: '/static/images/role-owner.svg'
       })) html = html.replaceAll('{{' + key + '}}', value);
       response.setHeader('Content-Type', 'text/html');
       response.end(html.replace('</head>', '<link rel="stylesheet" href="/theme.css"></head>'));

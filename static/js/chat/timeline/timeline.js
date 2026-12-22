@@ -335,15 +335,15 @@ globalThis.AgentFactoryChat.timeline = function (host) {
 
   // What the timeline shows: the events without hidden outputs.
   /**
-   * An entry the removed conductor queue left in a saved timeline (사용자님 2026-12-20, message 435c57af: old records stay
+   * A queue entry an earlier version left in a saved timeline (사용자님 2026-12-20, message 435c57af: old records stay
    * readable): its label and text, read-only.
    */
   function renderQueueEntry(content, event) {
-    content.classList.add("conductor-entry"); content.dataset.kind = event.kind;
-    const label = document.createElement("div"); label.className = "conductor-entry-label";
+    content.classList.add("former-entry"); content.dataset.kind = event.kind;
+    const label = document.createElement("div"); label.className = "former-entry-label";
     label.textContent = [event.kind === "reply" || event.kind === "question" ? t("ui.main") : event.label, event.kind === "status" ? "" : event.title].filter(Boolean).join(" · ");
-    const body = document.createElement("div"); body.className = "conductor-entry-body";
-    body.textContent = event.text || [event.title, event.status && t("conductorQueue.status." + event.status)].filter(Boolean).join(" · ");
+    const body = document.createElement("div"); body.className = "former-entry-body";
+    body.textContent = event.text || [event.title, event.status && t("inputQueue.status." + event.status)].filter(Boolean).join(" · ");
     content.append(...(label.textContent ? [label] : []), body);
   }
 
@@ -368,7 +368,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     const correctsPosition = !shouldFollowLatest && !readerOwnsScroll();
     // A reader not following keeps what they see: the first message in view stays at its offset when older messages leave
     // the mounted window or change above it (Human 2026-11-14, message fbd228ab: "자동 스크롤 껐는데 자동으로 스크롤이 된다").
-    // A window move keeps it for every chat, the conductor's too: mounting 100 messages above is not the reader's move.
+    // A window move keeps it for every chat, an archived one too: mounting 100 messages above is not the reader's move.
     const shifting = chatWindow.takeShift();
     const readingAnchor = correctsPosition || (shifting && !shouldFollowLatest) ? captureAnchor() : undefined;
     const existingMessages = messageElements;
@@ -400,7 +400,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     // every message after a dropped older one made the browser lose the message it anchors the reader's view to.
     const pageIds = new Set(visibleEvents.map(event => event.id));
     retireMessages([...existingMessages].filter(([id]) => !pageIds.has(id)));
-    // A conductor view that mounts afresh (opening the chat, another session tab or conversation) opens at its latest
+    // An archived chat that mounts afresh (opening the chat, another session tab or conversation) opens at its latest
     // message once; after that only the reader moves it.
     const opensView = readerOwnsScroll() && existingMessages.size === 0 && pageIds.size > 0;
     const displayStates = messageViewStates;
@@ -624,7 +624,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         renderPreviewMarkdown(content, event.text, event);
       } else if (event.type === "interview") {
         chatInterview.renderStructuredInterview(content, event);
-      } else if (event.type === "conductor") {
+      } else if (event.type === globalThis.AgentFactoryStoredNames.queueEntry) {
         renderQueueEntry(content, event);
       } else if (event.type === "side") {
         host.chatComposerInput?.renderSideQuestion(content, event, (node, text) => chatMarkdown.renderAssistantText(node, text, "final"));
@@ -673,7 +673,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
           status.textContent = t("chat.message.cancelled");
           content.append(status);
         }
-        // A former conductor chat distributed its direct messages too, so they carry the assignment (Human decision 2026-11-10).
+        // An archived chat distributed its direct messages too, so they carry the assignment (Human decision 2026-11-10).
         if (event.submission?.taskMode !== "direct" || state.readOnly === true) {
           chatOutputPresenter.renderFlow(content, event.id, event.submission?.runId);
           chatOutputPresenter.renderAssignment(content, event.id);

@@ -50,7 +50,6 @@ exports.checkDocsAudit = async function (page) {
   assert.equal(sent.execution.docsAudit, true);
   assert.equal(sent.execution.taskMode, 'orchestrate');
   assert.equal(sent.execution.businessMode, 'normal');
-  assert.equal(sent.conductorTarget, undefined);
   assert.match(sent.text, /파일은 바꾸지 말고/);
   const started = await page.evaluate(() => window.sentMessages.filter(message => message.type === 'docsAudit.started').at(-1));
   assert.equal(started.messageId, sent.id, 'History tracks this request rather than whichever run happens to be current');

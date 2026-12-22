@@ -92,7 +92,7 @@ async function checkSettingsFit(page) {
       });
       assert.deepEqual(clippedTabs, [], 'every category fits without clipping');
       if (size.width > 1000) assert.equal(await page.locator('.settings-tab-caption').first().evaluate(node => getComputedStyle(node).position), 'static', 'wide editors show the category names beside SVG icons');
-      assert.equal(await page.locator('.control-home-shortcuts').count(), 0, 'the screen launchers live in the conductor row, not in settings');
+      assert.equal(await page.locator('.control-home-shortcuts').count(), 0, 'the screen launchers live in the owner row, not in settings');
       if (tab === 'bot') {
         const editor = page.locator('#bot-prompt');
         await revealSetting(page, editor);

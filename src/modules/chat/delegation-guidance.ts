@@ -1,9 +1,11 @@
 /** Delegation guidance appended to Main submissions: orchestrator mode, delegated models, permissions and isolation. */
 import type { ExecutionOptions } from "../../common/types/agent-runtime";
+import { OWNER_CHOOSES } from "../../common/stored-names";
+import { WORK_ISOLATION_END, WORK_ISOLATION_HEADINGS } from "../../common/request-envelope";
 import { DELEGATED_MODEL_ROLES } from "../../common/types/agent-models";
 
 /** `workProfileRecorded`: the runtime advertises --work-profile; an older runtime rejects the unknown flag.
- * `routeOwnsProfiles`: the runtime's conductor route already explains the profile choice, so only the settings are sent. */
+ * `routeOwnsProfiles`: the runtime's delegation route already explains the profile choice, so only the settings are sent. */
 export function delegatedModelGuidance(models: ExecutionOptions["agentModels"], workProfileRecorded = false, routeOwnsProfiles = false,
   switched: ExecutionOptions["providerSwitch"] = []): string {
   // Chat inference roles and the Resolver are not managed performers dispatched by Main.
@@ -14,7 +16,7 @@ export function delegatedModelGuidance(models: ExecutionOptions["agentModels"], 
       + (workProfileRecorded ? " Name the chosen profile with --work-profile work or --work-profile workLight on the same loop.py start, and --work-profile work on that retry." : "")
     : "";
   // Roles with several registered candidates for Main to choose from (the runtime's role profile contract owns the rules).
-  const choosing = Object.entries(settings).filter(([, setting]) => setting?.selection === "conductor" && (setting.candidates?.length ?? 0) > 1).map(([role]) => role);
+  const choosing = Object.entries(settings).filter(([, setting]) => setting?.selection === OWNER_CHOOSES && (setting.candidates?.length ?? 0) > 1).map(([role]) => role);
   const candidates = choosing.length
     ? ` Roles ${choosing.join(", ")} list candidates: for each task choose one candidate by fit, pass its exact model with --work-model (--verification-model) and why with --work-model-reason (--verification-model-reason); the runtime applies that candidate's effort and Fast. A model the Human names in the request still wins. For drawing work pass --work-image-need image-tool only when an image-generation tool is needed (SVG, Canvas or CSS code is code-drawing); never assume a model has an image tool from its provider name.`
     : "";
@@ -36,8 +38,8 @@ export function delegatedPermissionGuidance(settings: ExecutionOptions["agentPer
 const requestWritingGuidance = "Apply the supplied Convention communication contract to requests, follow-ups, commands and reports. Begin every brief with a `Title:` line: a few words in the Human's language (about 20 characters), a noun phrase naming the work, never the instruction itself (for example `Title: 도메인 목록 상태 점 색 정리`); it becomes the task title shown to the Human. Then write exactly four English headings: `## Goal` (the Human's original message, attachments and corrections verbatim, in order, as a quote), `## Scope` and `## Done` (only what the Human stated; when the Human stated none, say so instead of inventing items) and `## References` (the Human's source message ID/time, attachment references as supplied and prior runs of the same task). App-added delegated settings and managed submission preparation are system context, not the Human's original words. Keep them out of Goal, Scope, Done and user References; retain execution context in the captured runtime records. Preserve actual user attachments, source IDs and prior-run references. Quote prose with Markdown > markers, never code indentation or code fences; preserve the Human's intentional code blocks and their whitespace. Write no Report section; the runtime result form already asks for the result, changed paths and checks. Relay, do not intervene: do not shorten, paraphrase or reorder the Human's words, and add no requirements, constraints, prohibitions, work methods, checks, examples or interpretations of your own. Impose no permission limits: the performer runs with the Human-selected permissions. Re-run or new execution: relay the Human's correction or addition to performed work verbatim to the same performer and session (loop.py steer while its run is active, loop.py revise after it ended); write a new brief whose References name the earlier run only for a separate request, when the Human asks to start fresh, or when the earlier session's provider ran out of usage (then the new brief uses the switched model from the delegated model settings without asking: Human decision 2026-10-18). Right after dispatch tell the Human in one line where the message went.";
 
 // Orchestrator mode is the default route, not an explicit dispatch request.
-// Sent only to a runtime that does not advertise conductorGuidance. A current runtime's orchestrate route instruction
-// owns these rules; add or change conductor-mode rules there (plugin runtime/tasks/modes.py), not here.
+// Sent only to a runtime that does not advertise delegationGuidance. A current runtime's orchestrate route instruction
+// owns these rules; add or change delegation-mode rules there (plugin runtime/tasks/modes.py), not here.
 export function orchestratorModeGuidance(workProfileRecorded: boolean, failureClassReported = false, restrictedProfiles = false, roleDirectExceptions = false, taskAllocation = false, modelRecommendation = false): string {
   // Only a runtime that advertises failureClass is told how to act on it; it never re-dispatches Work itself.
   const failureActions = failureClassReported
@@ -87,25 +89,25 @@ export const orchestratorGuidance = orchestratorModeGuidance(false);
 
 export const taskWorkspaceGuidance = `
 
-[Work isolation: task Work Units]
+[${WORK_ISOLATION_HEADINGS.taskWorkUnits}]
 The Human turned Work isolation ON for this project. Every delegated Work runs in an isolated Git worktree you choose; the runtime commits, checks, merges into the target and cleans up automatically. For every brief or task pass loop.py start --workspace-file FILE; the runtime rejects a start without it. Write this small JSON in the Main run directory. For changes: {"mode":"code","repositories":[{"path":"exact repository root","targetBranch":"branch","checks":[["executable","check argument"]]}]}. For research, questions and other read-only Work: {"mode":"read-only"} without repositories. Shared mode is unavailable while isolation is on. Derive repositories from the brief's target paths and select only those the task changes. When the work touches nested repositories (a parent and a repository inside it), split it into one task per repository instead of listing overlapping roots. targetBranch is the repository's current branch (omit it and the runtime uses the current branch), otherwise its default branch; never guess main/master. Derive real integration check argv arrays from project rules, such as the plugin test suite or the extension npm test. If a required product/authority decision is missing, ask a focused question before dispatch. The runtime creates branches under the project's managed ~/.agent-factory worktrees, binds Work CWD/permissions there and keeps the original projectRoot/history. Original dirty changes stay in the original checkout and are excluded; report captured base and exclusion. Do not retrofit any accepted loop or run. Planning-only and independent Verification acquire no code workspace.
 Runtime owns local commits, serialized checked ordinary merges and conflict revisions in the SAME Work session; Work resolves conflicts itself. Work/Verification still do not commit. Checks against the latest target must pass before the target updates. Conflicts never wait for the Human: when Work cannot resolve them, the revision limit is reached, the target checkout has uncommitted changes, checks fail or the merge is otherwise impossible, the loop ends completed with terminalReason.code integration_preserved and lists the preserved branches and paths. Report them; never ask the Human to decide the conflict. Report partial multi-repository outcomes without claiming atomicity. Do not push, deploy, rebase, amend, reset or revert; never stash or discard unrelated changes. Terminal taskWorkspaces metadata retains base/result/merge commits, checks and cleanup state; report exact merge identifiers for rollback without executing rollback.
-[End Work isolation]`;
+[${WORK_ISOLATION_END}]`;
 
 // A chat working directly (an owner) keeps each helper's changes in its worktree for the Human's merge or discard
 // (design-main-chat 29.7); the runtime records it as the loop's execution.workReview and never merges by itself.
 export const ownerWorkspaceGuidance = `
 
-[Work isolation: helper worktrees]
+[${WORK_ISOLATION_HEADINGS.helperWorktrees}]
 The Human turned Work isolation ON for this chat. Every helper that changes code runs in its own Git worktree: for every helper pass loop.py start --workspace-file FILE; the runtime rejects a start without it. Write this small JSON in your run directory. For changes: {"mode":"code","repositories":[{"path":"exact repository root","targetBranch":"branch"}]}; integration checks are optional here. For research, questions and other read-only helpers: {"mode":"read-only"} without repositories. Shared mode is unavailable while isolation is on. Derive repositories from the brief's target paths; nested repositories need one helper per repository. targetBranch is the repository's current branch (omit it and the runtime uses the current branch); never guess main/master. Uncommitted changes of the original checkout stay there and are not in the worktree.
 When a helper ends, its changes stay in its worktree until the Human merges or discards them from the helper's detail; a helper that changed nothing has its worktree removed at once. Do not merge, commit, discard or copy a helper's worktree changes yourself and do not ask the Human to choose. When you report the helper's result, say that its changes wait in its worktree for the Human's merge or discard (taskWorkspaces review.status pending, with the branch and path).
-[End Work isolation]`;
+[${WORK_ISOLATION_END}]`;
 
 export const workIsolationUnavailableGuidance = `
 
-[Work isolation]
+[${WORK_ISOLATION_HEADINGS.unavailable}]
 The Human turned Work isolation on, but the installed runtime does not support it. Dispatch in the shared checkout as usual and report this limitation in your reply.
-[End Work isolation]`;
+[${WORK_ISOLATION_END}]`;
 
 export const backgroundWorkflowGuidance = `
 

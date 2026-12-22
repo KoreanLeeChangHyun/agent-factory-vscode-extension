@@ -10,7 +10,7 @@ import type * as SudoBrokerTypes from "../../brokers/sudo-broker";
 import type * as MessagesTypes from "../../../../protocol/messages";
 import type { HostMessage } from "../../../../protocol/messages";
 import { ChatQueueHost } from "../../../../modules/chat-queue/index";
-import { ChatPanelsHost, createDraftChatState, type ChatPanelState } from "../../../../modules/chat-panels/index";
+import { ChatPanelsHost, createDraftChatState, questionTitle, type ChatPanelState } from "../../../../modules/chat-panels/index";
 import { isInternalMainSession } from "../../../../modules/chat";
 import { ComposerSettings, type RoleDefaults } from "../../../../modules/composer-settings/index";
 import { DocsAudit, LINK_ATTACHMENTS_PREFIX, LinkHost, type LinkAttachment } from "../../../../modules/control-center";
@@ -162,16 +162,34 @@ export function workUnits(host: FeaturesHost): WorkUnitHost<ManagedPanel> {
   });
 }
 
-/** Owners' one-to-one conversations and the Human's `@이름` mention of another owner (modules/owners host.ts). */
+/** Owners' one-to-one conversations and the Human's `@S003` mention of another owner (modules/owners host.ts). */
 export function ownerRoom(host: FeaturesHost): OwnerRoomHost<ManagedPanel, MessagesTypes.TeamRoomEntry> {
+  const states = (project: ChatPanelState): ChatPanelState[] => [...[...host.panels.values()].filter(item => !item.disposed).map(item => item.state), ...host.savedAgents()]
+    .filter(state => state.agentId && (state.role ?? "main") === "main" && host.sameProject(state, project) && !host.removedChat(state) && !host.isArchivedChat(state));
+  const live = (state: ChatPanelState): boolean => [...host.panels.values()].some(item => !item.disposed && item.state.agentId === state.agentId && host.sameProject(item.state, state));
+  // An owner is open while its chat has a tab, also one VS Code restored and has not loaded yet.
+  const open = (state: ChatPanelState): boolean => live(state) || host.tabs.restoredTabsOf(state).length > 0;
   return new OwnerRoomHost({
-    owner: managed => (managed.state.role ?? "main") === "main" && !host.isFormerConductorChat(managed.state),
-    chatNames: managed => Object.fromEntries([...host.savedAgents(), ...[...host.panels.values()].map(item => item.state)]
-      .filter(state => state.agentId && state.title && (state.role ?? "main") === "main" && !host.isFormerConductorChat(state) && host.sameProject(state, managed.state))
-      .map(state => [state.agentId!, state.title])),
+    owner: managed => (managed.state.role ?? "main") === "main" && !host.isArchivedChat(managed.state),
+    chatNames: managed => ({ ...Object.fromEntries(states(managed.state).filter(state => state.title).map(state => [state.agentId!, state.title])),
+      ...Object.fromEntries(host.ownerSessions(managed.state.projectRoot).map(owner => [owner.agentId, owner.number])) }),
+    owners: managed => {
+      const known = states(managed.state);
+      return host.ownerSessions(managed.state.projectRoot).map(owner => {
+        const state = known.find(item => item.agentId === owner.agentId);
+        return { agentId: owner.agentId, number: owner.number, open: Boolean(state && open(state)) };
+      });
+    },
+    questions: async managed => Object.fromEntries((await host.sidebarAgents()).filter(({ state }) => state.agentId && host.sameProject(state, managed.state))
+      .map(agent => [agent.state.agentId!, questionTitle(agent.firstQuestion) ?? agent.state.title])),
     team: async managed => { const connection = await host.connectPanelRuntime(managed); return connection.available ? connection.client : undefined; },
     post: (managed, message) => host.post(managed.panel, message),
-    delivered: (projectRoot, agentId) => host.helpers.collectQueued(projectRoot, [agentId])
+    delivered: async (projectRoot, agentId) => {
+      // A restored tab that is not loaded yet takes its message once its chat is; it loads behind the shown tab.
+      const waiting = states({ projectRoot } as ChatPanelState).find(state => state.agentId === agentId && !live(state));
+      if (waiting) await host.openSidebarAgent(waiting, true);
+      await host.helpers.collectQueued(projectRoot, [agentId]);
+    }
   });
 }
 
@@ -308,7 +326,9 @@ export function tabs(host: FeaturesHost): ChatPanelTabs {
     layoutViewTypes: () => [host.viewType, CONTROL_CENTER_VIEW_TYPE],
     panels: () => host.panels.values(),
     disposed: panel => host.disposedPanels.has(panel),
-    savedAgents: () => host.savedAgents()
+    savedAgents: () => host.savedAgents(),
+    ownerNumber: state => state.agentId && (state.role ?? "main") === "main"
+      ? host.ownerSessions(state.projectRoot).find(owner => owner.agentId === state.agentId)?.number : undefined
   });
 }
 
@@ -364,6 +384,7 @@ export function debugHost(host: FeaturesHost): DebugBridgeHost {
     livePanels: () => host.panels.values(),
     busy: managed => host.panelActivity(managed),
     chatTabs: title => host.tabs.chatTabs(title),
+    tabTitle: state => host.tabs.title(state),
     openChat: state => host.openSidebarAgent(state),
     post: (managed, message) => host.post(managed.panel, message),
     dispatch: (managed, message) => host.dispatchMessage(managed, message),

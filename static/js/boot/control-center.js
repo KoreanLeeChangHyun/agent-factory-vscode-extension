@@ -69,9 +69,9 @@
     if (workDetail && navigateRecord(message)) return;
     documentVscode.postMessage(message);
   } };
-  const center = globalThis.AgentFactoryChat.maestro({ state, t, vscode: workVscode, persist, language, inline: true,
+  const center = globalThis.AgentFactoryChat.helperBoard({ state, t, vscode: workVscode, persist, language, inline: true,
     onClose() { workDetail?.close(); }, onNavigate(item) { workDetail?.select(item, true, "controls"); } });
-  const workspace = document.getElementById("maestro-workspace");
+  const workspace = document.getElementById("board-workspace");
   const dashboardSection = document.getElementById("control-dashboard");
   const dashboard = globalThis.AgentFactoryControlDashboard({ container: dashboardSection, vscode, t, language, saved: dashboardState,
     persist(value) { dashboardState = value; persist(); }, openLogs: showLogs, onTab() { syncLogs(); persist(); }, refreshLogs() { logs?.refresh(); } });
@@ -92,7 +92,7 @@
     persist(value) { docsState = value; persist(); } });
   // Each independent screen keeps its own filters and actions in the header.
   const tools = document.getElementById("control-tools");
-  const refreshButton = document.getElementById("maestro-refresh");
+  const refreshButton = document.getElementById("board-refresh");
   logTools = dashboard.logsPanel.querySelector(".logs-toolbar");
   const docsTools = docsSection.querySelector(".logs-toolbar");
   const dashboardTools = dashboardSection.querySelector(".logs-toolbar");
@@ -140,7 +140,7 @@
     flows.setVisible(workVisible);
     notes.notesPanel.hidden = !notesVisible;
     home.setVisible(controlView === "home");
-    document.querySelector(".maestro-header").hidden = controlView === "home" || controlView === "notes";
+    document.querySelector(".board-header").hidden = controlView === "home" || controlView === "notes";
     dashboardSection.hidden = !dashboardVisible;
     docsSection.hidden = !docsVisible;
     document.getElementById("control-connections-panel").hidden = controlView !== "connections";
@@ -150,7 +150,7 @@
     if (docsTools) docsTools.hidden = !docsVisible;
     if (flowTools) flowTools.hidden = !flowsVisible;
     refreshButton.hidden = dashboardVisible || docsVisible || controlView === "connections";
-    for (const selector of ["#maestro-scope-switch", ".maestro-header > .maestro-search", ".maestro-filter-menu"]) {
+    for (const selector of ["#board-scope-switch", ".board-header > .board-search", ".board-filter-menu"]) {
       const node = document.querySelector(selector); if (node) node.style.display = "none";
     }
   }
@@ -167,7 +167,7 @@
       if (!main && !run || main && !entry.mainAgentId) return false;
       item = { kind: main ? "request" : "performer", agentId: main ? entry.mainAgentId : run.agentId, runId: main ? undefined : run.runId, title: task.title, workflowId: entry.id, taskId: task.id };
       if (message.target === "result") tab = "result";
-      if (message.target === "feedback") reference = t("maestro.feedback.reference", new Date().toISOString(), entry.id, task.id, (task.runs || []).map(run => run.agentId + "/" + run.runId).join(", ") || t("maestro.unrecorded"));
+      if (message.target === "feedback") reference = t("helperBoard.feedback.reference", new Date().toISOString(), entry.id, task.id, (task.runs || []).map(run => run.agentId + "/" + run.runId).join(", ") || t("helperBoard.unrecorded"));
     }
     if (!item) return false;
     item.id = JSON.stringify(["selection", item.agentId, item.runId, item.chatId]); workDetail.select(item, true, tab);

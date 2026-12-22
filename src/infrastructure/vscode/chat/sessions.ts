@@ -8,12 +8,13 @@
 import { homedir } from "node:os";
 import * as vscode from "vscode";
 import { describeError, diagnostics } from "../../../common/diagnostics";
+import type { SessionRole } from "../../../common/stored-names";
 import { describeLocalizedMessage, localize } from "../../../common/localization";
 import { runStatus } from "../../../common/run-status";
 import type { AttachmentReference } from "../../../common/types/attachment";
 import type { AgentModels } from "../../../common/types/agent-models";
 import type { ExecutionOptions } from "../../../common/types/agent-runtime";
-import { ChatSessionController, providerMigrationMessage, taskExecution, userShellContext, webviewOutputMessage } from "../../../modules/chat";
+import { ChatSessionController, providerMigrationMessage, taskExecution, userShellContext, webviewOutputMessage, type ChatOutput, type MessageRoute } from "../../../modules/chat";
 import { createDraftChatState, type CapturedAgentRun, type ChatPanelState } from "../../../modules/chat-panels/index";
 import { switchNotice, type SwitchedSend } from "../../../modules/composer-settings/index";
 import type * as MessagesTypes from "../../../protocol/messages";
@@ -121,12 +122,13 @@ export class PanelSessions {
         },
         onOutput: (output, change) => {
           void this.host.post(managed.panel, webviewOutputMessage(output, change));
-          if (managed.state.projectRoot) this.host.controlCenterWindows().recordFlow(managed.state.projectRoot, managed.state.panelId, managed.state.title, { output }, this.flowRole(managed.state));
+          this.recordFlow(managed, { output });
         },
+        onReceived: (id, text, attachments, submission) => { void this.host.chatQueue.received(managed, id, text, attachments, submission); },
         onRoute: (route) => {
           void this.host.chatQueue.recordRoutingFailure(managed, route);
           void this.host.post(managed.panel, { type: "chat.route", route });
-          if (managed.state.projectRoot) this.host.controlCenterWindows().recordFlow(managed.state.projectRoot, managed.state.panelId, managed.state.title, { route }, this.flowRole(managed.state));
+          this.recordFlow(managed, { route });
           this.host.refreshTabLoading(managed);
         },
         onAssistantText: (responseText, phase, runId, localization) => {
@@ -671,10 +673,22 @@ export class PanelSessions {
     });
   }
 
-  /** The owner window's record role of a chat: an owner chat, a helper's own chat, or an old conductor chat kept as it was. */
-  private flowRole(state: ChatPanelState): "conductor" | "soloist" | "performer" {
+  /** Records what the owner window shows of this chat; its first record numbers the owner, which the tab then shows. */
+  private recordFlow(managed: ManagedPanel, event: { route: MessageRoute } | { output: ChatOutput }): void {
+    const { projectRoot, panelId, title, agentId } = managed.state;
+    if (!projectRoot) return;
+    this.host.controlCenterWindows().recordFlow(projectRoot, panelId, title, event, this.flowRole(managed.state));
+    if (!agentId || managed.numberedAgent === agentId) return;
+    const shown = this.host.tabs.title(managed.state);
+    if (shown === title) return;
+    managed.numberedAgent = agentId;
+    managed.panel.title = shown;
+  }
+
+  /** The owner window's record role of a chat: an owner chat, a helper's own chat, or an archived chat. */
+  private flowRole(state: ChatPanelState): SessionRole {
     if ((state.role ?? "main") !== "main") return "performer";
-    return this.host.isFormerConductorChat(state) ? "conductor" : "soloist";
+    return this.host.isArchivedChat(state) ? "archived" : "owner";
   }
 
   /** Only screen-presentation IDs live here, never an additional copy of the original text. */

@@ -8,7 +8,7 @@ async function setFlowFilter(page, key, values) {
   const field = page.locator('[data-flow-filter-field="' + key + '"]');
   const toggle = field.locator('.flow-filter-toggle');
   if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
-  const group = page.locator('[data-flow-filter="conductorFlow.filter.' + key + '"]');
+  const group = page.locator('[data-flow-filter="ownerFlow.filter.' + key + '"]');
   await group.locator('[data-value="all"]').click();
   for (const value of Array.isArray(values) ? values : [values]) {
     if (value !== 'all') await group.locator('[data-value="' + value + '"]').click();
@@ -16,7 +16,7 @@ async function setFlowFilter(page, key, values) {
   await toggle.click();
 }
 
-// Browser fixture check (acquireVsCodeApi simulated; fixture fonts differ from VS Code): the conductor tab's tools share
+// Browser fixture check (acquireVsCodeApi simulated; fixture fonts differ from VS Code): the owner tab's tools share
 // the header row with the refresh button and the tabs, like the performer tab, instead of a second row below an empty one.
 async function checkControlToolbar(page) {
   const evidence = artifactDirectory('control-toolbar', process.env.AF_RENDERING_ARTIFACT_DIR);
@@ -37,7 +37,7 @@ async function checkControlToolbar(page) {
   // Header row and its parts, in page coordinates.
   const measure = () => page.evaluate(() => {
     const box = element => { if (!element || element.hidden || !element.getClientRects().length) return null; const r = element.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), height: Math.round(r.height) }; };
-    const header = document.querySelector('.maestro-header'), tabs = document.querySelector('.maestro-views'), refresh = document.getElementById('maestro-refresh');
+    const header = document.querySelector('.board-header'), tabs = document.querySelector('.board-views'), refresh = document.getElementById('board-refresh');
     const content = document.querySelector('body[data-control-view="flow"]') ? document.querySelector('#control-flow .flow-stage, #control-flow .flow-viewport') : document.querySelector('#domain-center');
     const controls = [...document.querySelectorAll('#control-tools :is(select, input, button)')].filter(element => element.getClientRects().length && !element.closest('[hidden]'));
     return { width: innerWidth, header: box(header), tabs: box(tabs), refresh: box(refresh), contentTop: box(content)?.top,
@@ -87,11 +87,11 @@ async function checkControlToolbar(page) {
   await questions.focus(); await page.keyboard.press('Tab');
   assert.equal(await owners.evaluate(node => document.activeElement === node), true);
   await page.keyboard.press('Tab');
-  assert.equal(await page.locator('#maestro-refresh').evaluate(node => document.activeElement === node), true);
+  assert.equal(await page.locator('#board-refresh').evaluate(node => document.activeElement === node), true);
   await owners.fill('0'); await owners.blur();
   assert.equal(await owners.inputValue(), '3', 'Invalid values preserve the last accepted owner count');
   const sent = await page.evaluate(() => window.sentMessages.length);
-  await page.locator('#maestro-refresh').click();
+  await page.locator('#board-refresh').click();
   assert.ok(await page.evaluate(n => window.sentMessages.slice(n).some(message => message.type === 'project.tasks.request'), sent));
   await emit({ type: 'control.center.project', view: 'performers' });
   assert.equal(await page.locator('body').getAttribute('data-control-view'), 'flow', 'Legacy performer links open the unified work editor');

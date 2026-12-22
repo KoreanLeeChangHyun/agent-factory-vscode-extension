@@ -28,7 +28,7 @@ function brief(id, status = 'active') {
 
 // One owner chat whose queries each dispatched one brief, so every brief's performer shows under its query.
 function chats(ids) {
-  return [{ chatId: 'chat-main', title: 'Refresh', sessionRole: 'soloist', sessionNumbers: { 'main-a': 'A01' },
+  return [{ chatId: 'chat-main', title: 'Refresh', sessionRole: 'owner', sessionNumbers: { 'main-a': 'A01' },
     routes: ids.map(id => ({ messageId: 'm-' + id, producer: 'host', revision: 1, request: 'Query ' + id, agentId: 'main-a', status: 'completed' })),
     outputs: ids.map(id => ({ id: 'o-' + id, producer: 'host', revision: 1, runs: [{ agentId: 'main-a', runId: 'main-run-' + id, messageIds: ['m-' + id], request: 'Query ' + id, status: 'completed', final: true, text: 'dispatched' }] })) }];
 }
@@ -107,12 +107,12 @@ async function checkControlFlowRefresh(page) {
   track.reset();
   assert.equal((await post([brief('x'), brief('a'), brief('b')])).type, 'project.tasks');
   assert.deepEqual(await helpers(), ['worker-a', 'worker-b', 'worker-x']);
-  // The conductor list behind the work screen (#maestro-workspace, hidden in the control center) is not rebuilt while it
+  // The owner list behind the work screen (#board-workspace, hidden in the control center) is not rebuilt while it
   // has no box; once shown it draws the latest list, and it skips refreshes again when hidden.
-  const cards = () => page.evaluate(() => [...document.querySelectorAll('#maestro-tasks [data-center-task]')].map(el => el.dataset.centerTask).sort());
+  const cards = () => page.evaluate(() => [...document.querySelectorAll('#board-tasks [data-center-task]')].map(el => el.dataset.centerTask).sort());
   const frames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const workspace = display => page.evaluate(display => { document.getElementById('maestro-workspace').style.display = display; }, display);
-  assert.equal(await page.locator('#maestro-tasks').isVisible(), false, 'the control center keeps the conductor list hidden');
+  const workspace = display => page.evaluate(display => { document.getElementById('board-workspace').style.display = display; }, display);
+  assert.equal(await page.locator('#board-tasks').isVisible(), false, 'the control center keeps the owner list hidden');
   await post([brief('y'), brief('x'), brief('a'), brief('b')]);
   assert.ok(!(await cards()).includes('y/task-y'), 'a hidden list is not rebuilt on a refresh');
   await workspace('grid'); await frames();

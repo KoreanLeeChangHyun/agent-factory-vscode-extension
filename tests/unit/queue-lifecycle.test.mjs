@@ -1328,6 +1328,22 @@ test('the reports the plugin put on the ledger are taken when the session is fre
   assert.equal(fake.queueLedger.enqueueTakes, 1, 'the Human input is recorded with the first take; the next batch only takes');
 });
 
+test("another owner's mention the plugin queued is shown in this chat as the message its run answers", async t => {
+  // Observed 2026-12-22: `@S003` reached S003, which answered, but S003's chat showed the answer without the message.
+  const received = [], calls = [];
+  const fake = runtime({ async send(agentId, text, execution) { calls.push({ text, execution }); return { agentId, runId: 'run-' + calls.length }; } });
+  const controller = new ChatSessionController(fake, { ...events(), onReceived: (id, text, _attachments, submission) => received.push([id, text, submission.runId]) }, 'main-existing', { pollIntervalMs: 0 });
+  t.after(() => controller.dispose());
+  await fake.queueLedger.enqueue('main-existing', { dispatchId: 'dispatch-mention-msg-1', messageId: 'msg-1', text: '@S003 확인해 주세요', attachments: [], execution: {} });
+  assert.equal(await controller.collectLedger(), 'taken');
+  await fake.queueLedger.enqueue('main-existing', { dispatchId: 'dispatch-report-c-1', text: '[report]', attachments: [], execution: { taskMode: 'direct', deliveryId: 'dispatch-report-c-1' } });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await controller.collectLedger();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(calls.map(call => call.text.split('\n')[0]), ['@S003 확인해 주세요', '[report]']);
+  assert.deepEqual(received, [['msg-1', '@S003 확인해 주세요', 'run-1']], 'the mention is shown once; a report is not a message');
+});
+
 test('a report queued behind an older ledger input starts as soon as that input\'s run ends, with no other trigger', async t => {
   // Observed 2026-12-05 (main-c2146e4d…): `background.py reports` queued a finished helper's report at 15:51:02; the
   // collect took the older Human input waiting in the same ledger, answered "taken", and after that run ended at

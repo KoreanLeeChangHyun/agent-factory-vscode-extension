@@ -11,9 +11,9 @@ exports.checkComponentTheme = async function (page) {
       const fixture = document.createElement('section'); fixture.id = 'component-fixture';
       fixture.style.cssText = 'position:fixed;inset:0;overflow:auto;z-index:2147483647;padding:20px;background:var(--vscode-editor-background)';
       fixture.innerHTML = `<div role="tablist" class="settings-tabs"><button role="tab" aria-selected="true" id="theme-tab">Selected</button><button role="tab" aria-selected="false">Other</button><button role="tab" disabled>Disabled</button></div>
-        <div class="maestro-views"><button role="tab" aria-current="page">Current view</button></div>
+        <div class="board-views"><button role="tab" aria-current="page">Current view</button></div>
         <button class="utility-button" id="theme-icon" aria-label="Action"><svg viewBox="0 0 24 24"><path d="M4 12h16"/></svg></button>
-        <button class="af-button" id="theme-button">Default</button><button class="maestro-button is-primary">Primary</button>
+        <button class="af-button" id="theme-button">Default</button><button class="board-button is-primary">Primary</button>
         <button class="af-button" id="theme-disabled" disabled>Disabled</button><button class="utility-button" id="theme-disabled-icon" disabled aria-label="Disabled action"></button>
         <button class="af-card" id="theme-card">Interactive card</button><div class="managed-agent-card">Static card</div>
         <span class="af-spinner" id="theme-motion"></span>
@@ -36,7 +36,7 @@ exports.checkComponentTheme = async function (page) {
         for (const [key, value] of Object.entries(values)) document.documentElement.style.setProperty(key, value);
       }, mode);
       await settleTransitions(page);
-      for (const selector of ['#theme-tab', '#component-fixture .maestro-views button']) {
+      for (const selector of ['#theme-tab', '#component-fixture .board-views button']) {
         assert.equal(await page.locator(selector).evaluate(n => getComputedStyle(n).borderBottomColor), 'rgb(239, 18, 69)', route);
       }
       assert.equal(await page.locator('#theme-card').evaluate(n => getComputedStyle(n).backgroundColor), mode === 'dark' ? 'rgb(34, 51, 68)' : 'rgb(221, 238, 255)');

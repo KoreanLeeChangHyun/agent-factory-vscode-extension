@@ -153,8 +153,8 @@ test("the dispatch asks the runtime before telling Main to pass --work-profile",
   assert.deepEqual(direct.probes, [["main-existing", "main-model"]]);
 });
 
-test("a runtime that owns the conductor guidance receives only the Human-selected settings", async () => {
-  // Each conductor-mode rule reaches Main once: from the runtime's orchestrate route instruction.
+test("a runtime that owns the owner guidance receives only the Human-selected settings", async () => {
+  // Each owner-mode rule reaches Main once: from the runtime's orchestrate route instruction.
   const { ChatSessionController } = await importTypeScript("src/modules/chat/session-controller.ts");
   const events = { onBound() {}, onRunningChanged() {}, onAssistantText() {}, onProgress() {}, onActivity() {}, onUsage() {}, onError() {} };
   const models = { work: { model: "gpt-5.6-sol" }, workLight: { model: "gpt-5.6-luna" } };
@@ -171,7 +171,7 @@ test("a runtime that owns the conductor guidance receives only the Human-selecte
     await controller.send("request", [], execution);
     return sent[0];
   };
-  const current = { workProfile: true, failureClass: true, restrictedWorkProfiles: true, roleDirectExceptions: true, taskAllocation: true, taskWorkspaces: true, workIsolation: true, conductorGuidance: true };
+  const current = { workProfile: true, failureClass: true, restrictedWorkProfiles: true, roleDirectExceptions: true, taskAllocation: true, taskWorkspaces: true, workIsolation: true, delegationGuidance: true };
   const orchestrate = { taskMode: "orchestrate", model: "main-model", agentModels: models, agentPermissions: { work: "workspace-write", verification: "workspace-write" } };
   const owned = await dispatch(current, orchestrate);
   assert.doesNotMatch(owned, /\[Orchestrator mode\]|Begin every brief|failureClass|Work profiles:/);
@@ -180,7 +180,7 @@ test("a runtime that owns the conductor guidance receives only the Human-selecte
   assert.match(owned, /\[Delegated agent permissions for this request\]/);
   assert.match(await dispatch(current, { ...orchestrate, workIsolation: true }), /\[Work isolation: task Work Units\]/);
   // An older runtime without the capability still receives the host's conductor-mode block.
-  const { conductorGuidance: _, ...older } = current;
+  const { delegationGuidance: _, ...older } = current;
   assert.match(await dispatch(older, orchestrate), /\[Orchestrator mode\][\s\S]*Begin every brief with a `Title:` line[\s\S]*Work profiles:/);
   // Human-selected workflows are not conductor mode and keep their own guidance and profile explanation.
   const workflow = await dispatch(current, { taskMode: "work", agentModels: models });

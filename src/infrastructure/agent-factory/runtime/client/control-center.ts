@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 /**
  * The control center's plugin calls (refactoring unit E10): docs Git (`exec.py docs-git`, K27), the documents check
- * (`experience.py docs-audit*`, K26), record roots (`catalog_documents.py`, K28), request stalls (`conductor_queue.py
+ * (`experience.py docs-audit*`, K26), record roots (`catalog_documents.py`, K28), request stalls (`chat_queue.py
  * requests`, K31) and Work Unit names and merge previews (`exec.py worktree branch|merge-preview`, K32). Each reads the
  * plugin's JSON answer; none decides anything itself.
  */
@@ -96,7 +96,7 @@ export function recordRoots(plugin: PluginRunner): Promise<readonly string[]> {
 }
 
 export async function requestStalls(plugin: PluginRunner): Promise<readonly string[]> {
-  const output = await plugin.bound("conductor_queue.py", ["requests"]);
+  const output = await plugin.bound("chat_queue.py", ["requests"]);
   const value = readRecord(JSON.parse(output.stdout || "{}"), "queue requests");
   if (output.exitCode !== 0 || value.kind !== "queue-requests" || !Array.isArray(value.requests)) throw new Error(output.stderr.trim() || "Invalid queue requests response");
   return value.requests.flatMap(item => {

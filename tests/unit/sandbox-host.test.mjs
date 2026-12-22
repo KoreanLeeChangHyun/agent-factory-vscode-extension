@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { bridgeCandidates, heartbeatAge, sandboxBridge, sandboxRoot, selectBridge } from "../../scripts/debug-bridge-location.mjs";
-import { hostEnvironment, injectWorkbenchOptions, sandboxProcesses, workbenchUrl } from "../../scripts/sandbox-host.mjs";
+import { hostEnvironment, injectWorkbenchOptions, newestWebServer, sandboxProcesses, workbenchUrl } from "../../scripts/sandbox-host.mjs";
 
 const env = { AGENT_FACTORY_HOME: "/runtime" };
 const home = "/home/someone";
@@ -50,6 +50,26 @@ test("the host environment cannot reach the Human's VS Code window or this AI ru
     AGENT_FACTORY_EXECUTION_POLICY: "bypass", ELECTRON_RUN_AS_NODE: "1", VSCODE_NLS_CONFIG: "{}"
   }, { AF_EXTENSION_SANDBOX: "/root" });
   assert.deepEqual(result, { HOME: home, LANG: "ko_KR.UTF-8", LC_ALL: "C.UTF-8", AGENT_FACTORY_HOME: "/runtime", PATH: `/usr/bin:${home}/.local/bin`, AF_EXTENSION_SANDBOX: "/root" });
+});
+
+test("a server without the web workbench is passed over, even when it is newer", () => {
+  const servers = mkdtempSync(join(tmpdir(), "af-sandbox-servers-"));
+  const server = (name, web, seconds) => {
+    const dir = join(servers, name), workbench = join(dir, "out", "vs", "code", "browser", "workbench");
+    for (const path of [join(dir, "bin"), ...(web ? [workbench] : [])]) mkdirSync(path, { recursive: true });
+    for (const file of [join(dir, "bin", "code-server"), join(dir, "node"), ...(web ? [join(workbench, "workbench.html")] : [])]) writeFileSync(file, "");
+    utimesSync(dir, seconds, seconds);
+    return dir;
+  };
+  try {
+    assert.equal(newestWebServer(join(servers, "missing")), undefined);
+    server("remote-only", false, 3000);
+    assert.equal(newestWebServer(servers), undefined);
+    server("older-web", true, 1000);
+    const newer = server("newer-web", true, 2000);
+    server("newest-web.partial-1", true, 4000);
+    assert.equal(newestWebServer(servers), newer);
+  } finally { rmSync(servers, { recursive: true, force: true }); }
 });
 
 test("the workbench page gets the development payload and the AI window's options", () => {

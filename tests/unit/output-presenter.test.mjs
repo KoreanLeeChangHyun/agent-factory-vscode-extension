@@ -8,7 +8,7 @@ const { ChatOutputPresenter } = await importTypeScript('src/modules/chat/output-
 const source = await readFile(new URL('../../static/js/chat/timeline/output-presenter.js', import.meta.url), 'utf8');
 const plain = value => JSON.parse(JSON.stringify(value));
 
-test('controller publishes tool observations to the output consumed by the conductor screen', async () => {
+test('controller publishes tool observations to the output consumed by the owner screen', async () => {
   const { ChatSessionController } = await importTypeScript('src/modules/chat/session-controller.ts');
   const snapshots = [], rows = [];
   let delivered = false;

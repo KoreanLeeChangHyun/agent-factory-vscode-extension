@@ -1,6 +1,6 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 /**
- * The composer's sending (migration unit E1, chat-queue): submit, the message editor's resend and an `@이름` mention of
+ * The composer's sending (migration unit E1, chat-queue): submit, the message editor's resend and an `@S003` mention of
  * another owner. Each sent message enters `state.pendingRequests`, which `chat/pending-queue.js` shows until the host
  * confirms, rejects or starts it.
  */
@@ -65,18 +65,16 @@ globalThis.AgentFactoryChat.composer = function (host) {
   }
 
   /**
-   * A message naming exactly one other owner with "@이름" (사용자님 2026-12-20, answer "3") goes to that owner: the plugin
+   * A message naming exactly one other owner by its number, "@S003" (사용자님 2026-12-22), goes to that owner: the plugin
    * records it in both owners' one-to-one conversation and queues it for that owner, whose chat answers it. This chat
-   * shows the sent mention when the host confirms it. Files go with attach and drag-and-drop only, and a mention carries
+   * shows the sent mention when the host confirms it; an unknown or closed number comes back with its reason. Files go with attach and drag-and-drop only, and a mention carries
    * none, so a draft with attachments is not sent as a mention.
    */
-  function sendMention(owner, text) {
+  function sendMention(number, text) {
     if (state.attachments.length) { inputFeedback.textContent = t("ownerMentions.attachments"); inputFeedback.hidden = false; prompt.focus(); return false; }
     const id = createId();
-    state.pendingMentions ??= {};
-    state.pendingMentions[id] = { to: owner.agentId, name: owner.name, text };
     inputFeedback.hidden = true;
-    vscode.postMessage({ type: "owner.mention", to: owner.agentId, text, messageId: id });
+    vscode.postMessage({ type: "owner.mention", to: number, text, messageId: id });
     state.draft = "";
     prompt.value = "";
     resizePrompt(); persist(); renderAll();

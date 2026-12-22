@@ -122,8 +122,8 @@ export class ChatViews {
       panelId: managed.state.panelId,
       title: managed.state.title,
       role: managed.state.role ?? "main",
-      // A chat recorded as the former conductor opens as read-only history: its records stay, it no longer sends.
-      readOnly: this.host.isFormerConductorChat(managed.state),
+      // An archived chat opens as read-only history: its records stay, it no longer sends.
+      readOnly: this.host.isArchivedChat(managed.state),
       verifiedWorkRunId: managed.state.verifiedWorkRunId,
       projectName: workspaceName(),
       runtimeAvailable: connection.available,

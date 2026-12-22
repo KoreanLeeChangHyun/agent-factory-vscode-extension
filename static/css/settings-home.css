@@ -1,5 +1,5 @@
 /* Fixed configuration frame: tabs change content, never the surrounding geometry. */
-body.settings-home { --maestro-separator: var(--af-border); height: 100dvh; overflow: hidden; }
+body.settings-home { --board-separator: var(--af-border); height: 100dvh; overflow: hidden; }
 .settings-home > .chat-shell, .settings-home > .bot-menu, .settings-home > .companion-dock { display: none !important; }
 .settings-home .control-home { display: block; height: 100%; min-height: 0; box-sizing: border-box; overflow: hidden; padding: 8px; }
 .settings-home .control-home-content { height: 100%; min-height: 0; max-width: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 6px; }
@@ -54,8 +54,8 @@ body.settings-home { --maestro-separator: var(--af-border); height: 100dvh; over
 .settings-home #global-agent-settings #agent-preset-create { flex: 0 0 auto; }
 .settings-home #global-agent-settings #agent-preset-create > summary { width: auto; padding-inline: 6px; gap: 4px; border: 1px solid var(--af-border); color: var(--af-foreground); font-size: 11px; white-space: nowrap; }
 .settings-home #global-agent-settings .agent-settings-columns,
-/* The name column fits "전문가 · 심화" with its icon now that no group heading names the experts (2026-11-09). */
-.settings-home #global-agent-settings .agent-model-row { grid-template-columns: 112px minmax(0, 1fr) minmax(0, 1fr) minmax(130px, .85fr) 36px; gap: 6px; padding-inline: 4px; }
+/* The name column fits the longest role with its icon in both languages ("Helper · Explore", 116px) on one line. */
+.settings-home #global-agent-settings .agent-model-row { grid-template-columns: 128px minmax(0, 1fr) minmax(0, 1fr) minmax(130px, .85fr) 36px; gap: 6px; padding-inline: 4px; }
 .settings-home .agent-fallback-model { min-width: 0; display: flex; flex-direction: column; justify-content: center; font-size: 12px; }
 .settings-home .agent-fallback-value { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings-home .agent-fallback-caption { display: none; }

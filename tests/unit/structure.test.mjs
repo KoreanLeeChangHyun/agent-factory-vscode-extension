@@ -421,11 +421,11 @@ test("Git changes render one bounded unified diff view with file statistics", fu
 });
 
 test("every chat feature module is loaded before chat.js and installed once", async function () {
-  // Maestro and Notes are control center modules (Notes moved there with its button); that template loads them.
+  // The helper board and Notes are control center modules (Notes moved there with its button); that template loads them.
   const controlCenter = await readFile(new URL("../../templates/control-center.html", import.meta.url), "utf8");
-  // The conductor center is split in four scripts (unit E8): projections, 작업 흐름, 작업자 보기 and the view itself.
-  const centerModules = ["conductor/center-model.js", "conductor/flow-view.js", "conductor/workers-view.js", "conductor/maestro.js"];
-  for (const name of centerModules) assert.ok(controlCenter.includes(`src="{{chatModuleBaseUri}}/chat/${name}"`), name + " is loaded by the control center");
+  // The owner center is split in four scripts (unit E8): projections, 작업 흐름, 작업자 보기 and the view itself.
+  const centerModules = ["board-model.js", "task-view.js", "helper-view.js", "board.js"];
+  for (const name of centerModules) assert.ok(controlCenter.includes(`src="{{chatModuleBaseUri}}/control/helpers/${name}"`), name + " is loaded by the control center");
   // Notes moved to control/notes/ (unit E10): its attachments part loads first and the screen script creates it.
   const notesScripts = ["control/notes/attachments.js", "control/notes/notes.js"].map(name => controlCenter.indexOf(`src="{{chatModuleBaseUri}}/${name}"`));
   assert.ok(notesScripts[0] > 0 && notesScripts[1] > notesScripts[0], "the notes scripts are loaded by the control center in order");
@@ -468,7 +468,7 @@ test("every chat feature module is loaded before chat.js and installed once", as
 test("every chat feature stylesheet is linked after chat.css", async function () {
   // A feature folder (chat/<feature>/, e.g. chat/timeline/) holds stylesheets of one feature.
   const sheets = (await readdir(new URL("../../static/css/chat/", import.meta.url), { recursive: true })).map(name => String(name).split("\\").join("/"))
-    .filter(name => name.endsWith(".css") && name !== "maestro.css");
+    .filter(name => name.endsWith(".css"));
   assert.ok(sheets.length > 0);
   const baseIndex = template.indexOf('href="{{styleUri}}"');
   for (const name of sheets) {
@@ -501,14 +501,14 @@ test("reasoning options match the installed runtime capability", function () {
 test("control center assets belong to the separate window and use the shared theme", async () => {
   const center = await readFile(new URL("../../templates/control-center.html", import.meta.url), "utf8");
   const script = await readFile(new URL("../../static/js/boot/control-center.js", import.meta.url), "utf8");
-  assert.ok(center.indexOf('/chat/conductor/maestro.js') < center.indexOf('/boot/control-center.js'));
-  for (const part of ["center-model.js", "flow-view.js", "workers-view.js"]) {
-    assert.ok(center.indexOf('/chat/conductor/' + part) < center.indexOf('/chat/conductor/maestro.js'), part + " loads before the view that uses it");
+  assert.ok(center.indexOf('/control/helpers/board.js') < center.indexOf('/boot/control-center.js'));
+  for (const part of ["board-model.js", "task-view.js", "helper-view.js"]) {
+    assert.ok(center.indexOf('/control/helpers/' + part) < center.indexOf('/control/helpers/board.js'), part + " loads before the view that uses it");
   }
-  assert.match(center, /href="\{\{chatStyleBaseUri\}\}\/chat\/maestro.css"/);
+  assert.match(center, /href="\{\{chatStyleBaseUri\}\}\/control\/helper-board.css"/);
   assert.match(center, /href="\{\{styleUri\}\}"/);
-  assert.match(script, /AgentFactoryChat.maestro\(/);
-  assert.doesNotMatch(template, /maestro.css|maestro.js|id="maestro-center"/);
+  assert.match(script, /AgentFactoryChat.helperBoard\(/);
+  assert.doesNotMatch(template, /helper-board\.css|helpers\/board\.js|id="board-center"/);
 });
 
 

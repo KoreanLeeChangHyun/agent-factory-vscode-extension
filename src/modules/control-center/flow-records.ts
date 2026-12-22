@@ -1,10 +1,11 @@
 /**
  * The owner window's flow records on the host (refactoring unit 30 lane 5, moved from the control center window): the
  * chats' routing and output observations kept in VS Code storage, the tracked requests the owner window and the chats
- * show, an old conductor chat's role kept for its read-only history, and settling cached runs and
+ * show, an archived chat's role kept for its read-only history, and settling cached runs and
  * messages from the plugin's run records. The window hands this part its flow screen, storage, task records and run
  * reads (`FlowRecordsPort`); nothing here starts or resumes a run.
  */
+import { ARCHIVED_CHAT_TITLE, readSessionRole, storedFlow } from "../../common/stored-names";
 import { localize } from "../../common/localization";
 import type { ProjectTaskEntry, TeamRoomSummary } from "../../protocol/messages";
 import type { RequestTrackingMessage } from "../../protocol/features/control-center";
@@ -15,22 +16,20 @@ import { runStartedAt, trackRequests, type TrackedRequest } from "./request-ledg
 const FLOWS_KEY = "agentFactory.controlCenter.messageFlows";
 /** Where the owner window keeps its flow records (VS Code global state), for readers outside the window. */
 export const MESSAGE_FLOWS_KEY = FLOWS_KEY;
-/** The fixed name the one conductor chat of a project had (Human 2026-10-20, message 03274d73). */
-const FORMER_CONDUCTOR_TITLE = "지휘자";
 
 /**
- * Whether a chat was its project's conductor chat (사용자님 2026-12-20, message 435c57af: the conductor is gone and its
- * records stay readable): its flow record's role says so, and a chat without one is known by the conductor's fixed name.
+ * Whether a chat is an earlier version's read-only record (사용자님 2026-12-20, message 435c57af: such records stay
+ * readable): its flow record's role says so, and a chat without one is known by its fixed name.
  */
-export function formerConductorChat(flows: readonly Pick<ConversationFlow, "chatId" | "sessionRole">[], chatId: string, title: string | undefined): boolean {
-  const recorded = flows.find(flow => flow.chatId === chatId)?.sessionRole;
-  return recorded ? recorded === "conductor" : title?.trim() === FORMER_CONDUCTOR_TITLE;
+export function archivedChat(flows: readonly { readonly chatId: string; readonly sessionRole?: unknown }[], chatId: string, title: string | undefined): boolean {
+  const recorded = readSessionRole(flows.find(flow => flow.chatId === chatId)?.sessionRole);
+  return recorded ? recorded === "archived" : title?.trim() === ARCHIVED_CHAT_TITLE;
 }
-/** A failed message-reference scan reads every run request of a conductor, so it is retried slowly. */
+/** A failed message-reference scan reads every run request of an owner, so it is retried slowly. */
 const MESSAGE_RECHECK_MS = 5 * 60_000;
 /** Task records older than this are read again when a chat asks for its tracked requests. */
 const REQUEST_ENTRIES_MAX_AGE_MS = 10_000;
-/** How often the conductor screen asks again about a shown run that has not ended yet. */
+/** How often the owner window asks again about a shown run that has not ended yet. */
 const FLOW_RECHECK_MS = 15_000;
 /** How long after a query's work ended its report is looked for at the fast cadence. */
 const REPORT_FRESH_MS = 10 * 60_000;
@@ -64,8 +63,8 @@ export interface FlowRuns {
   runExecution?(root: string, agentId: string, runId: string): Promise<{ readonly model?: string; readonly reasoningEffort?: string } | undefined>;
   runContext?(root: string, agentId: string, runId: string): Promise<{ readonly usedTokens: number; readonly contextWindowTokens: number } | undefined>;
   compactedContext?(root: string, agentId: string): Promise<{ readonly usedTokens: number; readonly contextWindowTokens?: number; readonly compactedAt: string } | undefined>;
-  messageRuns?(root: string, conductorId: string, messageIds: readonly string[]): Promise<Readonly<Record<string, { readonly agentId: string; readonly runId: string }>>>;
-  reportRuns?(root: string, conductorId: string, parentRunIds: readonly string[]): Promise<Readonly<Record<string, { readonly agentId: string; readonly runId: string }>>>;
+  messageRuns?(root: string, ownerId: string, messageIds: readonly string[]): Promise<Readonly<Record<string, { readonly agentId: string; readonly runId: string }>>>;
+  reportRuns?(root: string, ownerId: string, parentRunIds: readonly string[]): Promise<Readonly<Record<string, { readonly agentId: string; readonly runId: string }>>>;
 }
 
 export interface FlowRecordsPort {
@@ -172,7 +171,7 @@ export class FlowRecordsHost {
         if (!draft.setSessionLabel(message.chatId, message.agentId, message.label)) throw new Error(localize("work.sessionLabel.unavailable"));
         const sessionLabels = draft.snapshot().find(chat => chat.chatId === message.chatId)!.sessionLabels;
         const snapshots = Object.fromEntries([...this.flows].map(([project, flow]) => [project, flow.snapshot().map(chat =>
-          project === root && chat.chatId === message.chatId ? { ...chat, sessionLabels } : chat)]));
+          storedFlow(project === root && chat.chatId === message.chatId ? { ...chat, sessionLabels } : chat))]));
         await storage.update(FLOWS_KEY, { ...storage.get<Record<string, readonly ConversationFlow[]>>(FLOWS_KEY), ...snapshots });
         store.setSessionLabel(message.chatId, message.agentId, message.label);
       });
@@ -230,7 +229,7 @@ export class FlowRecordsHost {
     return await this.requestBridge?.reveal(root, message) ?? false;
   }
 
-  /** One computation for the conductor screen and the chats, so both show the same state for the same request. */
+  /** One computation for the owner window and the chats, so both show the same state for the same request. */
   public trackedRequests(root: string): readonly TrackedRequest[] {
     return trackRequests({ flows: this.flowStore(root).snapshot(), entries: this.requestEntries.get(root)?.entries ?? [], stalls: this.requestStalls.get(root) });
   }
@@ -289,7 +288,7 @@ export class FlowRecordsHost {
     if (!store) return Promise.resolve();
     const writing = this.flowWrite.then(async () => {
       const saved = store.get<Record<string, readonly ConversationFlow[]>>(FLOWS_KEY) ?? {};
-      await store.update(FLOWS_KEY, { ...saved, ...Object.fromEntries([...this.flows].map(([root, flow]) => [root, flow.snapshot()])) });
+      await store.update(FLOWS_KEY, { ...saved, ...Object.fromEntries([...this.flows].map(([root, flow]) => [root, flow.snapshot().map(storedFlow)])) });
     });
     this.flowWrite = writing.catch(error => { console.error("Unable to save message flow observations", error); });
     return propagateFailure ? writing : this.flowWrite;
@@ -309,14 +308,14 @@ export class FlowRecordsHost {
       // A cached message without an observed run: its runtime request carries the message reference when it started.
       const find = runs.messageRuns;
       const unlinked = store.unlinked().filter(item => force || (this.flowChecked.get(JSON.stringify([root, "message", item.messageId])) ?? 0) <= Date.now());
-      const conductors = new Map<string, typeof unlinked[number][]>();
+      const owners = new Map<string, typeof unlinked[number][]>();
       for (const item of unlinked) {
-        // Every session of one conductor (main-…, main-…-c2) records under the conductor's own identity.
-        const conductor = item.agentId?.replace(/-c\d+$/, "");
-        if (conductor) conductors.set(conductor, [...conductors.get(conductor) ?? [], item]);
+        // Every session of one chat (main-…, main-…-c2) records under its first session's identity.
+        const owner = item.agentId?.replace(/-c\d+$/, "");
+        if (owner) owners.set(owner, [...owners.get(owner) ?? [], item]);
       }
-      for (const [conductor, items] of find ? conductors : []) {
-        const found = await find!(root, conductor, items.map(item => item.messageId)).catch(() => undefined);
+      for (const [owner, items] of find ? owners : []) {
+        const found = await find!(root, owner, items.map(item => item.messageId)).catch(() => undefined);
         for (const item of items) {
           const key = JSON.stringify([root, "message", item.messageId]);
           // A failed read is not absence: the message stays unconfirmed and is asked again later.
@@ -370,12 +369,12 @@ export class FlowRecordsHost {
     // 2026-10-29: an earlier stop report became the latest run, so the later completion report was never linked).
     const parents = new Map<string, { chatId: string; id: string; own: Own[] }[]>();
     for (const item of awaiting) {
-      const own = item.runs.filter(run => run.kind === "conductor" || run.kind === "report").map(run => ({ agentId: run.agentId, runId: run.runId }));
-      const conductor = own.at(-1)?.agentId.replace(/-c\d+$/, "");
-      if (conductor) parents.set(conductor, [...parents.get(conductor) ?? [], { chatId: item.chatId, id: item.id, own }]);
+      const own = item.runs.filter(run => run.kind === "owner" || run.kind === "report").map(run => ({ agentId: run.agentId, runId: run.runId }));
+      const owner = own.at(-1)?.agentId.replace(/-c\d+$/, "");
+      if (owner) parents.set(owner, [...parents.get(owner) ?? [], { chatId: item.chatId, id: item.id, own }]);
     }
-    for (const [conductor, items] of parents) {
-      const found = await reports!(root, conductor, [...new Set(items.flatMap(item => item.own.map(run => run.runId)))]).catch(() => undefined);
+    for (const [owner, items] of parents) {
+      const found = await reports!(root, owner, [...new Set(items.flatMap(item => item.own.map(run => run.runId)))]).catch(() => undefined);
       for (const item of items) {
         // A report follows its work within seconds; asking every 5 minutes left a freshly ended query at "보고 대기"
         // after its report had arrived (observed 2026-10-29). Older waits keep the slow cadence.

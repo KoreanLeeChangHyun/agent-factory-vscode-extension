@@ -478,6 +478,9 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
   function releaseWorkflowDecisions() {
     if (!workflowDecisionsPending.size) return;
     workflowDecisionsPending.clear();
+    // The shown cards were locked in place by the click; their render key is computed again from here.
+    cardKeyCache = undefined;
+    for (const action of document.querySelectorAll(".task-flow-decision-action")) action.disabled = false;
   }
   function acceptedTaskAgent(agent) {
     return Boolean(agent.runId) && globalThis.AgentFactoryRunStatus.taskAccepted.includes(agent.status);

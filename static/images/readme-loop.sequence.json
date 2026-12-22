@@ -20,20 +20,20 @@
       "icon": "person"
     },
     {
-      "id": "conductor",
+      "id": "owner",
       "type": "backend",
-      "label": "Conductor"
+      "label": "Owner"
     },
     {
       "id": "expert",
       "type": "backend",
-      "label": "Expert",
+      "label": "Helper · Build",
       "sublabel": "Work"
     },
     {
       "id": "verifier",
       "type": "security",
-      "label": "Verifier",
+      "label": "Helper · Verify",
       "sublabel": "Verification"
     }
   ],
@@ -62,13 +62,13 @@
   "messages": [
     {
       "from": "you",
-      "to": "conductor",
+      "to": "owner",
       "y": 190,
       "label": "request",
       "variant": "emphasis"
     },
     {
-      "from": "conductor",
+      "from": "owner",
       "to": "you",
       "y": 230,
       "label": "contract v1: tasks · Done · order",
@@ -76,25 +76,25 @@
     },
     {
       "from": "you",
-      "to": "conductor",
+      "to": "owner",
       "y": 270,
       "label": "run it"
     },
     {
-      "from": "conductor",
+      "from": "owner",
       "to": "expert",
       "y": 345,
       "label": "work request"
     },
     {
       "from": "expert",
-      "to": "conductor",
+      "to": "owner",
       "y": 390,
       "label": "work report · own checks",
       "variant": "return"
     },
     {
-      "from": "conductor",
+      "from": "owner",
       "to": "verifier",
       "y": 465,
       "label": "verify against Done"
@@ -113,13 +113,13 @@
     },
     {
       "from": "verifier",
-      "to": "conductor",
+      "to": "owner",
       "y": 600,
       "label": "pass",
       "variant": "return"
     },
     {
-      "from": "conductor",
+      "from": "owner",
       "to": "you",
       "y": 690,
       "label": "report · contract record",

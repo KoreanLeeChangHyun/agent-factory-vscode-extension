@@ -41,8 +41,8 @@
   "static/js/archify-*": 3
  },
  "crowdedDirs": {
-  "static/css": 15,
-  "static/js": 27,
+  "static/css": 14,
+  "static/js": 25,
   "static/js/chat": 20
  },
  "runtimeRecords": {},

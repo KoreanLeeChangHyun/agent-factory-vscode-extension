@@ -48,7 +48,7 @@ async function checkLocalization(page) {
   assert.equal(await page.locator('[data-id="localized-test"] .act-meta').innerText(), '종료 코드 2 · 1줄 출력');
   assert.equal(await page.locator('[data-id="localized-test"] .act-verb').textContent(), '테스트 실패');
   await page.locator('#model-button').click();
-  // A conductor chat's menu holds the Conductor row only; owners keep their own models (Human 2026-11-30).
+  // An owner chat's menu holds the owner row only; owners keep their own models (Human 2026-11-30).
   const model = page.locator('#model-menu button[data-role="direct"][data-field="model"]');
   assert.equal(await model.textContent(), 'model-Default', 'A model ID is not translated as the default placeholder');
   await model.click();

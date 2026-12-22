@@ -1,5 +1,5 @@
 import type { DocsAuditAction, DocsAuditRecord, DocsAuditSchedule, DocsAuditView } from "../../common/types/docs-audit";
-import { forgetProjectEntries, type OldKeyStore } from "../../common/old-keys";
+import { forgetProjectEntries, type OldKeyStore } from "../../common/stored-names";
 
 /** The plugin calls the documents check needs, from the project's runtime client. */
 export interface DocsAuditClient {

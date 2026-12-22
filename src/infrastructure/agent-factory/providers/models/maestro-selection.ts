@@ -13,8 +13,8 @@
  * - Routing practice: a frontier model for agentic work, a small fast model for classification and
  *   short synthesis; using a large model to route defeats the purpose.
  * Roles: per-message Router/Editor take the cheapest fast tier; Explorer reads at low cost; Worker and
- * Scribe take the best price-performance tier; Conductor and Expert take frontier agentic quality, the
- * Conductor at medium effort because it runs every turn; the Verifier prefers a model vendor other than the
+ * Scribe take the best price-performance tier; Owner and Expert take frontier agentic quality, the
+ * Owner at medium effort because it runs every turn; the Verifier prefers a model vendor other than the
  * Expert's (not merely another CLI) for an independent review. The Resolver is the last resort when the Expert could not solve the task
  * and the Human is unhappy, so it takes the strongest model: Claude Fable 5.1, else GPT-6 Astra, both at high
  * effort (Human decision 2026-10-17, messages e8297d55 and d9bc2a30); without either, the strongest model available.
@@ -43,7 +43,7 @@ const c = (model: string, reasoningEffort?: AgentModelSetting["reasoningEffort"]
  */
 const ag = (model: string): Candidate => c(`antigravity/${model}`, /-(low|medium|high)$/.exec(model)?.[1] as AgentModelSetting["reasoningEffort"]);
 export const MAESTRO_CANDIDATES: Readonly<Record<MaestroRole, readonly Candidate[]>> = {
-  // Human request 2026-10-19 (31b022ca): the Conductor starts on Codex GPT-6 Astra, still at medium effort.
+  // Human request 2026-10-19 (31b022ca): the Owner starts on Codex GPT-6 Astra, still at medium effort.
   main: [c("gpt-6-astra", "medium"), c("claude-opus-5-5", "medium"), c("gpt-6.1-sol", "high"), c("claude-sonnet-5-5", "high"), ag("claude-opus-5-5-medium"),
     c("gemini-4-argon", "high"), ag("claude-sonnet-5-5-high"), c("gemini-3.8-flash", "high")],
   // Router and Editor run in the extension's semantic transport, which supports Codex and Claude only. With

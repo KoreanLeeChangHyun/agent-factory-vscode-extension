@@ -39,7 +39,7 @@
     }
     function providerButtons(group, key, choices, change, section) {
       const focused = group.contains(document.activeElement) ? document.activeElement.dataset.providerChoice : undefined;
-      group.replaceChildren(); group.className = "maestro-scope-switch dashboard-provider-switch";
+      group.replaceChildren(); group.className = "board-scope-switch dashboard-provider-switch";
       group.setAttribute("role", "group"); group.setAttribute("aria-label", t("dashboard.filter.provider"));
       group.dataset.providerFilter = section;
       const selected = filters[key] === null ? choices : filters[key], all = choices.every(value => selected.includes(value));
@@ -63,10 +63,10 @@
       if (focused !== undefined) [...group.children].find(button => button.dataset.providerChoice === focused)?.focus({ preventScroll: true });
     }
     const save = () => persist({ ...filters });
-    const toolbar = node("div", undefined, "logs-toolbar dashboard-toolbar"), refresh = node("button", undefined, "maestro-icon-button dashboard-refresh");
+    const toolbar = node("div", undefined, "logs-toolbar dashboard-toolbar"), refresh = node("button", undefined, "board-icon-button dashboard-refresh");
     const refreshIcon = svgNode("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", focusable: "false" });
     refreshIcon.append(svgNode("path", { d: "M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3" })); refresh.append(refreshIcon);
-    refresh.setAttribute("aria-label", t("maestro.refresh")); refresh.title = t("maestro.refresh");
+    refresh.setAttribute("aria-label", t("helperBoard.refresh")); refresh.title = t("helperBoard.refresh");
     refresh.type = "button"; refresh.setAttribute("aria-busy", "false");
     refresh.addEventListener("click", () => { if (activeTab === "logs") { refreshLogs?.(); return; } if (manualRefresh) return; manualRefresh = true; request(true, ["resources", "questions"].includes(activeTab)); requestAccounts(true); updateRefresh(); });
     const tabs = node("div", undefined, "dashboard-tabs"); tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", t("dashboard.tab"));
@@ -86,7 +86,7 @@
       panels[key] = panel;
     }
     toolbar.append(tabs, refresh);
-    const display = node("div", undefined, "maestro-scope-switch dashboard-quota-switch");
+    const display = node("div", undefined, "board-scope-switch dashboard-quota-switch");
     display.setAttribute("role", "group"); display.setAttribute("aria-label", t("dashboard.quota.display"));
     for (const mode of ["used", "remaining"]) {
       const button = node("button", t("dashboard.quota." + mode)); button.type = "button";
@@ -104,7 +104,7 @@
       const busy = manualRefresh && (pending || accountPending);
       if (!busy) manualRefresh = false;
       refresh.disabled = busy; refresh.setAttribute("aria-busy", String(busy));
-      refresh.setAttribute("aria-label", t(busy ? "dashboard.refreshing" : "maestro.refresh"));
+      refresh.setAttribute("aria-label", t(busy ? "dashboard.refreshing" : "helperBoard.refresh"));
     }
     const form = node("div", undefined, "dashboard-filters"), controls = {};
     for (const key of ["period", "from", "to", "provider", "model", "unit"]) {
@@ -160,7 +160,7 @@
     }
     expandProject(filters.projectExpanded !== false);
     const todaySummary = node("section", undefined, "dashboard-today");
-    const historyPanel = node("section", undefined, "dashboard-provider-history"), scopeSwitch = node("div", undefined, "maestro-scope-switch dashboard-token-scope");
+    const historyPanel = node("section", undefined, "dashboard-provider-history"), scopeSwitch = node("div", undefined, "board-scope-switch dashboard-token-scope");
     scopeSwitch.setAttribute("role", "group"); scopeSwitch.setAttribute("aria-label", t("dashboard.tokenScope"));
     for (const key of ["project", "providers"]) {
       const button = node("button", t("dashboard.scope." + key)); button.type = "button"; button.dataset.tokenScope = key;

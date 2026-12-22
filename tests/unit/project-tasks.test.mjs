@@ -560,7 +560,7 @@ test("provider handoff runs loop.py handoff as the Human for an unfinished loop;
     "--authorization-reference", "control-center:worker-a:loop-a:handoff:1", "--decision-evidence", "Human selected Provider handoff in the control center",
     "--to-agent", toAgent, "--to-model", "claude-opus-5-5", "--reason", "limit\nreached"]);
   assert.deepEqual(result, { id: "handoff-1", toAgentId: toAgent, toModel: "claude-opus-5-5" });
-  // A quota stop moves the task on the conductor's own authority (Human decision 2026-10-18, message 73404444).
+  // A quota stop moves the task on the owner's own authority (Human decision 2026-10-18, message 73404444).
   await client.handoffWorker("worker-a", "loop-a", "gpt-6.1-sol", "claude usage limit ran out", "decision-73404444", "quota");
   const quota = (await calls()).at(-1).argv;
   assert.deepEqual(quota.slice(quota.indexOf("--actor"), quota.indexOf("--actor") + 4), ["--actor", "main", "--trigger", "quota"]);

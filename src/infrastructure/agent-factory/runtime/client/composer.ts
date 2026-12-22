@@ -55,7 +55,7 @@ async function readCapabilities(client: ClientCore, agentId?: string, model?: st
       taskAllocation: record.taskAllocation === true,
       modelRecommendation: record.modelRecommendation === true,
       providerHandoff: record.providerHandoff === true,
-      conductorGuidance: record.conductorGuidance === true,
+      delegationGuidance: record.delegationGuidance === true,
       roleModelCandidates: record.roleModelCandidates === true,
       ...(record.intentUnderstanding === true ? { intentUnderstanding: true } : {}),
       // Missing image metadata means an older runtime contract; an explicit

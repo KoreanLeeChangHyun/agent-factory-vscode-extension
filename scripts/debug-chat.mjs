@@ -3,19 +3,19 @@
 // The sandbox Extension Development Host must run a build that contains the bridge.
 //
 //   node scripts/debug-chat.mjs status
-//   node scripts/debug-chat.mjs send [--chat 지휘자] [--gap-ms 300] [--wait-sec 1800] [--no-follow] "message" ["message" ...]
-//     (waits until work the conductor delegated during the test has finished and been reported; --no-follow stops at
-//      the conductor's own answers)
-//   node scripts/debug-chat.mjs snapshot [--chat 지휘자]
-//   node scripts/debug-chat.mjs clear [--chat 지휘자]
+//   node scripts/debug-chat.mjs send [--chat 담당자] [--gap-ms 300] [--wait-sec 1800] [--no-follow] "message" ["message" ...]
+//     (waits until work the owner delegated during the test has finished and been reported; --no-follow stops at
+//      the owner's own answers)
+//   node scripts/debug-chat.mjs snapshot [--chat 담당자]
+//   node scripts/debug-chat.mjs clear [--chat 담당자]
 //   node scripts/debug-chat.mjs reset-sandbox-view --authorization-reference message:<id>
 //     (development sandbox only; refuses while any runtime Main session remains)
-//   node scripts/debug-chat.mjs close [--chat 지휘자]   (closes the chat's tab; the next snapshot/capture reopens it)
+//   node scripts/debug-chat.mjs close [--chat 담당자]   (closes the chat's tab; the next snapshot/capture reopens it)
 //   node scripts/debug-chat.mjs result <id>
 //   node scripts/debug-chat.mjs reload            (reloads the development window and restores its tabs with the new build)
 //   node scripts/debug-chat.mjs quota [claude] [codex] [antigravity]   (marks providers as used up for the automatic
 //     provider switch until cleared by `quota` without providers or a host restart; no real quota is spent)
-//   node scripts/debug-chat.mjs capture [--chat 지휘자] [--view performers|dashboard|flow|chat|logs|docs] [--click "#model-button" ...] [--keep]
+//   node scripts/debug-chat.mjs capture [--chat 담당자] [--view performers|dashboard|flow|chat|logs|docs] [--click "#model-button" ...] [--keep]
 //                                       [--element ".composer"] [--out shot.png]
 //   capture --keep --select "select" "value" --fill "input" "text" [--click "button"]
 //     (operate live form controls before clicks; keep also leaves the control-center screen open)
@@ -73,7 +73,7 @@ const read = path => JSON.parse(readFileSync(path, "utf8"));
  * User rows of the captured chat that still show recorded runtime guidance as if the Human wrote it (2026-10-18: an
  * internal session's restored turn showed every guidance block). Exit code 3 marks such a capture.
  */
-const GUIDANCE = /(^|\n)\[(Orchestrator mode|End [^\]\n]+|Concurrent conductor session[^\]\n]*|Managed submission preparation[^\]\n]*|Delegated agent [^\]\n]+|Main conversation routing observation|Background workflow status[^\]\n]*|Agent Factory administrator command handoff)\]\n/;
+const GUIDANCE = /(^|\n)\[(Orchestrator mode|End [^\]\n]+|Concurrent (?:conductor|owner) session[^\]\n]*|Managed submission preparation[^\]\n]*|Delegated agent [^\]\n]+|Main conversation routing observation|Background workflow status[^\]\n]*|Agent Factory administrator command handoff)\]\n/;
 function guidanceLeaks(result) {
   return (result.snapshot?.timeline ?? []).filter(item => item.type === "user" && typeof item.text === "string" && GUIDANCE.test(item.text));
 }

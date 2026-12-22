@@ -10,7 +10,7 @@ test('carry only conversation content from raw, wrapped and JSON messages', () =
   assert.equal(workUnitContextText('These are the current Agent Factory fixed instructions.\nrole only'), '');
   assert.equal(workUnitContextText('Keep `code` and requirements.'), 'Keep `code` and requirements.');
 });
-// Branch names are the plugin's since unit P15 (K32): plugin tests/runtime/test_conductor_work_units.py holds the cases
+// Branch names are the plugin's since unit P15 (K32): plugin tests/runtime/test_owners_work_units.py holds the cases
 // (" My task " -> My-task, "로그인 수정 / API" -> 로그인-수정-API, "feature..@{x}.lock" -> feature-x-lock, "***" -> work).
 test('the extension no longer names Work Unit branches', async () => {
   assert.equal((await importTypeScript('src/modules/work-units/index.ts')).workUnitBranch, undefined);

@@ -7,6 +7,7 @@
 import type * as vscode from "vscode";
 import type { ExecutionMode, AgentRuntimeClient } from "../../../agent-factory/runtime/client/agent-client";
 import type { HostMessage, VariablesSection } from "../../../../protocol/messages";
+import type { OwnerSession } from "../../../../modules/chat";
 import type { ChatPanelState, ComposerPreferences, SidebarAgent, ChatPanelsHost } from "../../../../modules/chat-panels/index";
 import type { ChatQueueHost } from "../../../../modules/chat-queue/index";
 import type { ComposerSettings } from "../../../../modules/composer-settings/index";
@@ -105,8 +106,10 @@ export interface PanelHost {
   historyRevision(state: ChatPanelState): number;
   invalidateProjectHistory(state: ChatPanelState): void;
   notifyAgents(): void;
-  /** An old conductor chat (its flow record's role, else its fixed name): it opens as read-only history. */
-  isFormerConductorChat(state: ChatPanelState): boolean;
+  /** An archived chat (its flow record's role, else its fixed name): it opens as read-only history. */
+  isArchivedChat(state: ChatPanelState): boolean;
+  /** The project's owner sessions by their numbers (S001, …), as the owner window numbers them. */
+  ownerSessions(root: string | undefined): readonly OwnerSession[];
   openSidebarAgent(state: ChatPanelState, background?: boolean): Promise<void>;
   openControlCenter(state?: ChatPanelState, selection?: { workflowId: string; taskId: string }): Promise<void>;
   openSecretManager(section?: VariablesSection): Promise<void>;

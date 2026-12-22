@@ -350,6 +350,25 @@ test("orchestrator requests restore captured guidance, including isolation and s
 });
 
 
+test("every Work isolation block the chat sends is separated from the Human's restored question", async () => {
+  // Observed 2026-12-21: the owner chat's helper worktree block was missing from history, so it and the model and
+  // permission blocks before it showed as the question.
+  const producer = await build({ entryPoints: [new URL("../../src/modules/chat/delegation-guidance.ts", import.meta.url).pathname],
+    bundle: true, write: false, platform: "node", format: "esm" });
+  const guidance = await import(`data:text/javascript;base64,${Buffer.from(producer.outputFiles[0].text).toString("base64")}`);
+  const blocks = Object.entries(guidance).filter(([, value]) => typeof value === "string" && value.includes("[End Work isolation]"));
+  assert.deepEqual(blocks.map(([name]) => name).sort(), ["ownerWorkspaceGuidance", "taskWorkspaceGuidance", "workIsolationUnavailableGuidance"]);
+  for (const [name, isolation] of blocks) for (const after of ["", runtimeStatus + preparation]) {
+    const captured = model + permissions + isolation + after;
+    const restored = historyPresentation("원문" + captured, "direct", false);
+    assert.equal(restored.text, "원문", name);
+    assert.equal(restored.submission.guidance, captured, name);
+    const quoted = "원문" + isolation + "\n이 안내문은 무엇인가요?";
+    assert.equal(historyPresentation(quoted, "direct", false).text, quoted, name);
+  }
+});
+
+
 test("Maestro captured envelope is separated without hiding Human headings, fenced quotes or request bytes", async () => {
   const business = await build({ entryPoints: [new URL("../../src/common/types/business-mode.ts", import.meta.url).pathname], bundle: true, write: false, platform: "node", format: "esm" });
   const { withBusinessMode } = await import(`data:text/javascript;base64,${Buffer.from(business.outputFiles[0].text).toString("base64")}`);

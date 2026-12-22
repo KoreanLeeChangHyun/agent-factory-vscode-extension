@@ -205,32 +205,32 @@ test('a task card reads the loop the task is on, else its run, else its recorded
   };
   state.workflows = [{ loopId: 'loop-one', workAgentId: 'worker', status: 'active', workflow: { id: 'flow', index: 0, tasks: [{ id: 'task-one', workRunId: 'run-one', workStatus: 'running' }] } }];
   state.childAgents = [{ agentId: 'worker', runId: 'run-one', role: 'work', status: 'running' }];
-  assert.deepEqual(read(loop('active')), ['working', 'conductorFlow.status.running']);
+  assert.deepEqual(read(loop('active')), ['working', 'ownerFlow.status.running']);
   state.childAgents[0].status = 'starting';
   assert.deepEqual(read(loop('active')), ['starting', 'helper.starting'], 'a loop at work names its current run, starting until it runs');
-  assert.deepEqual(read(loop('needs-human-decision')), ['question', 'conductorFlow.phase.input']);
+  assert.deepEqual(read(loop('needs-human-decision')), ['question', 'ownerFlow.phase.input']);
   assert.deepEqual(read(loop('needs-human-decision', { judgement: { active: false, ended: true, decisionOpen: false } })), ['stopped', 'runState.released'],
     'the plugin judgement wins: an ended loop leaves its question unanswerable');
-  assert.deepEqual(read(loop('runtime-error')), ['failed', 'conductorFlow.status.failed']);
-  assert.deepEqual(read(loop('completed')), ['done', 'conductorFlow.status.completed']);
+  assert.deepEqual(read(loop('runtime-error')), ['failed', 'ownerFlow.status.failed']);
+  assert.deepEqual(read(loop('completed')), ['done', 'ownerFlow.status.completed']);
   // A task the loop is not on reads its own stage; one left behind by an ended loop no longer waits.
   const later = { id: 'task-two', title: 'Later', sessionRole: 'work', status: 'pending' };
-  assert.deepEqual(read(loop('active', { tasks: [work, later] }), [later]), ['waiting', 'conductorFlow.status.waiting']);
-  assert.deepEqual(read(loop('cancelled', { tasks: [work, later] }), [later]), ['stopped', 'conductorFlow.status.cancelled']);
+  assert.deepEqual(read(loop('active', { tasks: [work, later] }), [later]), ['waiting', 'ownerFlow.status.waiting']);
+  assert.deepEqual(read(loop('cancelled', { tasks: [work, later] }), [later]), ['stopped', 'ownerFlow.status.cancelled']);
   // A dispatched run reads its own state and judgement; another run cannot supply it.
   const run = { id: 'run-task', title: 'Run', agentId: 'worker', runId: 'run-one', status: 'pending' };
   state.childAgents = [{ agentId: 'worker', runId: 'run-one', role: 'work', status: 'failed' }];
-  assert.deepEqual(read({ id: 'direct', tasks: [run] }), ['failed', 'conductorFlow.status.failed']);
+  assert.deepEqual(read({ id: 'direct', tasks: [run] }), ['failed', 'ownerFlow.status.failed']);
   state.childAgents = [{ agentId: 'worker', runId: 'run-one', role: 'work', status: 'needs-human-decision', judgement: { active: false, ended: false, decisionOpen: true } }];
-  assert.deepEqual(read({ id: 'direct', tasks: [run] }), ['question', 'conductorFlow.phase.input']);
+  assert.deepEqual(read({ id: 'direct', tasks: [run] }), ['question', 'ownerFlow.phase.input']);
   state.childAgents = [{ agentId: 'worker', runId: 'other-run', role: 'work', status: 'running' }];
-  assert.deepEqual(read({ id: 'direct', tasks: [run] }), ['waiting', 'conductorFlow.status.waiting']);
+  assert.deepEqual(read({ id: 'direct', tasks: [run] }), ['waiting', 'ownerFlow.status.waiting']);
   // An announced task with no run reads what Main recorded.
-  assert.deepEqual(read({ id: 'plan', tasks: [{ id: 'a', title: 'A', status: 'completed' }] }), ['done', 'conductorFlow.status.completed']);
+  assert.deepEqual(read({ id: 'plan', tasks: [{ id: 'a', title: 'A', status: 'completed' }] }), ['done', 'ownerFlow.status.completed']);
   // Work completed: the task shows its Verification stage.
   const verify = { id: 'task-one.verify', taskId: 'task-one', title: 'Task', sessionRole: 'verification', sessionAgentId: 'verifier', sessionRunId: 'verify-one', status: 'verifying' };
   state.childAgents = [{ agentId: 'verifier', runId: 'verify-one', role: 'verification', status: 'running' }];
   const staged = { id: 'direct', tasks: [{ ...work, id: 'task-one.work', taskId: 'task-one', status: 'completed' }, verify] };
   assert.equal(context.taskState(staged, staged.tasks).selected, verify);
-  assert.deepEqual(read(staged), ['working', 'conductorFlow.status.running']);
+  assert.deepEqual(read(staged), ['working', 'ownerFlow.status.running']);
 });

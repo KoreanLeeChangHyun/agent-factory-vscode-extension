@@ -42,8 +42,9 @@ export type OwnersClientMessage =
   /** The composer's `@` menu asks for the project's other owner chats (사용자님 2026-12-20, answer "3"). */
   | { readonly type: "owners.list.request" }
   /**
-   * The Human mentions another owner with `@이름` (사용자님 2026-12-20, answer "3"): the plugin records it in both owners'
-   * one-to-one conversation and queues it for that owner (`messages.py mention`).
+   * The Human mentions another owner by its number, `@S003` (사용자님 2026-12-22): `to` is that number. The host finds
+   * its open chat; the plugin records the mention in both owners' one-to-one conversation and queues it for that owner
+   * (`messages.py mention`).
    */
   | { readonly type: "owner.mention"; readonly to: string; readonly text: string; readonly messageId?: string }
   /** The Human chose a model on another provider: move this chat's conversation there now (Human request 2026-11-10). */
@@ -63,9 +64,9 @@ export type OwnersHostMessage =
    */
   | { readonly type: "direct.result"; readonly self: string; readonly with?: string; readonly names: Readonly<Record<string, string>>;
       readonly conversations?: readonly DirectConversation[]; readonly entries?: readonly TeamRoomEntry[]; readonly error?: string }
-  /** The project's other owner chats the composer's `@` menu lists: each one's session and chat name. */
-  | { readonly type: "owners.list"; readonly owners: readonly { readonly agentId: string; readonly name: string }[] }
-  /** The plugin recorded and queued an `@이름` mention (`error` when it refused); the chat shows the sent mention. */
+  /** The project's other open owners the composer's `@` menu lists: each one's number and first question. */
+  | { readonly type: "owners.list"; readonly owners: readonly { readonly number: string; readonly question: string }[] }
+  /** The plugin recorded and queued an `@S003` mention; `error` says why nothing was sent. The chat shows the sent mention. */
   | { readonly type: "owner.mention.result"; readonly messageId?: string; readonly to: string; readonly text: string; readonly error?: string }
   | { readonly type: "session.bound"; readonly agentId: string; readonly reset?: boolean; readonly conversationId?: string }
   /** The runtime no longer has the chat's session: the chat is released from it and keeps what the view still shows. */
@@ -97,7 +98,7 @@ export function parseOwnersMessage(value: Record<string, unknown>): OwnersClient
   case "owners.list.request":
     return { type: value.type };
   case "owner.mention":
-    if (!isRuntimeId(value.to) || typeof value.text !== "string" || !value.text.trim() || value.text.length > 100_000) return undefined;
+    if (typeof value.to !== "string" || !/^S\d+$/.test(value.to) || typeof value.text !== "string" || !value.text.trim() || value.text.length > 100_000) return undefined;
     if (value.messageId !== undefined && !isRuntimeId(value.messageId)) return undefined;
     return { type: value.type, to: value.to, text: value.text, ...(typeof value.messageId === "string" ? { messageId: value.messageId } : {}) };
   }

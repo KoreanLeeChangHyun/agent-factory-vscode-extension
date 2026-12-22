@@ -675,7 +675,7 @@
 .prompt-shortcut-choose strong { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .prompt-shortcut-preview { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--af-muted); }
 .prompt-shortcut-empty, .prompt-shortcut-status { margin: 0; padding: 4px 6px; color: var(--af-muted); }
-.prompt-shortcut-menu button:not(.maestro-button, .af-help-tip > button) { flex: 0 0 auto; padding: 2px 8px; border: 1px solid var(--af-button-border); border-radius: 4px; color: var(--af-button-foreground); background: var(--af-button-background); cursor: pointer; }
+.prompt-shortcut-menu button:not(.board-button, .af-help-tip > button) { flex: 0 0 auto; padding: 2px 8px; border: 1px solid var(--af-button-border); border-radius: 4px; color: var(--af-button-foreground); background: var(--af-button-background); cursor: pointer; }
 .prompt-shortcut-menu button:focus-visible {--af-focus-offset: 1px; }
 .prompt-shortcut-editor { display: grid; gap: 6px; }
 .prompt-shortcut-editor label { display: grid; gap: 4px; }

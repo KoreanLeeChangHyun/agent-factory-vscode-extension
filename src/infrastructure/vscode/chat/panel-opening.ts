@@ -76,7 +76,7 @@ export class PanelOpening {
       if (revived) { if (!background) revived.panel.reveal(undefined, true); return; }
       return;
     }
-    // Soloist chats can share a title. Revive their original tabs and use the serialized identity to find this chat;
+    // Owner chats can share a title. Revive their original tabs and use the serialized identity to find this chat;
     // a title alone must never cause a different chat to be closed or a duplicate to be created.
     for (const tab of this.host.tabs.chatTabs(state.title)) {
       await restoreEditorTab(tab, () => {
@@ -101,7 +101,7 @@ export class PanelOpening {
     for (const managed of this.host.panels.values()) {
       if (!this.host.sameProject(managed.state, state) || (managed.state.panelId !== state.panelId && (!state.agentId || managed.state.agentId !== state.agentId))) continue;
       managed.state = { ...managed.state, title };
-      managed.panel.title = title;
+      managed.panel.title = this.host.tabs.title(managed.state);
       if (this.host.tabLoading(managed)) managed.runningTitle?.refresh();
       await this.host.post(managed.panel, { type: "chat.renamed", title });
     }
@@ -149,7 +149,7 @@ export class PanelOpening {
       (candidate.state.panelId === state.panelId || Boolean(state.agentId && candidate.state.agentId === state.agentId)));
   }
 
-  /** Both + buttons always create a new soloist chat. */
+  /** Both + buttons always create a new owner chat. */
   public async openDraft(): Promise<void> {
     this.host.startupHandled = true;
     await this.host.createDraftChat(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath);
@@ -238,7 +238,7 @@ export class PanelOpening {
 
     const normalizedTitle = title.trim();
     managed.state = { ...managed.state, title: normalizedTitle };
-    managed.panel.title = normalizedTitle;
+    managed.panel.title = this.host.tabs.title(managed.state);
     if (this.host.tabLoading(managed)) managed.runningTitle?.refresh();
     await this.host.post(managed.panel, { type: "chat.renamed", title: normalizedTitle });
     this.host.rememberAgent(managed.state);
@@ -265,7 +265,7 @@ export class PanelOpening {
       if (this.host.context.globalState) await ensureAgentPresets(this.host.context.globalState, this.host.context.workspaceState, bound.panelId, this.host.agentSettingsFromState(bound));
     })();
     saved.catch(() => undefined);
-    panel.title = state.title;
+    panel.title = this.host.tabs.title(state);
     panel.iconPath = this.host.tabIcon(idleTabIcon());
     panel.webview.options = this.host.webviewOptions(state.panelId);
 
@@ -279,7 +279,7 @@ export class PanelOpening {
       imageMutation: Promise.resolve(),
       chatSendPreparation: Promise.resolve()
     };
-    managed.runningTitle = new RunningTitle(() => managed.state.title, (title, frame) => {
+    managed.runningTitle = new RunningTitle(() => this.host.tabs.title(managed.state), (title, frame) => {
       panel.title = title;
       const icon = frame === undefined ? idleTabIcon(tabAttention(managed)) : `loading-squares-${frame}.svg`;
       panel.iconPath = this.host.tabIcon(icon);

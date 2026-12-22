@@ -8,6 +8,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     modelMenu, createModeIcon, executionModeName,
     executionModeExplanation, renderStatusBar
   } = host;
+  const { ownerChooses } = globalThis.AgentFactoryStoredNames;
 
   // Preset and scope controls are persistent nodes that move between menus. Keep a reference to each, so one detached
   // by another re-render is re-attached on the next render instead of becoming null (observed: renderAgentPresets
@@ -55,7 +56,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     }));
   }
   // Same rule as directProfileModel in src/core/config/agent-settings.ts: performer (direct) mode has its own row,
-  // and a set without one starts from a copy of the Conductor's (Human request 2026-10-19, message 82b9a0a9).
+  // and a set without one starts from a copy of Main's (Human request 2026-10-19, message 82b9a0a9).
   function directModelSettings(values) {
     const own = values?.direct || {};
     const copied = own.model ? {...own} : {...values?.main, ...own};
@@ -91,7 +92,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   }
   function effectiveAgentValue(role, field) {
     if (SEMANTIC_ROLES.includes(role)) return currentSemanticModels()[role][field] ?? "";
-    // The host copies the Conductor's settings into a chat's direct row once; this covers only a chat not yet copied.
+    // The host copies Main's settings into a chat's direct row once; this covers only a chat not yet copied.
     if (role === "direct" && !state.agentModels?.direct) return field === "fast" ? effectiveAgentValue("main", "fast") : effectiveAgentValue("main", field);
     const own = role === "main" ? (field === "model" ? state.model : field === "reasoningEffort" ? state.reasoning : state.fastMode) : state.agentModels?.[role]?.[field];
     if (role === "resolver" && field !== "fast" && !own) {
@@ -103,7 +104,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     return agentFastMode(role, model, own);
   }
   /**
-   * The Conductor and performer (direct) mode keep separate settings, independent of every delegated profile
+   * Main and performer (direct) mode keep separate settings, independent of every delegated profile
    * (Human requests 2026-10-19, messages d161092a and 82b9a0a9). Direct settings can select any offered provider;
    * the host continues the conversation on that provider when the existing session uses another one.
    */
@@ -111,7 +112,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     if (performer && state.role === "main") return effectiveAgentValue("direct", field);
     return field === "fast" ? state.fastMode : effectiveAgentValue("main", field);
   }
-  // Capabilities of the bound Conductor session must not strip another provider's direct settings.
+  // Capabilities of the bound Main session must not strip another provider's direct settings.
   function sessionSupports(field, performer) {
     if (performer && state.role === "main") return field !== "fast" || fastCapable(sessionAgentValue("model", true));
     return currentCapabilities()[field] === true;
@@ -148,7 +149,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     saveComposerSettings();
     if (field === "model") requestMigration(role, value);
   }
-  // Materialize the copied direct row before its first own edit, so the Conductor's later edits never change it.
+  // Materialize the copied direct row before its first own edit, so Main's later edits never change it.
   function setDirectRow() {
     if (state.role !== "main" || state.agentModels?.direct) return;
     state.agentModels = {...state.agentModels, direct: {
@@ -168,7 +169,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
         ...(candidates.length > 1 ? { candidates: candidates.map(item => ({ model: item.model,
           ...(item.reasoningEffort ? { reasoningEffort: item.reasoningEffort } : {}),
           ...(fastCapable(item.model) ? { fast: item.fast === true } : {}) })),
-        selection: state.agentModels?.[role]?.selection === "fixed" ? "fixed" : "conductor" } : {})
+        selection: state.agentModels?.[role]?.selection === "fixed" ? "fixed" : ownerChooses } : {})
       }];
     }));
   }
@@ -194,7 +195,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       // The role row is the first candidate; an inherited model becomes the role's own once candidates are added.
       if (model && !own.model) Object.assign(own, { model, reasoningEffort: own.reasoningEffort || inheritedAgentValue(role, "reasoningEffort") || undefined });
       own.candidates = [{ model, reasoningEffort: own.reasoningEffort, fast: effectiveAgentValue(role, "fast") === true }, ...kept];
-      own.selection = selection || own.selection || "conductor";
+      own.selection = selection || own.selection || ownerChooses;
     }
     state.agentModels = { ...state.agentModels, [role]: own };
     state.agentSettingsScope = "chat";
@@ -530,7 +531,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     return createModeIcon(icons.paths[icons.roles[role] || "owner"], "agent-role-icon");
   }
 
-  // Global presets list the owner (direct) and its helpers (사용자님 2026-12-20: the conductor and its router were removed;
+  // Global presets list the owner (direct) and its helpers (사용자님 2026-12-20; Main's and the router's rows were removed,
   // their saved settings stay in the presets unread). A chat shows only its own row.
   // The roles are listed in this order without group headings (Human 2026-11-09, message c84f435c: "구분자를 없애자").
   const ROLE_GROUPS = [["owner", "ownerGroup", ["direct"]],

@@ -48,8 +48,8 @@
     {
       "id": "chat",
       "type": "frontend",
-      "label": "Conductor chat",
-      "sublabel": "plans · routes · reports",
+      "label": "Owner chat",
+      "sublabel": "plans · delegates · reports",
       "row": 0,
       "col": 1,
       "size": [
@@ -85,7 +85,7 @@
       "id": "center",
       "type": "frontend",
       "label": "Control Center",
-      "sublabel": "performers · logs · docs",
+      "sublabel": "owners · helpers · notes",
       "row": 1,
       "col": 1,
       "size": [

@@ -145,7 +145,7 @@ globalThis.AgentFactoryChat.composerControls = function (host) {
     fastModeButton.hidden = !host.chatAgentSettings.sessionSupports("fast", performing);
     panelBar.hidden = settingsHome || embeddedChat || host.state.role !== "main";
     workIsolationButton.hidden = host.state.role !== "main";
-    // A former conductor chat is read-only history (사용자님 2026-12-20, message 435c57af): it keeps its records, and its
+    // An archived chat is read-only history (사용자님 2026-12-20, message 435c57af): it keeps its records, and its
     // composer is gone.
     const composerRegion = document.querySelector(".composer-region");
     if (composerRegion) composerRegion.hidden = host.state.readOnly === true;

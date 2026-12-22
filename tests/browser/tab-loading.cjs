@@ -3,7 +3,7 @@
 // document, the chat, the settings home, each control center screen, a screen switch, error notices, the 8 s slow
 // notice (with time counted from the tab's first screen), reduced motion and the Variables page.
 //
-//   node tests/browser/tab-loading.cjs [--evidence <dir>]
+//   node tests/browser/chat-rendering.cjs --tab-loading-only
 //
 // The pages are the real templates with the host's real injection (src/infrastructure/vscode/webview-loading.ts);
 // acquireVsCodeApi and host messages are simulated: this is a browser model, not a VS Code host.
@@ -12,12 +12,10 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { runInNewContext } = require('node:vm');
-const { chromium } = require('../../scripts/playwright-module.cjs').loadPlaywright().playwright;
 const i18n = require('../../static/js/localization.js');
 
 const root = path.join(__dirname, '..', '..');
-const option = name => { const index = process.argv.indexOf(name); return index > 0 ? process.argv[index + 1] : undefined; };
-const evidence = option('--evidence') && path.resolve(option('--evidence'));
+const evidence = process.env.TAB_LOADING_EVIDENCE;
 const NONCE = 'tab-loading';
 const TEXT = { language: 'ko', loading: i18n.format('page.loading', 'ko'), slow: i18n.format('page.loadingSlow', 'ko') };
 // VS Code puts its theme variables on the webview's <html> style; CSP never blocks that.
@@ -48,7 +46,7 @@ function server(loading) {
   const common = { hostLanguage: 'ko', cspSource: "'self'", nonce: NONCE, styleUri: '/static/css/chat.css', localizationScriptUri: '/static/js/localization.js',
     chatModuleBaseUri: '/static/js', chatStyleBaseUri: '/static/css', scriptUri: '/static/js/chat.js', markdownScriptUri: '/static/vendor/markdown-it.min.js',
     syntaxScriptUri: '/static/vendor/syntax-highlighter.js', ansiScriptUri: '/static/js/ansi-renderer.js', executionReferencesScriptUri: '/static/js/execution-references.js',
-    performerArtUri: '/static/images/role-soloist.svg' };
+    performerArtUri: '/static/images/role-owner.svg' };
   return http.createServer((request, response) => {
     const url = new URL(request.url, 'http://localhost');
     // The tab opened `age` ms ago: its first screen was the host's document, so the page continues that count.
@@ -160,12 +158,12 @@ const CENTER_FIRST_DATA = {
   notes: { type: 'notes.list.result', scope: 'project', notes: [] }
 };
 
-async function main() {
+async function checkTabLoading(chatPage) {
   const loading = await loadingModule();
   const httpServer = server(loading);
   await new Promise(resolve => httpServer.listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + httpServer.address().port;
-  const browser = await chromium.launch({ headless: true });
+  const browser = chatPage.context().browser();
   const results = [];
   const record = (name, extra = {}) => { results.push({ check: name, passed: true, ...extra }); };
   try {
@@ -180,7 +178,7 @@ async function main() {
     await shot(first.page, 'tab-loading-first-screen-ko-v1.png');
     record('host first document');
 
-    // 2. The conductor chat continues the same screen at the same place until host.initialize is drawn.
+    // 2. The owner chat continues the same screen at the same place until host.initialize is drawn.
     const chat = await open(context, base, '/chat');
     const chatState = await loaderState(chat.page);
     assertLoading(chatState, 'chat before host.initialize');
@@ -192,7 +190,7 @@ async function main() {
     await chat.emit({ type: 'requests.state', requests: [] });
     assertLoading(await loaderState(chat.page), 'chat after an unrelated message');
     await shot(chat.page, 'tab-loading-chat-ko-v1.png');
-    await chat.emit({ type: 'host.initialize', panelId: 'p1', title: '지휘자', role: 'main', botsEnabled: true, runtimeAvailable: true, capabilities: { submit: {}, send: {} } });
+    await chat.emit({ type: 'host.initialize', panelId: 'p1', title: '담당자', role: 'main', botsEnabled: true, runtimeAvailable: true, capabilities: { submit: {}, send: {} } });
     await hiddenAfter(chat.page, 'chat');
     assert.ok(await chat.page.locator('#timeline').isVisible(), 'the conversation is shown');
     assert.ok(await chat.page.locator('#prompt').isVisible(), 'the composer is shown');
@@ -307,9 +305,9 @@ async function main() {
     await still.close();
     console.log(JSON.stringify({ passed: results.length, results }));
   } finally {
-    await browser.close();
+    httpServer.closeAllConnections();
     httpServer.close();
   }
 }
 
-main().catch(error => { console.error(error); process.exit(1); });
+module.exports = { checkTabLoading };

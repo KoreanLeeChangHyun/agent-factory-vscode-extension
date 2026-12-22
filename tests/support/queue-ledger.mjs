@@ -1,5 +1,5 @@
 /**
- * An in-memory stand-in for the plugin queue ledger (unit P10, plugin/runtime/conductor/queue/sends.py) for host tests
+ * An in-memory stand-in for the plugin queue ledger (unit P10, plugin/runtime/owners/queue/sends.py) for host tests
  * whose runtime is a fake: the session controller (unit E11) records Human inputs there and sends the batches it gives.
  * It follows the plugin's rules for the cases these tests exercise: a batch is the oldest waiting inputs with the same
  * action and settings (`boundary`), an intent answer leaves alone, and a decision holds the inputs that waited when it

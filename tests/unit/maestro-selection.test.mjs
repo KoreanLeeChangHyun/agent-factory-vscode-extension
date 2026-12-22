@@ -105,7 +105,7 @@ test("Antigravity's Claude candidates record the effort their ID fixes, so a cop
 test("in a provider-bound chat Maestro moves only the chat's own role onto that provider", () => {
   const selected = selectMaestroModels(all);
   const current = { model: "gpt-6-astra", reasoningEffort: "medium" };
-  assert.deepEqual(selected.main, { model: "gpt-6-astra", reasoningEffort: "medium", fast: false }, "the Conductor defaults to Codex GPT-6 Astra at medium effort, Fast unset");
+  assert.deepEqual(selected.main, { model: "gpt-6-astra", reasoningEffort: "medium", fast: false }, "the owner defaults to Codex GPT-6 Astra at medium effort, Fast unset");
   const claude = maestroForProvider(selected, "main", "claude", all, current);
   assert.deepEqual(claude.main, { model: "claude-opus-5-5", reasoningEffort: "medium", fast: false });
   assert.deepEqual({ ...claude, main: selected.main }, selected, "other roles keep the host-wide selection");

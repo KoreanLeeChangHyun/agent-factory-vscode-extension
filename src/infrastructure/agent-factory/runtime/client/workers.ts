@@ -242,7 +242,7 @@ export async function handoffWorker(client: ClientCore, agentId: string, loopId:
     throw Object.assign(new Error("This worker has no running or stopped task in that loop"), { code: "worker_handoff_scope" });
   }
   // A new session ID for the receiving side; the earlier session and its records stay unchanged. A quota stop moves the
-  // task on the conductor's own authority (Human decision 2026-10-18, message 73404444).
+  // task on the owner's own authority (Human decision 2026-10-18, message 73404444).
   const toAgent = `work-handoff-${new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15)}-${randomUUID().slice(0, 8)}`;
   const result = await controlLoopCommand(client, agentId, loopId, loop, "handoff", [
     ...(trigger === "quota" ? ["--actor", "main", "--trigger", "quota"] : ["--actor", "human"]), "--authorization-reference", reference,

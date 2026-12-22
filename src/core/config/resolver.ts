@@ -25,7 +25,7 @@ export function resolveStatusItems(
 }
 
 /**
- * The owner and helper status bar (performerStatusItems, kept apart from the former conductor's list: Human request
+ * The owner and helper status bar (performerStatusItems, kept apart from an earlier version's list: Human request
  * 2026-10-18, message 97810a9c) has its own defaults until it is changed.
  */
 export function resolvePerformerStatusItems(configured: readonly unknown[] | undefined): readonly StatusItemId[] {

@@ -17,6 +17,8 @@ export interface ChatPanelTabsPorts {
   /** A panel the manager already disposed. */
   readonly disposed: (panel: vscode.WebviewPanel) => boolean;
   readonly savedAgents: () => readonly ChatPanelState[];
+  /** The owner chat's number (S001, …) once it has one. */
+  readonly ownerNumber: (state: ChatPanelState) => string | undefined;
 }
 
 export class ChatPanelTabs {
@@ -28,6 +30,15 @@ export class ChatPanelTabs {
   /** The panel that captured this tab, if any. */
   public owner(tab: vscode.Tab): vscode.WebviewPanel | undefined {
     return this.tabPanels.get(tab);
+  }
+
+  /**
+   * The chat's tab title: an owner's number first, so the tab names the owner the way the owner window and an `@S003`
+   * mention do (사용자님 2026-12-22), then the chat's own title.
+   */
+  public title(state: ChatPanelState): string {
+    const number = this.ports.ownerNumber(state);
+    return number ? `${number} ${state.title}` : state.title;
   }
 
   /** Editor tabs titled as this chat, live or restored-but-not-revived. */
@@ -70,8 +81,15 @@ export class ChatPanelTabs {
    * chat shares, or more than one live panel with it, is ambiguous and yields none: nothing is closed or replaced then.
    */
   public restoredTabsOf(state: ChatPanelState, saved: readonly ChatPanelState[] = this.ports.savedAgents()): vscode.Tab[] {
-    const title = restoreChatState(state).title;
-    if (!title || saved.filter(entry => entry.title === title).length > 1) return [];
+    const title = restoreChatState(state).title, numbered = this.title({ ...state, title });
+    if (!title) return [];
+    // A numbered tab names exactly one owner; a tab from before the number carries only the title.
+    const own = numbered === title ? [] : this.unbacked(numbered);
+    return own.length || saved.filter(entry => entry.title === title).length > 1 ? own : this.unbacked(title);
+  }
+
+  /** The tabs with this label that no live panel backs. */
+  private unbacked(title: string): vscode.Tab[] {
     const tabs = this.chatTabs(title);
     const live = [...this.ports.panels()].filter(panel => !panel.disposed && panel.panel.title === title);
     if (live.length > 1 || tabs.length <= live.length) return [];
@@ -82,7 +100,7 @@ export class ChatPanelTabs {
   }
 
   /** After a chat is bound, close stale restored copies of it that are not shown; a shown copy revives and merges itself. */
-  /** `saved` is the sidebar list before binding: a conductor's fixed name must not hide that another chat shared its old one. */
+  /** `saved` is the sidebar list before binding: a fixed name must not hide that another chat shared its old one. */
   public async closeRestoredDuplicates(state: ChatPanelState, saved?: readonly ChatPanelState[]): Promise<void> {
     const stale = this.restoredTabsOf(state, saved).filter(tab => !tab.isActive);
     if (!stale.length) return;

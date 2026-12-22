@@ -1,0 +1,591 @@
+/* Control center: the same surface, type scale, row grammar and status/role tints as Main's task rows (task-flow.css). */
+.board-center {
+  --board-separator: var(--vscode-menu-separatorBackground, var(--vscode-panel-border, #454545));
+  --board-selection: color-mix(in srgb, var(--af-color-accent) 16%, transparent);
+  --settings-control-height: 28px;
+  /* Every toolbar of every view (header, flow, logs, docs) shares one control height, surface and neutral edge. */
+  --af-control-height: var(--settings-control-height);
+  --board-control-background: color-mix(in srgb, var(--af-foreground) 4%, var(--af-chat-background));
+  --af-control-border: var(--af-border);
+  --vscode-input-background: var(--board-control-background);
+  --vscode-input-foreground: var(--af-foreground);
+  --vscode-dropdown-background: var(--board-control-background);
+  --vscode-dropdown-foreground: var(--af-foreground);
+  --vscode-dropdown-border: var(--af-control-border);
+  --af-button-border: var(--af-control-border);
+  --af-button-background: var(--board-control-background);
+  --af-button-foreground: var(--af-foreground);
+  --af-button-hover: var(--af-hover-background);
+  --af-selected-background: color-mix(in srgb, var(--af-foreground) 12%, var(--af-chat-background));
+  --af-selected-foreground: var(--af-foreground);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  color: var(--af-foreground);
+  background: var(--af-chat-background);
+  font-size: 12px;
+  line-height: 16px; }
+.board-center h1, .board-center h2, .board-center h3, .board-center h4, .board-center p { margin: 0; }
+.board-center [hidden] { display: none !important; }
+/* Control Center fields and actions draw the theme ring for keyboard focus only; a click draws none (components.css). */
+.board-center :is(button, input, select, textarea):focus-visible { --af-focus-offset: -1px; }
+/* Notes use the full editor surface, including the space occupied by other screens' toolbars. */
+.board-center > .notes-panel { position: static; grid-area: 1 / 1 / -1 / -1; border: 0; border-radius: 0; box-shadow: none; }
+
+/* Each screen keeps its filters and actions in one compact header, as tall as the single chat's screen row so editors
+   side by side line up (Human 2026-12-05, message 4ab70783). */
+.board-header {
+  --af-tab-row-height: 33px;
+  --settings-control-height: 24px;
+  --af-control-height: var(--settings-control-height);
+  --af-control-radius: 4px;
+  --af-control-border: var(--vscode-contrastBorder, color-mix(in srgb, var(--af-border) 55%, transparent));
+  --vscode-dropdown-border: var(--af-control-border);
+  --af-button-border: var(--af-control-border);
+  position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-width: 0; min-height: var(--af-tab-row-height); padding: 0 8px 0 12px; border-bottom: 1px solid var(--board-separator); background: var(--af-chat-background); }
+.board-header .board-icon-button { width: var(--af-control-height); height: var(--af-control-height); }
+.board-header .board-scope-switch { padding: 0; border-radius: var(--af-control-radius); }
+.board-header > .board-icon-button { border-radius: var(--af-control-radius); }
+.board-icon-button { display: grid; flex: 0 0 auto; width: 28px; height: 28px; padding: 0; place-items: center; }
+.board-icon-button svg {width: var(--af-icon-size);height: var(--af-icon-size); }
+.board-icon-button:focus-visible {--af-focus-offset: -1px; }
+
+/* Search uses the free toolbar width. Status, conversation and domain retain their native selects in one popover. */
+.board-search { position: relative; display: flex; flex: 1 1 120px; min-width: 120px; }
+.board-search > svg { position: absolute; left: 8px; top: 50%; width: 14px; height: 14px; transform: translateY(-50%); fill: none; stroke: var(--af-muted); stroke-width: 1.5; stroke-linecap: round; pointer-events: none; }
+.board-search input { width: 100%; min-width: 0; height: var(--settings-control-height); padding: 0 9px 0 28px; font-size: 12px; }
+.board-search input::placeholder { color: var(--vscode-input-placeholderForeground, var(--af-muted)); }
+.board-search input:focus-visible, .board-filter-popover select:focus-visible {--af-focus-offset: -1px; }
+.board-filter-menu { position: relative; flex: 0 0 auto; }
+.board-filter-toggle { display: inline-flex; align-items: center; gap: 5px; min-height: var(--settings-control-height); white-space: nowrap; }
+.board-filter-count { min-width: 17px; padding: 0 4px; border-radius: 8px; color: var(--af-primary-foreground); background: var(--af-primary-background); font-size: 11px; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+.board-filter-count[hidden] { display: none; }
+.board-filter-popover { position: absolute; top: calc(100% + 6px); inset-inline-end: 0; z-index: 5; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: min(470px, calc(100vw - 24px)); padding: 10px; }
+.board-filter-popover[hidden] { display: none; }
+.board-filter-popover > .board-select { min-width: 0; width: 100%; }
+.board-select { position: relative; flex: 0 1 170px; min-width: 110px; }
+.board-select > svg { display: none; } /* The native element theme owns the arrow. */
+.board-filter-popover .board-select select { width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.board-error { color: var(--vscode-errorForeground); }
+.board-list-notice { margin: 4px 6px; font-size: 11px; }
+
+/* The list uses the whole width until a row is opened; then list and detail share it. */
+.board-workspace { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; border-top: 1px solid var(--board-separator); }
+/* Split: list | draggable splitter | detail. The list's width is --board-list-width (set from the saved choice, clamped to
+   keep both panes usable); without a choice the panes share the width as before. */
+.board-workspace[data-layout="split"] { grid-template-columns: var(--board-list-width, minmax(320px, 3fr)) 6px minmax(340px, 2fr); }
+.board-splitter { position: relative; z-index: 2; width: 6px; cursor: col-resize; touch-action: none; background: transparent; }
+/* A 1px rule centred in the 6px hit area; it takes the focus colour while hovered, focused or dragged. */
+.board-splitter::before { content: ""; position: absolute; inset-block: 0; inset-inline: 2px; background: var(--board-separator); }
+.board-splitter:is(:hover, :focus-visible, .is-dragging)::before { background: var(--vscode-focusBorder, var(--af-color-accent)); }
+.board-workspace.is-resizing { user-select: none; }
+.board-splitter[hidden] { display: none; }
+.board-list, .board-detail { min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+
+/* One shared grid: title | role | status, then worker · result | model | time — aligned across every row. */
+.board-list { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 12px; align-content: start; padding: 4px 6px 12px; }
+.board-list > * { grid-column: 1 / -1; min-width: 0; }
+.board-section-toggle { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 4px 6px; border: 0; border-radius: 4px; color: var(--af-muted); background: transparent; font: inherit; font-size: 11px; font-weight: 600; text-align: start; cursor: pointer; }
+.board-section-toggle:first-child { margin-top: 2px; }
+.board-section-toggle svg {width: 12px;height: 12px; flex: 0 0 auto; }
+.board-section-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.board-section-toggle:hover { color: var(--af-foreground); background: var(--af-list-hover); }
+.board-section-toggle:focus-visible {--af-focus-offset: -1px; }
+.board-section-toggle:disabled { cursor: default; color: var(--af-muted); background: transparent; }
+.board-count { color: var(--af-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.board-group-summary { margin-inline-start: auto; color: var(--af-muted); font-weight: 400; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#board-domain-add { min-height: var(--settings-control-height, 28px); white-space: nowrap; }
+@media (max-width: 600px) {
+  .board-filter-menu { position: static; }
+  .board-filter-popover { inset-inline: 12px; width: auto; }
+}
+@media (max-width: 479px) { .board-filter-popover { grid-template-columns: minmax(0, 1fr); } }
+.board-handoff-form > .board-select { grid-column: 1 / -1; }
+.board-handoff-form select { width: 100%; height: 26px; font-size: 12px; }
+/* Worker detail: instruction form, running tasks with their stop, history and delivered commands. */
+.board-command-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: end; }
+.board-command-label { grid-column: 1 / -1; color: var(--af-muted); font-size: 11px; font-weight: 600; }
+.board-command-form textarea { grid-column: 1 / -1; width: 100%; min-height: 64px; padding: 6px 8px; }
+.board-command-form textarea:focus-visible {--af-focus-offset: -1px; }
+.board-command-target { grid-column: 1; margin: 0; }
+.board-command-form > button { grid-column: 2; }
+.board-handoff-form { padding-top: 4px; }
+.board-handoff-form > h4 { grid-column: 1 / -1; margin: 0; font-size: 12px; }
+.board-handoff-form textarea { min-height: 44px; }
+.board-handoff-submit { grid-column: 2; display: flex; align-items: center; gap: var(--af-space-1); }
+/* Supervision report: one row per verdict, text first; the dot reuses the task status colours, no coloured borders. */
+.board-supervision-counts { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; }
+.board-supervision-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.board-supervision-item { display: grid; gap: 3px; padding: 7px 0; border-bottom: 1px solid var(--board-separator); }
+.board-supervision-item:last-child { border-bottom: 0; }
+.board-supervision-item > .board-button { justify-self: start; }
+.board-supervision-head { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.board-supervision-head > .board-state { flex: 0 0 auto; }
+.board-supervision-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
+.board-supervision-item > .board-freshness { margin: 0; }
+.board-running-task { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.board-running-task > .board-worker-task { flex: 1 1 auto; }
+.board-worker-task { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 5px 6px; border: 0; border-radius: 4px; color: var(--af-foreground); background: transparent; font: inherit; font-size: 12px; text-align: start; cursor: pointer; }
+.board-worker-task:hover { background: var(--af-list-hover); }
+.board-worker-task:focus-visible {--af-focus-offset: -1px; }
+.board-worker-task-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-worker-tasks { display: grid; gap: 0; justify-items: stretch; }
+.board-commands { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.board-command { display: grid; gap: 4px; padding: 6px 8px; border-inline-start: 2px solid var(--board-separator); }
+.board-command[data-status="failed"] { border-inline-start-color: var(--vscode-errorForeground, #f85149); }
+.board-command-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 11px; color: var(--af-muted); }
+.board-command-kind { color: var(--af-foreground); font-weight: 600; }
+.board-command-text { margin: 0; padding: 6px 8px; border-radius: 4px; background: var(--af-composer-background, color-mix(in srgb, var(--vscode-editorWidget-background) 32%, var(--af-chat-background))); font: inherit; font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.board-command-fold > summary { cursor: pointer; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-command-fold > summary:focus-visible {--af-focus-offset: 1px; }
+
+/* Task view: kanban board, one column per recorded task state. Columns scroll inside the board, never the page. */
+.board-list:has(> .board-board) { display: block; padding: 0; overflow: hidden; }
+.board-board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(220px, 1fr); gap: 8px; height: 100%; padding: 8px; overflow-x: auto; overflow-y: hidden; }
+.board-column { display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid var(--board-separator); border-radius: 6px; background: color-mix(in srgb, var(--vscode-editorWidget-background, #202122) 45%, transparent); }
+.board-column-title { display: flex; align-items: baseline; gap: 6px; margin: 0; padding: 8px 10px 6px; font-size: 11px; font-weight: 600; color: var(--af-muted); }
+.board-cards { display: grid; align-content: start; gap: 6px; min-height: 0; padding: 0 6px 8px; overflow-y: auto; }
+.board-column-empty { padding: 4px; color: var(--af-muted); font-size: 11px; }
+.board-card { display: grid; gap: 4px; min-width: 0; padding: 8px 9px; font: inherit; font-size: 12px; text-align: start; }
+.board-card:focus-visible {--af-focus-offset: -1px; }
+.board-card-title { display: -webkit-box; overflow: hidden; font-weight: 600; line-height: 16px; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.board-card-meta, .board-card-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 11px; }
+.board-card-footer { justify-content: space-between; }
+.board-card .board-identity, .board-unassigned, .board-card-result { min-width: 0; overflow: hidden; color: var(--af-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.board-unassigned { color: var(--af-muted); font-style: italic; }
+.board-card .board-time { padding: 0; }
+.vscode-high-contrast .board-card[aria-current="true"] { outline: 1px dashed var(--vscode-contrastActiveBorder, var(--vscode-focusBorder)); outline-offset: -1px; }
+
+.board-row {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  row-gap: 2px;
+  align-items: center;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-top: 1px solid var(--board-separator);
+  border-radius: 0;
+  color: var(--af-foreground);
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  cursor: pointer; }
+.board-section-toggle + .board-row { border-top-color: transparent; }
+.board-row:hover { background: var(--af-list-hover); }
+.board-row:focus-visible {--af-focus-offset: -1px; }
+.board-row[aria-current="true"] { background: var(--board-selection); box-shadow: inset 2px 0 0 var(--af-color-accent); }
+.board-row-title { grid-column: 1; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
+.board-row > .board-role { grid-column: 2; grid-row: 1; justify-self: start; }
+.board-row > .board-model { grid-column: 2; grid-row: 2; }
+.board-row > .board-state { grid-column: 3; grid-row: 1; }
+.board-row > .board-time { grid-column: 3; grid-row: 2; padding-inline-start: 13px; }
+.board-identity { font-family: var(--vscode-editor-font-family, monospace); font-size: 11px; color: var(--af-muted); overflow-wrap: anywhere; }
+
+/* Role tag and model: the exact tints and border of Main's task rows. */
+.board-role { max-width: 14ch; padding: 0 6px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--vscode-widget-border, #666) 70%, transparent); color: var(--af-muted); font-size: 10px; line-height: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.board-role[data-agent-role="expert"] { --board-role-color: var(--vscode-charts-purple, #b180d7); }
+.board-role[data-agent-role="worker"] { --board-role-color: var(--vscode-terminal-ansiCyan, #29b8db); }
+.board-role[data-agent-role="explorer"] { --board-role-color: var(--vscode-charts-yellow, #cca700); }
+.board-role[data-agent-role="scribe"] { --board-role-color: var(--vscode-terminal-ansiMagenta, #bc3fbc); }
+.board-role[data-agent-role="designer"] { --board-role-color: var(--vscode-charts-green, #388a34); }
+.board-role[data-agent-role="verifier"] { --board-role-color: var(--vscode-charts-orange, #d18616); }
+.board-role[data-agent-role] { color: color-mix(in srgb, var(--board-role-color) 90%, var(--af-foreground)); border-color: color-mix(in srgb, var(--board-role-color) 45%, transparent); }
+.board-model { min-width: 0; max-width: 18ch; overflow: hidden; color: var(--af-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.board-time { color: var(--af-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Readable text carries the meaning; the common status dot (af-status-dot, unit E8) marks the state in its tone. */
+.board-state { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--af-foreground); font-size: 11px; white-space: nowrap; }
+
+.board-empty { display: grid; justify-items: start; gap: 8px; padding: 16px 8px; color: var(--af-muted); }
+
+/* Detail: summary first; exact records stay one disclosure away. */
+.board-detail { display: flex; flex-direction: column; gap: 14px; padding: 12px 16px 24px; border-inline-start: 1px solid var(--board-separator); overflow-wrap: anywhere; }
+.board-detail:focus-visible {--af-focus-offset: -1px; }
+.board-detail-header { display: grid; gap: 6px; }
+.board-detail-title { display: flex; align-items: flex-start; gap: 8px; }
+.board-detail-title h2 { flex: 1 1 auto; min-width: 0; font-size: 14px; font-weight: 600; line-height: 20px; }
+.board-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.board-detail .board-close { margin-top: -4px; }
+.board-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.board-button { min-height: var(--af-control-height); padding: 3px 10px; font: inherit; font-size: 12px; }
+.board-center :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="hidden"])) { height: var(--af-control-height); padding-block: 0; font-size: 12px; }
+/* Main's send button blue (--af-color-accent), not the theme's button colour. */
+.board-button:focus-visible {--af-focus-offset: 1px; }
+/* A kept place for a command not connected yet (supervision report, provider handoff): readable, focusable, inert. */
+.board-header > .board-button { flex: 0 0 auto; white-space: nowrap; }
+/* Card summary in the task detail: three short lines, the request clipped to one line with the full text on hover. */
+.board-summary dd:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#board-detail .board-summary dd:first-of-type { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.board-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; }
+.board-facts dt { color: var(--af-muted); font-size: 11px; white-space: nowrap; }
+.board-facts dd { min-width: 0; margin: 0; white-space: pre-wrap; }
+.board-run, .board-block { display: grid; gap: 6px; padding-top: 12px; border-top: 1px solid var(--board-separator); }
+.board-run-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.board-detail h3 { font-size: 12px; font-weight: 600; }
+.board-detail h4 { margin-top: 4px; color: var(--af-muted); font-size: 11px; font-weight: 500; }
+.board-result { font-size: 13px; line-height: 20px; }
+.board-result[data-error="true"] { color: var(--vscode-errorForeground); }
+.board-text { white-space: pre-wrap; line-height: 18px; }
+.board-paths { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; font-family: var(--vscode-editor-font-family, monospace); font-size: 11px; }
+.board-paths .is-empty { font-family: inherit; color: var(--af-muted); }
+.board-finding { display: grid; gap: 2px; padding-inline-start: 8px; border-inline-start: 2px solid var(--board-separator); }
+.board-links { display: grid; justify-items: start; gap: 2px; }
+.board-link { max-width: 100%; padding: 2px 0; border: 0; color: var(--vscode-textLink-foreground); background: transparent; font: inherit; text-align: start; cursor: pointer; }
+.board-link:hover { color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground)); text-decoration: underline; }
+.board-link:focus-visible {--af-focus-offset: 1px; }
+.board-group { min-width: 0; border-top: 1px solid var(--board-separator); }
+.board-group > summary { display: flex; align-items: center; gap: 6px; padding: 8px 0 6px; color: var(--af-muted); font-size: 11px; font-weight: 600; cursor: pointer; list-style: none; }
+.board-run .board-group { border-top: 0; }
+.board-group > summary::-webkit-details-marker { display: none; }
+.board-group > summary:hover { color: var(--af-foreground); }
+.board-group > summary:focus-visible {--af-focus-offset: 1px; }
+.board-group > summary svg {width: 12px;height: 12px; flex: 0 0 auto; }
+.board-group[open] > summary svg { transform: rotate(90deg); }
+.board-group > :not(summary) { margin-bottom: 6px; }
+.board-group pre { margin: 0; padding: 8px 10px; overflow-x: auto; border-radius: 4px; background: var(--af-composer-background, color-mix(in srgb, var(--vscode-editorWidget-background) 32%, var(--af-chat-background))); font-family: var(--vscode-editor-font-family, monospace); font-size: 11px; line-height: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Narrow editor splits: the opened row replaces the list and its close button returns to it. */
+@media (max-width: 759px) {
+  .board-workspace[data-layout="split"] { grid-template-columns: minmax(0, 1fr); }
+  .board-workspace[data-layout="split"] > .board-list, .board-workspace[data-layout="split"] > .board-splitter { display: none; }
+  .board-detail { border-inline-start: 0; padding-inline: 12px; }
+}
+@media (max-width: 480px) {
+  .board-list { grid-template-columns: minmax(0, 1fr) auto; }
+  .board-row > .board-state { grid-column: 2; grid-row: 1; }
+  .board-row > .board-time { grid-column: 2; grid-row: 2; }
+  .board-row > .board-role { grid-column: 1; grid-row: 3; }
+  .board-row > .board-model { grid-column: 2; grid-row: 3; justify-self: end; }
+  .board-board { grid-auto-columns: minmax(78%, 1fr); scroll-snap-type: x proximity; }
+  .board-column { scroll-snap-align: start; }
+}
+
+@media (forced-colors: active) {
+  .board-row[aria-current="true"] { forced-color-adjust: none; color: HighlightText; background: Highlight; box-shadow: none; }
+  .board-row[aria-current="true"] * { color: HighlightText; }
+  .board-row[aria-current="true"] .board-state > .af-status-dot { background: HighlightText; }
+  .board-role[data-agent-role] { color: CanvasText; }
+}
+/* VS Code high-contrast themes mark the active item with their contrast border. */
+.vscode-high-contrast .board-row[aria-current="true"] { outline: 1px dashed var(--vscode-contrastActiveBorder, var(--vscode-focusBorder)); outline-offset: -1px; }
+/* Worker detail rows keep their status and time whole; long task titles shorten instead. */
+.board-worker-task > :is(.board-state, .board-time) { flex: none; }
+.board-worker-task > .board-time { min-width: 5ch; text-align: end; }
+.board-running-task > .board-button { flex: none; white-space: nowrap; }
+.board-command-target, .board-command > .board-identity { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Worker drag and drop: the row shows it can be moved; a valid domain header is outlined while a worker is over it. */
+.board-worker-row[draggable="true"] { cursor: grab; }
+.board-worker-row[draggable="true"]:active { cursor: grabbing; }
+/* Reordering inside a group: a grip names the movable row; the place it will take is a 2px focus-colour line above or
+   below the row under the pointer, and the row being moved dims. No coloured borders or backgrounds otherwise. */
+.board-worker-row.is-drag-source { opacity: .5; }
+/* A worker still needing a domain: why, then the domain menu, on its own line under the row. */
+/* Narrow editors: the history button, delete and drag handle stay on one line (compact), so line 1 keeps one height. */
+/* Compact worker list: applied by the list's own width (data-compact, set when it is 480px or narrower), so a list narrowed by the splitter compacts too, not only a narrow window. */
+.board-worker-row.is-reorder-target[data-drop-position="before"] { box-shadow: inset 0 2px 0 var(--vscode-focusBorder, var(--af-color-accent)); }
+.board-worker-row.is-reorder-target[data-drop-position="after"] { box-shadow: inset 0 -2px 0 var(--vscode-focusBorder, var(--af-color-accent)); }
+/* The selected row keeps its accent bar while it is a drop target. */
+.board-worker-row.is-reorder-target[aria-current="true"][data-drop-position="before"] { box-shadow: inset 2px 0 0 var(--af-color-accent), inset 0 2px 0 var(--vscode-focusBorder, var(--af-color-accent)); }
+.board-worker-row.is-reorder-target[aria-current="true"][data-drop-position="after"] { box-shadow: inset 2px 0 0 var(--af-color-accent), inset 0 -2px 0 var(--vscode-focusBorder, var(--af-color-accent)); }
+@media (forced-colors: active) {
+  .board-worker-row.is-reorder-target[data-drop-position="before"] { box-shadow: none; border-top: 2px solid Highlight; }
+  .board-worker-row.is-reorder-target[data-drop-position="after"] { box-shadow: none; border-bottom: 2px solid Highlight; }
+}
+/* Worker view: one row per worker in four aligned columns — worker | title | status | history.
+   The title takes the free width; worker is capped and the status/history columns keep their content width. */
+.board-list.is-workers { grid-template-columns: fit-content(32%) minmax(min(6em, 22%), 1fr) max-content; column-gap: 12px; }
+/* The column header row is not shown (user request message:b245829a): it keeps its row/columnheader names for assistive
+   technology and its subgrid column lines, but has no height, text, separator or band above the first row. */
+.board-worker-head { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; height: 0; margin: 0; padding: 0 8px; border: 0;
+  overflow: hidden; clip-path: inset(50%); font-size: 11px; }
+.board-worker-head > span { min-width: 0; overflow: hidden; white-space: nowrap; }
+.board-worker-head + .board-section-toggle { margin-top: 2px; }
+.board-list.is-workers > .board-worker-row { grid-template-rows: minmax(22px, auto) auto; row-gap: 0; padding-block: 4px; }
+.board-worker-row > * { grid-row: 1; min-width: 0; }
+/* Every row is two true grid lines shared by all columns: line 1 holds the role, title, state and task-history
+   button; line 2 holds the model, the result and the request · report links. The worker cell keeps its own two-line grid. */
+.board-worker-row > .board-worker-cell { grid-column: 1; grid-row: 1 / span 2; align-self: stretch; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 22px 18px; align-content: start; min-width: 0; }
+.board-worker-controls > .board-role { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-worker-controls { grid-column: 1; grid-row: 1; display: flex; align-items: center; gap: 2px; min-width: 0; }
+.board-worker-controls > :is(.board-worker-hide, .board-session-open) { flex: none; width: 18px; height: 18px; padding: 0; border-radius: 4px; }
+.board-worker-controls > [hidden] { display: none; }
+.board-worker-cell > .board-worker-model { grid-column: 1; grid-row: 2; min-width: 0; height: 18px; line-height: 18px; }
+.board-worker-row > .board-worker-title { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-worker-row > .board-worker-status { grid-column: 3; }
+.board-worker-title.is-empty { color: var(--af-muted); font-style: italic; }
+.board-worker-model { min-width: 0; padding: 0; border: 0; color: inherit; background: transparent; font: inherit; font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; font-weight: 600; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.board-worker-model:focus-visible, .board-worker-select:focus-visible, .board-history-button:focus-visible {--af-focus-offset: 1px; }
+.board-history-button { min-height: 22px; padding: 1px 8px; font-size: 11px; white-space: nowrap; }
+.board-worker-model > .af-status-dot { margin-inline-start: 6px; vertical-align: middle; }
+/* Narrow editors keep the columns and worker controls in the same order; only their content narrows. */
+.board-list.is-workers[data-compact="true"] { grid-template-columns: fit-content(30%) minmax(min(4em, 20%), 1fr) max-content; column-gap: 4px; }
+/* Narrow: the role stays first on its own line above the model, so the order role → model is kept. */
+.board-list[data-compact="true"] .board-worker-row .board-state { font-size: 10px; gap: 4px; }
+.board-list[data-compact="true"] .board-history-button { padding: 1px 6px; }
+/* A worker is named by its model (monospace, like other identities); an unrecorded model reads as a quiet placeholder. */
+.board-worker-model.is-unset, .board-detail-title h2.is-unset { color: var(--af-muted); font-family: inherit; font-weight: 400; font-style: italic; }
+/* Title column: the assignment purpose, after the narrower work area when one is recorded. */
+.board-worker-area { display: inline-block; max-width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; margin-inline-end: 6px; padding: 0 5px; border: 1px solid var(--board-separator); border-radius: 4px; color: var(--af-muted); font-size: 11px; }
+.board-worker-title.is-empty .board-worker-area { font-style: normal; }
+.board-worker-title .board-worker-area { margin-inline-end: 0; line-height: 18px; }
+.board-worker-title .board-worker-area.is-empty { border-color: transparent; padding-inline: 0; font-style: italic; }
+.board-worker-line-main > .board-worker-purpose { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-worker-line-main > .board-worker-purpose.is-empty { color: var(--af-muted); font-style: italic; }
+/* A running worker's latest session action: the session row's glyph, then its words on one ellipsized line. */
+/* The activity glyph comes from the shared 24-unit set; this line keeps the board's 16-unit glyphs' weight. */
+.board-activity-icon {width: 1em;height: 1em; margin-inline-end: 4px; vertical-align: -2px; color: var(--af-muted); --af-icon-line: calc(var(--af-icon-stroke-width) * 24 / 16); }
+.board-worker-action[data-activity-phase="failed"] .board-activity-icon { color: var(--vscode-errorForeground); }
+/* Lines under the row lie on the same four columns as the header and the first line (nested subgrids): kind under the
+   worker, text from the title column's start up to the status column, a state in the status column, and the run's
+   request · report from the task-history column's start. */
+.board-list.is-workers > .board-worker-row { padding-block: 5px; }
+.board-worker-row > .board-worker-work { grid-row: 2; grid-column: 2 / -1; display: grid; grid-template-columns: subgrid; row-gap: 0;
+  margin: 1px 0 0; font-size: 11px; line-height: 18px; }
+/* Line 2 has one reference for multi-line content: every item starts on the line's first 18px text line (line-height 18px),
+   so a wrapped label (narrow "no request / no report") hangs below it instead of moving the others off the shared line. */
+.board-worker-line { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: start; min-width: 0; }
+.board-worker-line > * { min-height: 18px; line-height: 18px; }
+.board-worker-kind { flex: none; margin-inline-end: 4px; color: var(--af-muted); white-space: nowrap; }
+.board-worker-kind::after { content: " ·"; }
+.board-worker-row > .board-worker-work { line-height: 18px; }
+.board-worker-line-main { grid-column: 1; display: flex; align-items: center; min-width: 0; }
+.board-worker-line-main > .board-worker-task { padding: 0; font-size: 11px; }
+.board-worker-activity { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--af-muted); }
+.board-worker-activity > .af-status-dot { margin-inline-end: 6px; vertical-align: 1px; }
+.board-worker-line-state { grid-column: 2; display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.board-worker-line > .board-worker-docs { grid-column: 3; justify-self: start; }
+.board-worker-summary { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--af-muted); }
+.board-worker-summary.is-empty { font-style: italic; }
+/* The model opens its session: an identity that underlines like a link on hover; disabled when no session can open. */
+.board-worker-model:enabled:is(:hover, :focus-visible) { text-decoration: underline; color: var(--vscode-textLink-foreground, var(--af-color-accent)); }
+.board-worker-model { display: flex; align-items: center; justify-content: flex-start; gap: 6px; align-self: stretch; }
+.board-model-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-open-glyph { flex: none;width: 11px;height: 11px; margin-inline-start: 0; vertical-align: -1px; opacity: .55; }
+.board-session-open:enabled:is(:hover, :focus-visible) { color: var(--vscode-textLink-foreground, var(--af-color-accent)); background: var(--af-hover-background); }
+.board-session-open:focus-visible {--af-focus-offset: 1px; }
+.board-worker-model:enabled:is(:hover, :focus-visible) .board-open-glyph { opacity: 1; }
+.board-worker-history-item { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; min-width: 0; }
+.board-worker-history-item > .board-worker-task { flex: 1 1 14em; min-width: 0; }
+.board-worker-history-item > .board-worker-docs { flex: none; }
+.board-worker-model:disabled { cursor: default; }
+/* The title opens the worker detail; it keeps the cell's single-line text look. */
+.board-worker-select { display: block; width: 100%; min-width: 0; padding: 0; border: 0; color: inherit; background: transparent; font: inherit; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.board-worker-select:hover .board-worker-purpose { text-decoration: underline; }
+/* Exact-run documents at the end of each work line: request and report by name; a missing one is plain muted text. */
+.board-worker-docs { display: inline-flex; align-items: center; gap: 8px; }
+.board-worker-doc { padding: 0; font-size: 11px; white-space: nowrap; }
+.board-worker-doc.is-missing { color: var(--af-muted); opacity: .75; }
+.board-worker-doc:focus-visible {--af-focus-offset: 1px; }
+/* Line 1 stays one line tall here too: the title shortens with an ellipsis (full text on hover and in the detail) and the
+state shows its short form, so every cell of the line shares one centre line. */
+.board-list.is-workers[data-compact="true"] > .board-worker-row { align-items: center; }
+.board-list[data-compact="true"] .board-worker-docs { gap: 6px; }
+/* The documents stay in the task-history column without widening it: they wrap inside it instead. */
+.board-list[data-compact="true"] .board-worker-line > :is(.board-worker-docs, .board-worker-line-state) { justify-self: stretch; contain: inline-size; flex-wrap: wrap; row-gap: 0; }
+.board-list[data-compact="true"] .board-worker-line-state { column-gap: 4px; white-space: normal; }
+/* Narrow: a line's label wraps above its task button instead of squeezing it. */
+.board-list[data-compact="true"] .board-worker-line-main { flex-wrap: wrap; }
+.board-list[data-compact="true"] .board-worker-line-main > .board-worker-task { flex: 1 1 100%; width: auto; }
+/* Narrow: the state keeps one line (ellipsis) so it cannot make line 1 taller. */
+.board-list[data-compact="true"] .board-worker-row > .board-worker-status { min-width: max-content; overflow: hidden; }
+.board-list[data-compact="true"] .board-worker-row > .board-worker-status .board-state { max-width: 100%; }
+/* The model gives way (ellipsis) before the fixed controls at every list width. */
+
+/* Worker scope: active work (running, queued, waiting for a decision, failed) or everyone. A search always covers everyone. */
+.board-scope-switch { display: inline-flex; flex: none; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--board-separator); border-radius: 6px; }
+.board-scope-switch[hidden] { display: none; }
+.board-scope-switch > button { height: 22px; padding: 0 8px; border: 0; border-radius: 4px; color: var(--af-muted); background: transparent; font: inherit; font-size: 11px; white-space: nowrap; cursor: pointer; }
+.board-scope-switch > button[aria-pressed="true"] { color: var(--af-foreground); background: var(--vscode-toolbar-activeBackground, var(--board-selection)); }
+.board-scope-switch > button:hover { color: var(--af-foreground); }
+.board-scope-switch > button:focus-visible {--af-focus-offset: -1px; }
+.board-scope-switch[data-searching="true"] > button { opacity: .6; }
+/* An open task's wait reason and a worker's failed loops, in quiet text (no status-coloured borders). */
+.board-worker-wait { color: var(--af-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.board-worker-failed { flex: none; margin-inline-start: 6px; color: var(--vscode-errorForeground, #f85149); font-size: 11px; }
+/* Team history in the worker detail: tasks with their runs, each run with trigger, state, model, time and documents. */
+/* Grid items default to their content width; long recorded titles must ellipsize inside the detail column instead of widening it. */
+.board-team-history > *, .board-worker-tasks > * { min-width: 0; max-width: 100%; }
+.board-team-task-head > .board-state { flex: none; }
+.board-team-history .board-team-group > h4 { margin: 8px 0 4px; font-size: 12px; }
+.board-team-task-head { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
+.board-team-runs { margin: 2px 0 0; padding: 0; list-style: none; }
+.board-team-run { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 10px; padding: 2px 0 2px 12px; font-size: 11px; }
+.board-team-run-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.board-team-trigger { color: var(--af-muted); }
+.board-team-only .board-worker-purpose { font-size: 11px; }
+/* Worker detail. Titles, purposes, targets and identities wrap to their full text in the detail; nothing there is cut to an ellipsis. */
+.board-detail-title h2 { overflow-wrap: anywhere; }
+#board-detail .board-role { max-width: none; white-space: normal; }
+#board-detail .board-worker-task { align-items: flex-start; flex-wrap: wrap; column-gap: 8px; row-gap: 0; }
+#board-detail .board-worker-task-title { flex: 1 1 14em; white-space: normal; overflow: visible; overflow-wrap: anywhere; line-height: 18px; }
+#board-detail .board-worker-task > :is(.board-state, .board-time) { line-height: 18px; }
+#board-detail :is(.board-command-target, .board-command > .board-identity) { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+#board-detail .board-command-fold > summary { white-space: normal; overflow-wrap: anywhere; }
+#board-detail .board-worker-docs { flex-wrap: wrap; row-gap: 0; }
+.board-commands, .board-command, .board-command-fold { min-width: 0; }
+/* History: one entry per task, its runs indented under it; the current group sits on a faint surface, the opened task is marked. */
+.board-history-entry { display: grid; gap: 2px; min-width: 0; padding: 4px 6px; border-radius: 4px; }
+.board-history-entry + .board-history-entry { margin-top: 2px; }
+.board-history-entry.is-current { background: color-mix(in srgb, var(--af-foreground) 5%, transparent); }
+.board-history-entry.is-selected { box-shadow: inset 0 0 0 1px var(--board-separator); }
+.board-history-entry > .board-worker-docs { padding-inline-start: 6px; }
+.board-history-entry > .board-team-runs { padding-inline-start: 6px; }
+.board-history-totals { margin: 0; }
+#board-detail .board-worker-tasks { justify-items: stretch; }
+/* Management sits last, under its own heading, apart from reading and instructing. */
+.board-manage { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--board-separator); }
+.board-manage > h3 { color: var(--af-muted); }
+/* The header wraps only when it must: on a narrow editor the scope switch moves to its own line under the tabs. */
+.board-header { flex-wrap: wrap; row-gap: 0; }
+@media (max-width: 600px) { .board-scope-switch { order: 9; margin: 0 0 6px; } }
+/* The same compact rules by window width, so a narrow window compacts at once (the width attribute follows a frame later). */
+@media (max-width: 480px) {
+  .board-list.is-workers { grid-template-columns: fit-content(30%) minmax(min(4em, 20%), 1fr) max-content; column-gap: 4px; }
+  .board-worker-row .board-state { font-size: 10px; gap: 4px; }
+  .board-history-button { padding: 1px 6px; }
+  .board-list.is-workers > .board-worker-row { align-items: center; }
+  .board-worker-docs { gap: 6px; }
+  .board-worker-line > :is(.board-worker-docs, .board-worker-line-state) { justify-self: stretch; contain: inline-size; flex-wrap: wrap; row-gap: 0; }
+  .board-worker-line-state { column-gap: 4px; white-space: normal; }
+  .board-worker-line-main { flex-wrap: wrap; }
+  .board-worker-line-main > .board-worker-task { flex: 1 1 100%; width: auto; }
+  .board-worker-row > .board-worker-status { min-width: max-content; overflow: hidden; }
+  .board-worker-row > .board-worker-status .board-state { max-width: 100%; }
+}
+/* The second line's time and failed count never widen the status column (it is sized by the first line's state badge);
+   they shorten instead, so the title column keeps its room. The request · report links keep their own width. */
+.board-worker-line > .board-worker-line-state { justify-self: stretch; contain: inline-size; overflow: hidden; }
+.board-worker-line-state > * { flex: none; }
+.board-worker-line-state > .board-worker-failed { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Beside the detail (split) the status column is capped: a long state shortens (its full text is the badge's tooltip and
+   the wait reason is spelled out on the second line), and an open task's "request · report not yet" wraps in its column,
+   so the title keeps readable room. Finished rows keep one line of documents. */
+.board-workspace[data-layout="split"] > .board-list.is-workers { grid-template-columns: fit-content(24%) minmax(min(6em, 22%), 1fr) fit-content(7.5em); }
+.board-workspace[data-layout="split"] .board-worker-row > .board-worker-status { min-width: max-content; overflow: hidden; }
+.board-workspace[data-layout="split"] .board-worker-row > .board-worker-status .board-state { max-width: 100%; }
+.board-workspace[data-layout="split"] .board-worker-row > .board-worker-status .board-state { display: block; overflow: hidden; text-overflow: ellipsis; }
+.board-workspace[data-layout="split"] .board-worker-row > .board-worker-status .board-state > .af-status-dot { margin-inline-end: 6px; vertical-align: middle; }
+.board-workspace[data-layout="split"] .board-worker-line.is-current > .board-worker-docs { justify-self: stretch; contain: inline-size; flex-wrap: wrap; row-gap: 0; }
+/* Team-only rows list three files (request, report, receipt); they wrap inside the task-history column instead of widening it. */
+.board-team-only .board-worker-line > .board-worker-docs { justify-self: stretch; contain: inline-size; flex-wrap: wrap; row-gap: 0; }
+.board-request-view {
+  box-sizing: border-box;
+  /* One fixed size whatever the content (message ba128904), filling the screen so documents scroll as little as possible
+     (message 03cb68ef); only what still does not fit scrolls inside. */
+  width: min(72rem, calc(100vw - 48px));
+  height: calc(100vh - 48px);
+  overflow: auto;
+  color: var(--vscode-editor-foreground);
+  background: var(--vscode-editor-background);
+  border: 1px solid var(--vscode-panel-border);
+  padding: 16px; }
+.board-request-view::backdrop { background: var(--vscode-widget-shadow, transparent); }
+/* The title and close button stay in view while a long document scrolls inside the fixed box. */
+.board-request-view > header { position: sticky; top: -16px; z-index: 1; margin: -16px -16px 0; padding: 16px 16px 8px; background: var(--vscode-editor-background); }
+.board-request-view .board-detail-title h2 { white-space: normal; overflow-wrap: anywhere; }
+.board-request-view :is(h2, h3, h4, p) { margin: 0; }
+.board-request-view .board-block { display: grid; min-width: 0; gap: 6px; padding: 10px 0; }
+.board-request-view :is(h3, h4) { font-size: inherit; font-weight: 600; }
+.board-request-markdown { min-width: 0; white-space: normal; overflow-wrap: anywhere; user-select: text; line-height: 1.5; }
+.board-request-text { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.board-request-markdown > :first-child { margin-top: 0; }
+.board-request-markdown > :last-child { margin-bottom: 0; }
+.board-request-markdown :is(p, ul, ol, blockquote, pre, .board-request-table) { margin: 8px 0; }
+.board-request-markdown :is(ul, ol) { padding-inline-start: 24px; }
+.board-request-markdown :is(h1, h2, h3, h4, h5, h6) { margin: 12px 0 6px; font-size: inherit; font-weight: 600; }
+/* Headings inside a section (Scope's Do / Do not) sit below the section title. */
+.board-request-view .board-block > .board-request-markdown :is(h1, h2, h3, h4, h5, h6) { color: var(--vscode-descriptionForeground); }
+.board-request-markdown blockquote { margin-inline: 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--vscode-textBlockQuote-border, var(--vscode-panel-border)); background: transparent; }
+.board-request-markdown code { font-family: var(--vscode-editor-font-family, monospace); background: var(--vscode-textCodeBlock-background); }
+.board-request-markdown pre { max-width: 100%; overflow-x: auto; padding: 8px; white-space: pre; background: var(--vscode-textCodeBlock-background); }
+.board-request-table { max-width: 100%; overflow-x: auto; }
+.board-request-table:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.board-request-table table { border-collapse: collapse; width: max-content; min-width: 100%; }
+.board-request-table :is(th, td) { padding: 4px 8px; border: 1px solid var(--vscode-panel-border); text-align: start; }
+.board-request-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
+.board-request-tabs [aria-selected="true"] { border-color: var(--vscode-focusBorder); font-weight: 600; }
+.board-request-change { padding: 12px 0; border-bottom: 1px solid var(--vscode-panel-border); }
+.board-request-facts { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 6px 12px; }
+.board-request-facts dt { color: var(--af-muted); }
+.board-request-facts dd { margin: 0; }
+
+/* Three worker columns; requests and history remain in detail without an empty control column. */
+.board-list.is-workers,
+.board-list.is-workers[data-compact="true"],
+.board-workspace[data-layout="split"] > .board-list.is-workers {
+  grid-template-columns: fit-content(32%) minmax(min(4em, 20%), 1fr) minmax(7.5em, max-content); }
+.board-worker-hide svg { width: 14px; height: 14px; }
+.board-worker-hide:focus-visible {--af-focus-offset: 1px; }
+/* Native checkboxes keep the status menu open for consecutive selections. All clears the union. */
+.board-filter-popover { position: fixed; inset-inline: auto 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(470px, calc(100vw - 24px)); }
+.board-status-filter { grid-column: 1 / -1; border: 0; padding: 0; margin: 0; min-width: 0; }
+.board-status-filter legend { padding: 0; font-size: 12px; }
+.board-status-summary { display: block; font-size: 11px; color: var(--af-muted); overflow-wrap: anywhere; }
+.board-status-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 8px; }
+.board-status-options label, .board-show-hidden { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 12px; line-height: 18px; padding: 2px 0; overflow-wrap: anywhere; }
+.board-status-options input, .board-show-hidden input { flex: none; width: 13px; height: 13px; min-width: 13px; padding: 0; margin: 0; accent-color: var(--vscode-focusBorder); }
+.board-show-hidden { grid-column: 1 / -1; }
+.board-status-options input:focus-visible, .board-show-hidden input:focus-visible {--af-focus-offset: 2px; }
+@media (min-width: 480px) { .board-status-options { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-height: 360px) {
+  .board-status-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .board-filter-popover { gap: 4px; padding: 6px; }
+  .board-status-options label { font-size: 11px; line-height: 15px; padding-block: 0; }
+}
+
+.board-status-options label > span, .board-show-hidden > span { min-width: 0; overflow-wrap: anywhere; }
+
+/* Reserve the full badge/time width; the flexible title yields space in compact and split lists too. */
+.board-worker-row > .board-worker-status { min-width: max-content; overflow: hidden; }
+.board-list.is-workers .board-worker-line > .board-worker-line-state { contain: none; }
+.board-worker-status .board-state { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-worker-status .board-state > .af-status-dot { margin-inline-end: 6px; vertical-align: middle; }
+
+/* The status dot carries motion; a quiet fixed tint keeps the running row identifiable. */
+:is(.board-worker-row[data-running="true"]:has(> .board-worker-status [data-status="running"]), .flow-row-motion) {
+  position: relative;
+  isolation: isolate; }
+:is(.board-worker-row[data-running="true"]:has(> .board-worker-status [data-status="running"]), .flow-row-motion)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none; }
+:is(.board-worker-row[data-running="true"]:has(> .board-worker-status [data-status="running"]), .flow-row-motion)::before {
+  background: color-mix(in srgb, var(--vscode-textLink-foreground, var(--af-color-accent)) 3%, transparent); }
+
+/* Performer assignment stays fixed while only its history scrolls. Task detail keeps its own layout. */
+.board-detail[data-view="worker"] { overflow: hidden; padding-bottom: 12px; gap: 12px; }
+.board-detail[data-view="worker"] > .board-detail-header { flex: none; min-width: 0; }
+.board-detail[data-view="worker"] > .board-worker-history-block { flex: 1 1 0; min-height: 0; align-content: start; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
+.board-detail[data-view="worker"] .board-manage { border: 0; padding: 0; gap: 6px; }
+.board-detail[data-view="worker"] .board-manage .board-actions { flex-wrap: wrap; }
+.board-worker-assignment { margin: 0; }
+.board-worker-assignment dd { white-space: normal; overflow-wrap: anywhere; }
+.board-worker-history-block:focus-visible {--af-focus-offset: -1px; }
+.board-detail[data-view="worker"] .board-handoff-form { max-height: 25vh; overflow-y: auto; }
+
+/* List density: keep the role/model lines and controls, with status and its time read together. */
+.board-list.is-workers { column-gap: 8px; }
+.board-list.is-workers > .board-worker-row { grid-template-rows: minmax(20px, auto) auto; padding-block: 2px; }
+.board-list.is-workers .board-worker-cell { grid-template-rows: 20px 18px; }
+.board-list.is-workers .board-worker-status { display: flex; align-items: center; justify-content: flex-start; gap: 4px; overflow: visible; }
+.board-list.is-workers .board-worker-status > * { flex: none; }
+.board-status-separator { color: var(--af-muted); }
+/* Only narrow lists wrap status/time; nothing is omitted to fit their two-line content. */
+.board-list.is-workers[data-narrow="true"] { grid-template-columns: fit-content(30%) minmax(0, 1fr) minmax(0, 100px); }
+.board-list.is-workers[data-narrow="true"] .board-worker-status { min-width: 0; max-width: 100%; flex-wrap: wrap; row-gap: 0; }
+.board-list.is-workers[data-narrow="true"] .board-worker-status .board-state { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.board-list.is-workers[data-narrow="true"] .board-worker-status > * { min-width: 0; flex-shrink: 1; }
+
+/* The header can use the whole list width up to the separate 24px edit target and its 8px gap. */
+.board-list.is-workers { container-type: inline-size; }
+
+.board-list.is-workers[data-narrow="true"] .board-worker-status .board-time { white-space: normal; overflow-wrap: anywhere; }

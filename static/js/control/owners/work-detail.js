@@ -7,14 +7,14 @@ globalThis.AgentFactoryWorkDetail = function (host) {
   const detail = document.createElement("section"); detail.className = "work-detail"; detail.id = "work-detail"; detail.hidden = true;
   detail.tabIndex = -1; detail.setAttribute("aria-label", t("work.detail")); layout.append(detail);
   const make = (tag, text, className) => { const el = document.createElement(tag); if (text) el.textContent = text; if (className) el.className = className; return el; };
-  const header = make("header", "", "work-detail-header"), back = make("button", t("work.collapse"), "maestro-button"); back.type = "button"; back.title = t("work.collapse"); back.setAttribute("aria-label", t("work.collapse"));
+  const header = make("header", "", "work-detail-header"), back = make("button", t("work.collapse"), "board-button"); back.type = "button"; back.title = t("work.collapse"); back.setAttribute("aria-label", t("work.collapse"));
   const title = make("h2"), identity = make("code"), tabs = make("div", "", "work-detail-tabs"); tabs.setAttribute("role", "tablist");
   const record = make("details", "", "work-record"), recordSummary = make("summary", t("work.recordInfo")); recordSummary.title = t("work.recordInfo"); recordSummary.setAttribute("aria-label", t("work.recordInfo")); record.append(recordSummary, identity);
   const message = make("p", "", "work-detail-status"); message.setAttribute("role", "status");
-  const recipient = make("div", "", "work-recipient"), target = make("span"), write = make("button", t("work.write"), "maestro-button"); write.type = "button"; recipient.append(target, write);
+  const recipient = make("div", "", "work-recipient"), target = make("span"), write = make("button", t("work.write"), "board-button"); write.type = "button"; recipient.append(target, write);
   const conversation = make("div", "", "work-conversation"), execution = make("section", "", "work-execution"), result = make("section", "", "work-result"), controls = make("section", "", "work-controls");
   const controlStatus = make("p", "", "work-control-status"), related = make("div", "", "work-related"); controls.append(controlStatus, related);
-  for (const id of ["maestro-detail", "performers", "role-pools"]) { const node = document.getElementById(id); if (node) controls.append(node); }
+  for (const id of ["board-detail", "performers", "role-pools"]) { const node = document.getElementById(id); if (node) controls.append(node); }
   header.append(back, title, tabs, record); detail.append(header, recipient, message, conversation, execution, result, controls);
   let selected, selectedId = saved.selection, activeTab = "conversation", activeChat, pending, serial = 0, visible = true;
   let model = { nodes: [] };
@@ -30,8 +30,8 @@ globalThis.AgentFactoryWorkDetail = function (host) {
     slot.style.order = anchor ? String(Number(anchor.style.order) + 1) : "-1";
     for (const row of rows) { const chosen = row === anchor; row.classList.toggle("flow-node-selected", chosen); row.setAttribute("aria-pressed", String(chosen)); row.setAttribute("aria-selected", String(chosen)); }
   }
-  // Ordinary conductor rows open their chat session; a selection saved before that change must not reopen their detail.
-  const foldOnly = item => item?.kind === "conductor" && !item.queueConductorId;
+  // Ordinary owner rows open their chat session; a selection saved before that change must not reopen their detail.
+  const foldOnly = item => item?.kind === "owner";
   container.addEventListener("work.list.rendered", event => {
     const item = event.detail?.items?.find(item => item.id === selectedId);
     if (foldOnly(item) && !selected) { close(); return; }
@@ -79,7 +79,7 @@ globalThis.AgentFactoryWorkDetail = function (host) {
     if (absent && selected?.resultText) {
       result.append(make("p", t("work.cachedResult"), "work-result-status"), make("pre", selected.resultText, "work-result-body"));
     }
-    const retry = make("button", t("work.retry"), "maestro-button"); retry.type = "button";
+    const retry = make("button", t("work.retry"), "board-button"); retry.type = "button";
     retry.addEventListener("click", () => { results.delete(key); renderResult(); requestResult(); }); result.append(retry);
     const info = make("details"), summary = make("summary", t("work.errorDetails"));
     info.append(summary, make("pre", response.error, "work-result-body")); result.append(info);
@@ -90,12 +90,12 @@ globalThis.AgentFactoryWorkDetail = function (host) {
     if (!reportDialog?.dialog.isConnected) return;
     const { key, body, agentId, runId } = reportDialog, response = results.get(key);
     body.replaceChildren();
-    if (!response) { body.append(globalThis.AgentFactoryLoading.indicator(t("work.loading"), "maestro-text")); return; }
+    if (!response) { body.append(globalThis.AgentFactoryLoading.indicator(t("work.loading"), "board-text")); return; }
     if (response.error) {
       body.append(make("p", t(["file_not_found", "ENOENT"].includes(response.errorCode) ? "work.missingResult" : "work.resultError"), "work-result-status"));
-      const retry = make("button", t("work.retry"), "maestro-button"); retry.type = "button";
+      const retry = make("button", t("work.retry"), "board-button"); retry.type = "button";
       retry.addEventListener("click", () => { results.delete(key); renderReport(); vscode.postMessage({ type: "team.run.result", agentId, runId }); });
-      const info = make("details"); info.append(make("summary", t("work.errorDetails")), make("pre", response.error, "maestro-request-text"));
+      const info = make("details"); info.append(make("summary", t("work.errorDetails")), make("pre", response.error, "board-request-text"));
       body.append(retry, info); return;
     }
     reportMarkdown ||= globalThis.AgentFactoryChat.markdown({ t, vscode, applySyntaxHighlighting: async () => {}, state: { role: "work", childAgents: [] } });
@@ -109,14 +109,14 @@ globalThis.AgentFactoryWorkDetail = function (host) {
   function openReport({ agentId, runId }) {
     if (!agentId || !runId) return;
     const priorFocus = document.activeElement;
-    const previous = document.querySelector(".maestro-request-view"); previous?.close(); previous?.remove();
-    const dialog = make("dialog", "", "maestro-request-view domain-report-view work-report-view");
+    const previous = document.querySelector(".board-request-view"); previous?.close(); previous?.remove();
+    const dialog = make("dialog", "", "board-request-view domain-report-view work-report-view");
     dialog.setAttribute("aria-labelledby", "work-report-title");
     const heading = make("h2", t("card.workReport")); heading.id = "work-report-title";
-    const header = make("header", "", "maestro-detail-title"), closeButton = make("button", "×", "maestro-icon-button");
+    const header = make("header", "", "board-detail-title"), closeButton = make("button", "×", "board-icon-button");
     closeButton.type = "button"; closeButton.setAttribute("aria-label", t("ui.close")); closeButton.addEventListener("click", () => dialog.close());
     header.append(heading, closeButton);
-    const section = make("section", "", "maestro-block"), body = make("div", "", "domain-report-body"); section.append(body); dialog.append(header, section);
+    const section = make("section", "", "board-block"), body = make("div", "", "domain-report-body"); section.append(body); dialog.append(header, section);
     const view = { dialog, body, key: JSON.stringify([agentId, runId]), agentId, runId }; reportDialog = view;
     dialog.addEventListener("close", () => {
       dialog.remove();
@@ -159,7 +159,7 @@ globalThis.AgentFactoryWorkDetail = function (host) {
     const seen = new Set();
     for (const item of links) {
       const key = item.agentId || item.id; if (seen.has(key)) continue; seen.add(key);
-      const button = make("button", item.agentId || item.title, "maestro-button"); button.type = "button";
+      const button = make("button", item.agentId || item.title, "board-button"); button.type = "button";
       button.addEventListener("click", () => select(item)); related.append(button);
     }
   }
@@ -172,7 +172,7 @@ globalThis.AgentFactoryWorkDetail = function (host) {
     target.textContent = t("work.readonly"); write.hidden = true; write.disabled = !item.chatId && !item.agentId;
     detail.hidden = false; layout.classList.add("has-detail"); relatedActions(); host.onSelection?.(item);
     showTab(tab || (item.kind === "domain" ? "controls" : "conversation"));
-    controls.scrollTop = 0; const controlDetail = controls.querySelector("#maestro-detail"); if (controlDetail) controlDetail.scrollTop = 0;
+    controls.scrollTop = 0; const controlDetail = controls.querySelector("#board-detail"); if (controlDetail) controlDetail.scrollTop = 0;
     if (activeTab !== "conversation") message.textContent = "";
     placeDetail();
     persist();

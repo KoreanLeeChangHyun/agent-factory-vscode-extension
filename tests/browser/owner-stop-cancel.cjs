@@ -46,7 +46,7 @@ async function checkOwnerStopCancel(page) {
   const run = (agentId, runId, messageId, request, status) => ({ agentId, runId, messageIds: [messageId], request, status, final: status === 'completed', text: '',
     startedAt: at(Number(runId.slice(1))), model: 'claude-opus-5-5', ...(status === 'running' ? { executionStatus: 'running' } : {}) });
   const owners = { 'main-chat': 'A01', 'main-chat-c1': 'A02', 'main-chat-c2': 'A03' };
-  const chat = a02Running => ({ chatId: 'chat-main', title: '지휘자', sessionRole: 'conductor', sessionNumbers: owners,
+  const chat = a02Running => ({ chatId: 'chat-main', title: '지휘자', sessionRole: 'owner', sessionNumbers: owners,
     routes: [
       { messageId: 'q1', producer: 'host', revision: 1, request: '화면 고쳐 줘', agentId: 'main-chat', status: 'completed', observedAt: at(1) },
       { messageId: 'q2', producer: 'host', revision: 1, request: '문서 정리', agentId: 'main-chat-c1', status: 'completed', observedAt: at(2) },
@@ -60,8 +60,8 @@ async function checkOwnerStopCancel(page) {
   const snapshot = a02Running => emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 5, agentIds: Object.keys(owners), open: 3, canAdd: true }, chats: ownerChats([chat(a02Running)]) });
   await snapshot(true);
   const tree = page.locator('.work-tree.work-queries');
-  await tree.locator('[data-kind="conductor"]').first().waitFor();
-  const header = number => tree.locator('[data-kind="conductor"]', { has: page.locator('.work-session-name', { hasText: number }) });
+  await tree.locator('[data-kind="owner"]').first().waitFor();
+  const header = number => tree.locator('[data-kind="owner"]', { has: page.locator('.work-session-name', { hasText: number }) });
   const stop = number => header(number).locator('.work-owner-stop');
 
   // ■ only on the owner at work on the Human's message.
@@ -78,7 +78,7 @@ async function checkOwnerStopCancel(page) {
   const cancels = tree.locator('.work-query-cancel');
   const cancelOwners = await cancels.evaluateAll(buttons => buttons.map(button => button.closest('[data-tree-key]').querySelector('.work-query-title').textContent));
   assert.deepEqual(cancelOwners, ['로그인 화면 고쳐 줘'], 'Only an owner\'s waiting query is cancelled in the owners: ' + cancelOwners.join(', '));
-  assert.equal(await tree.locator('.work-owner[data-kind="unassigned"]').count(), 0, 'No waiting box above the owners');
+  assert.equal(await tree.locator('.work-owner:not([data-area="owner"])').count(), 0, 'No waiting box above the owners');
   const waitingBox = page.locator('.work-queue-bar .work-queue-question', { hasText: '배포 노트 써 줘' });
   assert.equal(await waitingBox.locator('.work-queue-cancel').count(), 1, 'The distributor\'s waiting query is cancelled from the bottom bar');
   const cancelWrong = header('A02').locator('xpath=ancestor::*[contains(@class,"work-owner")][1]').locator('.work-query-cancel');

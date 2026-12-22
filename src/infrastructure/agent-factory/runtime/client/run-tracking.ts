@@ -89,7 +89,7 @@ export async function runContext(client: ClientCore, agentId: string, runId: str
 
 /**
  * The runs the plugin finds by their requests in these Main sessions (`screen.py find-runs`), searched in the order of
- * the client's session list: message references of older queues, and engine reports of conductor runs.
+ * the client's session list: message references of older queues, and engine reports of owner runs.
  */
 async function foundRuns(client: ClientCore, mainAgentId: string | undefined, args: readonly string[], kind: "messages" | "reports"): Promise<Record<string, RunAcceptance>> {
   const sessions = (await client.listSessions()).map(session => session.agentId)
@@ -113,7 +113,7 @@ export function messageAcceptances(client: ClientCore, ids: readonly string[], m
 }
 
 /**
- * The engine report runs that continue the given conductor runs, keyed by the delegating run ID. A report carries no
+ * The engine report runs that continue the given owner runs, keyed by the delegating run ID. A report carries no
  * message reference; its request's first lines are the report marker and a JSON index naming the parent run.
  */
 export function reportRuns(client: ClientCore, parentRunIds: readonly string[], mainAgentId: string): Promise<Record<string, RunAcceptance>> {

@@ -122,8 +122,8 @@ export interface SidebarPanels {
   openSidebarAgent(state: ChatPanelState, background?: boolean): Promise<void>;
   renameSidebarAgent(state: ChatPanelState, title: string): Promise<void>;
   openControlCenter(state?: ChatPanelState): Promise<void>;
-  /** A chat recorded as the former conductor: it opens as read-only history. */
-  isFormerConductorChat(state: ChatPanelState): boolean;
+  /** An archived chat: it opens as read-only history. */
+  isArchivedChat(state: ChatPanelState): boolean;
 }
 
 /** Revives a chat panel VS Code restored from its serialized state. */

@@ -147,7 +147,7 @@ test('usage catalogue observes updated attempts without adding the run total twi
   assert.deepEqual(measured.promptVersions, ['fixed-hash']);
   assert.equal(measured.metrics.fixedUtf8Bytes, null, 'Missing second-attempt metadata stays unknown');
 });
-test('task trace includes the recorded parent conductor and recognizes failed provider commands', async t => {
+test('task trace includes the recorded parent owner and recognizes failed provider commands', async t => {
   const { root, run } = await fixture(t);
   await writeFile(join(run, 'state.json'), JSON.stringify({ agentId: 'worker-one', runId: 'run-old', parentAgentId: 'main-one', parentRunId: 'run-parent', taskBinding: { workflowId: 'flow-one', taskId: 'task-one' } }));
   const parent = join(root, 'main-one', 'runs', 'run-parent'); await mkdir(parent, { recursive: true });
@@ -186,7 +186,7 @@ test('step view summarizes provider events, times them from the trace and hides 
   const all = await readRunLogs(root, { raw: true, all: true });
   assert.equal(all.rows.length, all.total); assert.equal(all.next, undefined);
 });
-test('a request ID (message reference or run ID) reads the conductor run and every run it started', async t => {
+test('a request ID (message reference or run ID) reads the owner run and every run it started', async t => {
   const root = await mkdtemp(join(tmpdir(), 'af-log-request-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const add = async (agentId, runId, state, request) => {
@@ -200,7 +200,7 @@ test('a request ID (message reference or run ID) reads the conductor run and eve
   await add('main-b', 'run-other', { role: 'main' }, 'Unrelated\n[Message reference: 00000000-0000-0000-0000-000000000000; receivedAt: x]');
   const runs = async request => [...new Set((await readRunLogs(root, { request, all: true, raw: true })).rows.map(row => row.agentId + '/' + row.runId))].sort();
   const whole = ['main-a/run-main', 'verify-a/run-verify', 'work-a/run-work'];
-  assert.deepEqual(await runs('3e9f8dbd-b0b1-49e9-bcd0-8ede232018f9'), whole, 'a message reference finds its conductor run and descendants');
+  assert.deepEqual(await runs('3e9f8dbd-b0b1-49e9-bcd0-8ede232018f9'), whole, 'a message reference finds its owner run and descendants');
   assert.deepEqual(await runs('run-main'), whole, 'a run ID includes the runs it started');
   assert.deepEqual(await runs('run-work'), ['verify-a/run-verify', 'work-a/run-work'], 'a performer run includes only its own descendants');
   assert.deepEqual(await runs('not-a-known-request'), []);

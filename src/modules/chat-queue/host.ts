@@ -126,6 +126,15 @@ export class ChatQueueHost<TPanel extends QueuePanel> {
     }
   }
 
+  /** Shows an input the plugin queued for this chat (another owner's mention) as the message its run answers. */
+  public async received(managed: TPanel, id: string, text: string, attachments: readonly AttachmentReference[], submission: MessageSubmission): Promise<void> {
+    if (managed.startedMessages?.some(event => event.id === id)) return;
+    const event: Extract<HostMessage, { type: "chat.started" }> = { type: "chat.started", id, text, attachments, submission };
+    managed.startedMessages ??= [];
+    managed.startedMessages.push(event);
+    await this.ports.post(managed, event);
+  }
+
   /**
    * Hands one prepared input to the panel's session. Its acceptance is recorded in the outbox before the view hears of
    * it; an input that never started is recorded as failed, so a reload asks for an explicit retry instead of resending.

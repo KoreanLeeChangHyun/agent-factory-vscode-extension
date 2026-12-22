@@ -87,7 +87,7 @@ export interface AgentRuntimeClient {
   docsAudit?(action: DocsAuditAction, payload: Record<string, unknown>): Promise<DocsAuditView>;
   /** Folders whose documents are records rather than current documents (`catalog_documents.py` `recordRoots`, K28). */
   recordRoots?(): Promise<readonly string[]>;
-  /** The messages whose requests the plugin finds stalled now (`conductor_queue.py requests`, K31). */
+  /** The messages whose requests the plugin finds stalled now (`chat_queue.py requests`, K31). */
   requestStalls?(): Promise<readonly string[]>;
   /** The branch a Work Unit name gets and whether it can be created (`exec.py worktree branch`, K32). */
   workUnitBranch?(repository: string, name: string): Promise<WorkUnitBranchChoice>;
@@ -151,7 +151,7 @@ export interface AgentRuntimeClient {
   /** Every Main session's summary for the Agent sidebar (`screen.py sessions`); undefined when the plugin predates it. */
   sessionSummaries?(): Promise<readonly MainSessionSummary[] | undefined>;
   childRun?(mainAgentId: string, agentId: string, runId: string): Promise<ChildAgentSession | undefined>;
-  /** The performer session of an exact run, found through the conductor that recorded it. */
+  /** The performer session of an exact run, found through the owner that recorded it. */
   performerRun?(agentId: string, runId: string): Promise<(ChildAgentSession & { readonly parentAgentId: string }) | undefined>;
   listChildSessions(mainAgentId: string, runId?: string): Promise<readonly ChildAgentSession[]>;
   /** A chat's Main sessions: its primary and the internal sessions (`<primary>-cN`) that answer it concurrently. */
@@ -213,7 +213,7 @@ export interface AgentRuntimeClient {
   teamDirects?(agentId: string): Promise<rooms.TeamDirects>;
   /** A session's one-to-one conversation with another session (messages.py dm). */
   teamDirect?(agentId: string, other: string): Promise<TeamRoomContent>;
-  /** The Human's `@이름` message from one owner to another (messages.py mention). */
+  /** The Human's `@S003` message from one owner to another (messages.py mention). */
   teamMention?(agentId: string, to: string, text: string, messageId: string): Promise<Record<string, unknown>>;
 
   toolCatalog?(): Promise<readonly ToolCatalogEntry[]>;
@@ -248,7 +248,7 @@ export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
   }
 
   /** Plugin commands and an agent's ledger inputs: the queue ledger (E11, `chat-queue`) and settings (E5, `composer-settings`). */
-  public queueCommand(args: readonly string[]) { return this.pluginProcess("conductor_queue.py", args); }
+  public queueCommand(args: readonly string[]) { return this.pluginProcess("chat_queue.py", args); }
   public queueView(agentId: string): Promise<readonly ScreenQueueItem[]> { return this.screen.queue(agentId); }
   public settingsCommand(args: readonly string[]) { return this.pluginProcess("settings.py", args); }
 
@@ -589,7 +589,7 @@ export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
     this.state.runStateSnapshots.delete(path);
   }
 
-  /** Runs a plugin script (`screen.py`, `conductor_queue.py`) with this project's runtime binding. */
+  /** Runs a plugin script (`screen.py`, `chat_queue.py`) with this project's runtime binding. */
   public async pluginProcess(script: string, args: readonly string[]): Promise<ProcessOutput> {
     const { home, projectId } = await this.location();
     return runBoundedProcess(this.pythonCommand, [join(dirname(this.execPath), script), ...args, "--project-root", this.projectRoot,

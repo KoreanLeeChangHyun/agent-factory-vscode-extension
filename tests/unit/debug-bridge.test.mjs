@@ -243,7 +243,7 @@ test("live form controls require an explicit kept capture and reject arbitrary a
   }
 });
 
-test("a send waits for work the conductor delegated and records the conductor's report of it", async t => {
+test("a send waits for work the owner delegated and records the owner's report of it", async t => {
   // 2026-10-18 Worker test: the send settled on "작업자에게 위임했습니다", before the Worker ran and its report arrived.
   const directory = await mkdtemp(join(tmpdir(), "af-debug-bridge-"));
   t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
@@ -264,7 +264,7 @@ test("a send waits for work the conductor delegated and records the conductor's 
   assert.equal(asked[0].panelId, "debug-panel");
   assert.ok(Math.abs(asked[0].since - Date.parse(waiting.startedAt)) < 5, "only work dispatched since the test started counts");
   assert.equal((await until(async () => { const value = await read("nofollow"); return value.status !== "running" && value; }, "nofollow")).status, "settled",
-    "follow:false settles on the conductor's own answer while the delegated work still runs");
+    "follow:false settles on the owner's own answer while the delegated work still runs");
 
   // The Worker finishes; the chat reports it to the dispatching session, which answers on its own.
   const report = (status, final, text) => bridge.outbound("debug-panel", { type: "chat.output", output: { id: "output-report", producer: "host", revision: final ? 2 : 1,

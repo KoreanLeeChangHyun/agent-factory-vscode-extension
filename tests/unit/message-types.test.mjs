@@ -19,7 +19,7 @@ const contractPanelPath = "src/infrastructure/vscode/windows/contract-panel.ts";
 
 /** The chat webview: chat.js and its feature modules. Its requests go through parseClientMessage. */
 // The notes screen moved from chat/ to control/notes/ (unit E10); it keeps the chat feature module contract.
-const isChatSource = path => ["static/js/chat.js", "static/js/control/home/home.js", "static/js/settings-home.js"].includes(path) || /^static\/js\/(?:chat\/(?:[^/]+\/)?|control\/notes\/)[^/]+\.js$/.test(path);
+const isChatSource = path => ["static/js/chat.js", "static/js/control/home/home.js", "static/js/settings-home.js"].includes(path) || /^static\/js\/(?:chat\/(?:[^/]+\/)?|control\/(?:notes|helpers)\/)[^/]+\.js$/.test(path);
 /** The contract panel is a second webview whose host reads its requests without parseClientMessage. */
 const contractSource = "static/js/contracts.js";
 const secretManagerSource = "static/js/secret-manager.js";
@@ -108,7 +108,7 @@ const intentionallyUnhandled = [
  * Key: "<file> <argument source>"; value: every type that call can send.
  */
 const dynamicSends = {
-  // Relay of the already audited maestro, queue, performer and role-pool send sites; navigation is consumed locally.
+  // Relay of the already audited helper board, queue, performer and role-pool send sites; navigation is consumed locally.
   'static/js/boot/control-center.js message': [],
   // A private iframe transport wraps HostMessage; it is not a ClientMessage send.
   'static/js/control/owners/work-detail.js { channel: "agent-factory-work-host", chatId, action: data.message ? "message" : "mode", ...data }': [],
@@ -125,7 +125,7 @@ const dynamicSends = {
   // task-actions.js (split from task-flow.js at unit 30): target holds only the validated task-deletion target fields.
   'static/js/chat/helpers/task-actions.js { type: "task.delete", ...target }': ["task.delete"],
   // workers-view.js workerAction: `message` is one of the literal worker actions built by the worker detail.
-  'static/js/chat/conductor/workers-view.js message': ["worker.command", "worker.stop", "worker.handoff"]
+  'static/js/control/helpers/helper-view.js message': ["worker.command", "worker.stop", "worker.handoff"]
 };
 
 const usedDynamicSends = new Set();

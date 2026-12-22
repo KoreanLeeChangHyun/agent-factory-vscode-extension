@@ -6,7 +6,7 @@ const path = require('node:path');
 // The status line above the composer starts on the prompt text edge, sits just above the composer,
 // and clears on its own once a run ends with nothing left to do.
 async function checkStatusPlacement(page) {
-  const artifacts = artifactDirectory('maestro-screen-draft');
+  const artifacts = artifactDirectory('board-screen-draft');
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify({
     panelId: 'placement', role: 'main', uiLanguage: 'ko', model: 'gpt-6-astra', reasoning: 'high', draft: '', timeline: []
   })));

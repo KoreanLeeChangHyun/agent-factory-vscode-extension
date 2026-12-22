@@ -141,11 +141,11 @@ export class ComposerSettings {
   }
 
   /**
-   * One send's models after the plugin's automatic switch: every role, the conductor included, whose provider's usage
+   * One send's models after the plugin's automatic switch: every role, the owner included, whose provider's usage
    * limit ran out takes the plugin's fallback for that role (`send` undefined when nothing switches). The plugin applies
    * the same switch to any send that reaches it unswitched; taking it here keeps the session's provider move and the
    * delegated-role guidance in step with it. `chat` lists the switches of the chat's whole role set, whichever roles
-   * this send carries: a report delivery carries only the conductor and otherwise read as a new switch or a return
+   * this send carries: a report delivery carries only the owner and otherwise read as a new switch or a return
    * (observed 2026-10-18 in provider-switch).
    */
   public async sendSwitch(projectRoot: string | undefined, chat: { readonly model?: string; readonly reasoning?: string; readonly agentModels?: AgentModels },

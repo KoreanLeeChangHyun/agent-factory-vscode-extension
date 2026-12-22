@@ -66,8 +66,8 @@ async function checkQueryActions(page) {
       await emit(chat, { type: 'conversation.history', agentId: 'main-actions', history: { conversationId: 'original', messages: timeline.slice(0, 40) } });
     });
     await emit(chat, { type: 'conversation.history', agentId: 'main-actions', history: { conversationId: 'original', messages: timeline.slice(40), nextBefore: 'run-40' } });
-    controller.recordFlow(root, 'chat-actions', '담당자', { route: { messageId: 'q0', request: '질의 확인 테스트 0', producer: 'host', revision: 1, agentId: 'main-actions', status: 'completed' } }, 'soloist');
-    controller.recordFlow(root, 'chat-actions', '담당자', { output: { id: 'answer', producer: 'host', revision: 1, runs: [{ agentId: 'main-actions', runId: 'run-0', messageIds: ['q0'], request: '질의 확인 테스트 0', status: 'completed', final: true, text: '답변' }] } }, 'soloist');
+    controller.recordFlow(root, 'chat-actions', '담당자', { route: { messageId: 'q0', request: '질의 확인 테스트 0', producer: 'host', revision: 1, agentId: 'main-actions', status: 'completed' } }, 'owner');
+    controller.recordFlow(root, 'chat-actions', '담당자', { output: { id: 'answer', producer: 'host', revision: 1, runs: [{ agentId: 'main-actions', runId: 'run-0', messageIds: ['q0'], request: '질의 확인 테스트 0', status: 'completed', final: true, text: '답변' }] } }, 'owner');
     await controller.flowHost.deliverFlows(root, center);
     const row = page.locator('.work-list [data-kind="request"]'), confirm = row.getByRole('button', { name: '확인 완료', exact: true });
     assert.equal(await confirm.count(), 0, 'Completed requests no longer expose a manual review button');

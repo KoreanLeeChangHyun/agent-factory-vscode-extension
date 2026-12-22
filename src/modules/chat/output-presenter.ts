@@ -27,7 +27,7 @@ export interface MessageRoute {
   readonly sessionStatus?: "unknown" | "failed";
   readonly sessionError?: string;
   /**
-   * The start failure the queue ledger recorded (unit E11; plugin `conductor_queue.py start-failed`, the same code and
+   * The start failure the queue ledger recorded (unit E11; plugin `chat_queue.py start-failed`, the same code and
    * message): the chosen session never took the message, so it waits nowhere. Screens show this record as it is.
    */
   readonly startFailure?: { readonly code: string; readonly message?: string };
@@ -134,7 +134,7 @@ export class ChatOutputPresenter {
     return [...this.groups].map(([id, group]) => ({ id, runs: [...group.runs.values()] }));
   }
 
-  /** Explicitly related sources for the receiving conductor; unfinished answers never masquerade as final text. */
+  /** Explicitly related sources for the receiving owner; unfinished answers never masquerade as final text. */
   public relatedSources(ids: readonly string[]): readonly PresentedRun[] {
     return ids.flatMap(id => this.history.has(id) ? [this.history.get(id)!] : [...this.groups.get(id)?.runs.values() ?? []])
       .map(run => ({ ...run, text: run.final ? run.text : "", messageIds: [...run.messageIds], conflicts: [...run.conflicts] }));

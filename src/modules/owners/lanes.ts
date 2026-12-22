@@ -28,7 +28,7 @@ const log = diagnostics("controller");
 export interface DelegationCapabilities {
   readonly workProfile: boolean; readonly failureClass: boolean; readonly taskWorkspaces: boolean; readonly workIsolation: boolean;
   readonly restrictedWorkProfiles: boolean; readonly roleDirectExceptions: boolean; readonly taskAllocation: boolean;
-  readonly modelRecommendation: boolean; readonly conductorGuidance: boolean;
+  readonly modelRecommendation: boolean; readonly delegationGuidance: boolean;
 }
 
 /** Messages merged into one request: its text, attachments and settings, and each message's own submission. */
@@ -390,7 +390,7 @@ Answer the Human's current question without cancelling these workflows. For task
 
   /** What the installed runtime advertises: it accepts `--work-profile` (an older one rejects the unknown flag) and reports `failureClass`. */
   protected async delegationCapabilities(execution: ExecutionOptions): Promise<DelegationCapabilities> {
-    const none = { workProfile: false, failureClass: false, taskWorkspaces: false, workIsolation: false, restrictedWorkProfiles: false, roleDirectExceptions: false, taskAllocation: false, modelRecommendation: false, conductorGuidance: false };
+    const none = { workProfile: false, failureClass: false, taskWorkspaces: false, workIsolation: false, restrictedWorkProfiles: false, roleDirectExceptions: false, taskAllocation: false, modelRecommendation: false, delegationGuidance: false };
     // A direct session may start helpers (Human decision 2026-11-10), so every route learns the dispatch flags.
     // Same cached probe the dispatch itself uses; a failed probe only omits the instructions.
     try {
@@ -398,7 +398,7 @@ Answer the Human's current question without cancelling these workflows. For task
       return { workProfile: submit.workProfile === true, failureClass: submit.failureClass === true, taskWorkspaces: submit.taskWorkspaces === true, workIsolation: submit.workIsolation === true,
         restrictedWorkProfiles: submit.workProfile === true && submit.restrictedWorkProfiles === true, roleDirectExceptions: submit.roleDirectExceptions === true, taskAllocation: submit.taskAllocation === true,
         modelRecommendation: submit.taskAllocation === true && submit.modelRecommendation === true,
-        conductorGuidance: submit.conductorGuidance === true };
+        delegationGuidance: submit.delegationGuidance === true };
     } catch { return none; }
   }
 }

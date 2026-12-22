@@ -1,4 +1,4 @@
-globalThis.AgentFactoryChat.maestro = function (host) {
+globalThis.AgentFactoryChat.helperBoard = function (host) {
   "use strict";
   // The view's shared state and functions; flow-view.js and workers-view.js add theirs (unit E8 split).
   const c = { host };
@@ -12,33 +12,33 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   const { state, t, vscode, persist } = host; c.state = state; c.t = t; c.vscode = vscode; c.persist = persist;
   const language = host.language || "en"; c.language = language;
   const app = globalThis.AgentFactoryChat;
-  app.maestroFlowView(c);
-  app.maestroWorkerView(c); c.app = app;
-  const center = document.getElementById("maestro-center"); c.center = center;
-  const workspace = document.getElementById("maestro-workspace");
-  const splitter = document.getElementById("maestro-splitter");
-  const list = document.getElementById("maestro-tasks"); c.list = list;
-  const detail = document.getElementById("maestro-detail"); c.detail = detail;
+  app.boardFlowView(c);
+  app.boardWorkerView(c); c.app = app;
+  const center = document.getElementById("board-center"); c.center = center;
+  const workspace = document.getElementById("board-workspace");
+  const splitter = document.getElementById("board-splitter");
+  const list = document.getElementById("board-tasks"); c.list = list;
+  const detail = document.getElementById("board-detail"); c.detail = detail;
   // The list is drawn only while it has a box: the control center keeps it hidden behind the work screen, where it was
   // rebuilt on every 5-second refresh (measured 2026-12-08: about 40 ms per refresh for 443 task cards). The detail
   // still follows every refresh. A list that skipped refreshes is drawn from the latest records when it is shown again.
   let listStale = false;
   const listShown = () => list.checkVisibility ? list.checkVisibility() : list.getClientRects().length > 0;
   if (typeof ResizeObserver === "function") new ResizeObserver(() => { if (listStale && listShown()) render(); }).observe(list);
-  const scope = document.getElementById("maestro-scope");
-  const statusOptions = document.getElementById("maestro-status-options");
-  const statusSummary = document.getElementById("maestro-status-summary");
-  const showHidden = document.getElementById("maestro-show-hidden");
-  const search = document.getElementById("maestro-search");
-  const workerView = document.getElementById("maestro-workers-view");
-  const taskView = document.getElementById("maestro-tasks-view");
-  const workerCount = document.getElementById("maestro-workers-count");
-  const filterToggle = document.getElementById("maestro-filter-toggle");
-  const filterPopover = document.getElementById("maestro-filter-popover");
-  const filterCount = document.getElementById("maestro-filter-count");
-  const scopeSwitch = document.getElementById("maestro-scope-switch");
-  const scopeActive = document.getElementById("maestro-scope-active");
-  const scopeAll = document.getElementById("maestro-scope-all");
+  const scope = document.getElementById("board-scope");
+  const statusOptions = document.getElementById("board-status-options");
+  const statusSummary = document.getElementById("board-status-summary");
+  const showHidden = document.getElementById("board-show-hidden");
+  const search = document.getElementById("board-search");
+  const workerView = document.getElementById("board-workers-view");
+  const taskView = document.getElementById("board-tasks-view");
+  const workerCount = document.getElementById("board-workers-count");
+  const filterToggle = document.getElementById("board-filter-toggle");
+  const filterPopover = document.getElementById("board-filter-popover");
+  const filterCount = document.getElementById("board-filter-count");
+  const scopeSwitch = document.getElementById("board-scope-switch");
+  const scopeActive = document.getElementById("board-scope-active");
+  const scopeAll = document.getElementById("board-scope-all");
   // Team history per worker (loop.py team-history): the latest request ID wins, so a slower, older reply is dropped.
   c.teamHistory = {}; let teamHistoryRequest = 0; let teamHistoryVersion = 0;
   function setFilterPopover(open, returnFocus = false) {
@@ -54,7 +54,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   document.addEventListener("keydown", event => {
     if (event.key === "Escape" && !filterPopover.hidden) { event.preventDefault(); setFilterPopover(false, true); }
   });
-  const filterStatusLabel = id => globalThis.AgentFactoryRunStatus.maestro.ownFilterLabel.includes(id) ? t("maestro.filterStatus." + id) : stateLabel(id);
+  const filterStatusLabel = id => globalThis.AgentFactoryRunStatus.helperBoard.ownFilterLabel.includes(id) ? t("helperBoard.filterStatus." + id) : stateLabel(id);
   function selectedStatuses() {
     const value = state.centerFilter?.status;
     return (Array.isArray(value) ? value : value ? [value] : []).filter(id => statuses.includes(id));
@@ -71,13 +71,13 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     const count = [selected.length, scope.value, showHidden?.checked].filter(Boolean).length;
     filterCount.textContent = count ? String(count) : "";
     filterCount.hidden = count === 0;
-    const summary = selected.length ? selected.map(filterStatusLabel).join(" · ") : t("maestro.all");
+    const summary = selected.length ? selected.map(filterStatusLabel).join(" · ") : t("helperBoard.all");
     if (statusSummary) statusSummary.textContent = summary;
-    filterToggle.setAttribute("aria-label", t("maestro.filtersApplied", count) + " · " + t("maestro.status") + ": " + summary);
+    filterToggle.setAttribute("aria-label", t("helperBoard.filtersApplied", count) + " · " + t("helperBoard.status") + ": " + summary);
   }
   // Supervision report: verdicts of unfinished loops, read once per click (operation_records.py supervise --dry-run).
-  document.getElementById("maestro-supervision")?.addEventListener("click", c.requestSupervision);
-  const statuses = globalThis.AgentFactoryRunStatus.maestro.filters;
+  document.getElementById("board-supervision")?.addEventListener("click", c.requestSupervision);
+  const statuses = globalThis.AgentFactoryRunStatus.helperBoard.filters;
   const sections = ["attention", "active", "recent", "earlier"];
   const PROFILE_ROLES = { work: "expert", workLight: "worker", explore: "explorer", scribe: "scribe", designer: "designer" }; c.PROFILE_ROLES = PROFILE_ROLES;
   let observedAt, error, notice, loading = true;
@@ -127,7 +127,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     notice = typeof text === "string" ? text : "";
     c.renderKey = undefined; render();
   }
-  document.getElementById("maestro-refresh").addEventListener("click", request);
+  document.getElementById("board-refresh").addEventListener("click", request);
   function changeView(view) {
     state.centerView = view;
     state.centerFilter = { ...state.centerFilter, status: [] };
@@ -147,7 +147,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   // Arrow keys walk the visible rows like a list; Enter/Space keep the native button activation.
   list.addEventListener("keydown", event => {
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-    const items = [...list.querySelectorAll(".maestro-row:not(.maestro-worker-row), .maestro-worker-model, .maestro-worker-select, .maestro-history-button, .maestro-worker-hide, .maestro-session-open, .maestro-worker-work button, .maestro-card, .maestro-section-toggle")].filter(item => !item.disabled && !item.hidden && item.tabIndex >= 0);
+    const items = [...list.querySelectorAll(".board-row:not(.board-worker-row), .board-worker-model, .board-worker-select, .board-history-button, .board-worker-hide, .board-session-open, .board-worker-work button, .board-card, .board-section-toggle")].filter(item => !item.disabled && !item.hidden && item.tabIndex >= 0);
     const index = items.indexOf(document.activeElement);
     if (index < 0) return;
     event.preventDefault();
@@ -177,8 +177,8 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   });
   function visibilityButton(agentId) {
     const hidden = (state.hiddenWorkers || []).includes(agentId);
-    const label = t(hidden ? "maestro.showWorker" : "maestro.hideWorker") + " · " + agentId;
-    const control = button("", () => { visibilityPending = agentId; vscode.postMessage({ type: "worker.visibility", agentId, hidden: !hidden }); }, "maestro-icon-button maestro-worker-hide");
+    const label = t(hidden ? "helperBoard.showWorker" : "helperBoard.hideWorker") + " · " + agentId;
+    const control = button("", () => { visibilityPending = agentId; vscode.postMessage({ type: "worker.visibility", agentId, hidden: !hidden }); }, "board-icon-button board-worker-hide");
     control.disabled = Boolean(visibilityPending);
     control.dataset.visibilityWorker = agentId;
     control.title = label; control.setAttribute("aria-label", label);
@@ -241,7 +241,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     c.orderPending = Math.max(0, c.orderPending - 1);
     // The last answer is what the host keeps; a failed save shows the kept order with its error.
     if (!c.orderPending && Array.isArray(message.order)) state.workerOrder = message.order;
-    c.orderError = message.error ? t("maestro.orderFailed", message.error) : undefined;
+    c.orderError = message.error ? t("helperBoard.orderFailed", message.error) : undefined;
     persist(false);
     c.renderKey = undefined; render();
   }
@@ -260,11 +260,11 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   function applyListWidth() {
     if (Number.isFinite(state.centerListWidth)) {
       const width = clampList(state.centerListWidth);
-      workspace.style.setProperty("--maestro-list-width", width + "px");
+      workspace.style.setProperty("--board-list-width", width + "px");
       splitter.setAttribute("aria-valuenow", String(width));
     } else {
       // Default: the panes share the width (the list at least its minimum).
-      workspace.style.removeProperty("--maestro-list-width");
+      workspace.style.removeProperty("--board-list-width");
       splitter.setAttribute("aria-valuenow", String(Math.round(list.getBoundingClientRect().width)));
     }
     const { min, max } = listBounds();
@@ -333,7 +333,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     c.renderKey = undefined;
     render();
     detail.scrollTop = 0;
-    const history = detail.querySelector(".maestro-worker-history-block");
+    const history = detail.querySelector(".board-worker-history-block");
     if (history) history.scrollTop = 0;
     if (section === "history" && history) history.focus({ preventScroll: true }); else detail.focus();
     persist(false);
@@ -349,20 +349,20 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     persist(false);
   }
   function stateLabel(value) {
-    if (!value) return t("maestro.unconfirmed");
-    return [...statuses, "pending", "queued", "verifying"].includes(value) ? t("maestro.recordedState." + value) : value;
+    if (!value) return t("helperBoard.unconfirmed");
+    return [...statuses, "pending", "queued", "verifying"].includes(value) ? t("helperBoard.recordedState." + value) : value;
   }
   function verificationLabel(task) {
-    return task.verificationDisposition === "not-requested" ? t("maestro.notRequested")
-      : task.verificationDisposition === "human-skipped" ? t("maestro.humanSkipped") : stateLabel(task.verificationStatus);
+    return task.verificationDisposition === "not-requested" ? t("helperBoard.notRequested")
+      : task.verificationDisposition === "human-skipped" ? t("helperBoard.humanSkipped") : stateLabel(task.verificationStatus);
   }
   function integrationSummary(task) {
-    return task.integration?.length ? task.integration.map(value => [value.repository, value.phase || t("maestro.unconfirmed"), value.mergeCommit].filter(Boolean).join(" · ")).join("\n") : t("maestro.unconfirmed");
+    return task.integration?.length ? task.integration.map(value => [value.repository, value.phase || t("helperBoard.unconfirmed"), value.mergeCommit].filter(Boolean).join(" · ")).join("\n") : t("helperBoard.unconfirmed");
   }
   function resultSummary(run) {
-    if (run?.result?.availability === "error") return t("maestro.resultError", run.result.error || t("maestro.unconfirmed"));
-    if (run?.result?.availability === "recorded") return run.result.summary || t("maestro.resultEmpty");
-    return t("maestro.unrecorded");
+    if (run?.result?.availability === "error") return t("helperBoard.resultError", run.result.error || t("helperBoard.unconfirmed"));
+    if (run?.result?.availability === "recorded") return run.result.summary || t("helperBoard.resultEmpty");
+    return t("helperBoard.unrecorded");
   }
   // Only the profile recorded on the run (or Main's accepted allocation) names the role; nothing is inferred from the model.
   function roleOf(run, task, agentId) {
@@ -373,7 +373,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   }
   function roleBadge(run, task, agentId) {
     const role = roleOf(run, task, agentId);
-    const badge = node("span", t(role === "verifier" ? "ui.verification.role" : role ? "flow.role." + role : run ? "flow.role.unavailable" : "flow.role.unassigned"), "maestro-role");
+    const badge = node("span", t(role === "verifier" ? "ui.verification.role" : role ? "flow.role." + role : run ? "flow.role.unavailable" : "flow.role.unassigned"), "board-role");
     if (role) badge.dataset.agentRole = role;
     else badge.dataset.unrecorded = "true";
     return badge;
@@ -381,22 +381,22 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   // The common status dot (unit E8): the label carries the meaning, the dot its tone, and a running one pulses.
   const STATE_TONES = { running: "active", waiting: "active", verifying: "attention", blocked: "attention", decision: "attention", completed: "success", failed: "error" };
   function stateBadge(value, label = stateLabel(value), title) {
-    const badge = node("span", undefined, "maestro-state");
+    const badge = node("span", undefined, "board-state");
     badge.dataset.status = value;
-    badge.append(globalThis.AgentFactoryComponents.statusDot({ tone: STATE_TONES[value] || "neutral", pulse: value === "running" }), node("span", label, "maestro-state-label"));
+    badge.append(globalThis.AgentFactoryComponents.statusDot({ tone: STATE_TONES[value] || "neutral", pulse: value === "running" }), node("span", label, "board-state-label"));
     if (title) badge.title = title;
     return badge;
   }
   const activityTime = run => run?.finishedAt || run?.updatedAt || run?.startedAt || run?.acceptedAt;
   const latestRun = runs => [...(runs || [])].sort((left, right) => String(activityTime(left) || "").localeCompare(String(activityTime(right) || ""))).at(-1); c.latestRun = latestRun;
   // A worker assignment as a row: its newest run, recorded state and activity time; from the assignment alone.
-  const indexWorkers = app.maestroWorkerIndexer(value => {
+  const indexWorkers = app.boardWorkerIndexer(value => {
     const run = latestRun(value.runs);
-    return { ...value, run, status: app.maestroAssignment(value.task, run), at: activityTime(run) || value.entry.updatedAt };
+    return { ...value, run, status: app.boardAssignment(value.task, run), at: activityTime(run) || value.entry.updatedAt };
   });
   // A running row shows how long its run has been executing; anything else shows when it last changed.
   function timeLabel(run, fallback) {
-    const element = node("span", undefined, "maestro-time");
+    const element = node("span", undefined, "board-time");
     const start = Date.parse(run?.startedAt);
     if (run?.status === "running" && Number.isFinite(start)) {
       element.dataset.durationStart = String(start);
@@ -415,19 +415,19 @@ globalThis.AgentFactoryChat.maestro = function (host) {
         : seconds < 3600 ? t("flow.duration.minutes", Math.floor(seconds / 60)) : t("flow.duration.hours", Math.round(seconds / 360) / 10);
       element.title = t("flow.duration.elapsed", Math.floor(seconds), absolute(new Date(start).toISOString()));
     } else if (element.dataset.timeAt) {
-      element.textContent = app.maestroRelative(element.dataset.timeAt, Date.now(), language);
+      element.textContent = app.boardRelative(element.dataset.timeAt, Date.now(), language);
       element.title = absolute(element.dataset.timeAt);
     } else {
       element.textContent = "—";
-      element.title = t("maestro.unrecorded");
+      element.title = t("helperBoard.unrecorded");
     }
   }
   const clock = setInterval(() => {
-    if (!document.hidden) for (const element of center.querySelectorAll(".maestro-time")) updateTime(element);
+    if (!document.hidden) for (const element of center.querySelectorAll(".board-time")) updateTime(element);
   }, 30_000);
   clock.unref?.();
   function disclosure(key, label, defaultOpen = true) {
-    const section = node("details", undefined, "maestro-group");
+    const section = node("details", undefined, "board-group");
     section.open = state.centerCollapsed?.[key] === undefined ? defaultOpen : !state.centerCollapsed[key];
     const summary = node("summary"); summary.dataset.centerGroup = key;
     summary.append(icon("M6 3l5 5-5 5"), node("span", label));
@@ -442,12 +442,12 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   }
   function field(container, label, value, className) {
     const term = node("dt", label);
-    const description = node("dd", value === undefined || value === null || value === "" ? t("maestro.unrecorded") : String(value), className);
+    const description = node("dd", value === undefined || value === null || value === "" ? t("helperBoard.unrecorded") : String(value), className);
     container.append(term, description);
     return description;
   }
   function block(title, ...children) {
-    const section = node("section", undefined, "maestro-block");
+    const section = node("section", undefined, "board-block");
     section.append(node("h3", title), ...children);
     detail.append(section);
     return section;
@@ -457,53 +457,53 @@ globalThis.AgentFactoryChat.maestro = function (host) {
       ...(run ? { agentId: run.agentId, runId: run.runId } : {}) });
   }
   function runBlock(entry, task, run, workers, heading = !workers) {
-    const section = node("section", undefined, "maestro-run");
+    const section = node("section", undefined, "board-run");
     // A single run in the worker view is already described by the detail header.
     if (heading) {
-      const row = node("div", undefined, "maestro-run-heading");
-      row.append(roleBadge(run, task), node("span", run.model || t("flow.model.unavailable"), "maestro-model"), stateBadge(app.maestroActivity(run)), timeLabel(run));
+      const row = node("div", undefined, "board-run-heading");
+      row.append(roleBadge(run, task), node("span", run.model || t("flow.model.unavailable"), "board-model"), stateBadge(app.boardActivity(run)), timeLabel(run));
       section.append(row);
     }
-    if (!workers) section.append(node("p", run.agentId, "maestro-identity"));
-    const result = node("p", resultSummary(run), "maestro-result");
+    if (!workers) section.append(node("p", run.agentId, "board-identity"));
+    const result = node("p", resultSummary(run), "board-result");
     if (run.result?.availability === "error") result.dataset.error = "true";
-    section.append(node("h4", t("maestro.result")), result);
-    const actions = node("div", undefined, "maestro-actions");
-    const original = button(t("maestro.resultOriginal"), () => openMessage(entry, task, "result", run), "maestro-button is-primary");
+    section.append(node("h4", t("helperBoard.result")), result);
+    const actions = node("div", undefined, "board-actions");
+    const original = button(t("helperBoard.resultOriginal"), () => openMessage(entry, task, "result", run), "board-button is-primary");
     original.disabled = run.result?.availability !== "recorded";
-    actions.append(original, button(t("maestro.run"), () => openMessage(entry, task, "run", run), "maestro-button"));
+    actions.append(original, button(t("helperBoard.run"), () => openMessage(entry, task, "run", run), "board-button"));
     section.append(actions);
     const paths = run.receipt?.changedPaths;
-    const artifacts = node("ul", undefined, "maestro-paths");
+    const artifacts = node("ul", undefined, "board-paths");
     if (Array.isArray(paths) && paths.length) for (const path of paths) artifacts.append(node("li", path));
-    else artifacts.append(node("li", Array.isArray(paths) ? t("maestro.none") : t("maestro.unrecorded"), "is-empty"));
-    section.append(node("h4", t("maestro.artifacts")), artifacts);
+    else artifacts.append(node("li", Array.isArray(paths) ? t("helperBoard.none") : t("helperBoard.unrecorded"), "is-empty"));
+    section.append(node("h4", t("helperBoard.artifacts")), artifacts);
     if (run.role === "work") {
-      section.append(node("h4", t("maestro.checks") + " · " + (run.receipt?.checksRun === true ? t("maestro.checksPerformed")
-        : run.receipt?.checksRun === false ? t("maestro.checksNotRun") : t("maestro.unconfirmed"))),
-      node("p", run.receipt?.checks || t("maestro.unrecorded"), "maestro-text"));
+      section.append(node("h4", t("helperBoard.checks") + " · " + (run.receipt?.checksRun === true ? t("helperBoard.checksPerformed")
+        : run.receipt?.checksRun === false ? t("helperBoard.checksNotRun") : t("helperBoard.unconfirmed"))),
+      node("p", run.receipt?.checks || t("helperBoard.unrecorded"), "board-text"));
     } else {
-      section.append(node("h4", t("maestro.recordedVerification")), node("p", run.verification
-        ? t(run.verification.decision === "pass" ? "maestro.verificationPass" : "maestro.verificationFail") : t("maestro.unconfirmed"), "maestro-text"));
+      section.append(node("h4", t("helperBoard.recordedVerification")), node("p", run.verification
+        ? t(run.verification.decision === "pass" ? "helperBoard.verificationPass" : "helperBoard.verificationFail") : t("helperBoard.unconfirmed"), "board-text"));
       if (run.verification) {
-        section.append(node("h4", t("maestro.verifiedWork")), node("p", run.verification.verifiedWorkRunId, "maestro-identity"));
+        section.append(node("h4", t("helperBoard.verifiedWork")), node("p", run.verification.verifiedWorkRunId, "board-identity"));
         for (const finding of run.verification.findings) {
-          const item = node("div", undefined, "maestro-finding");
-          item.append(node("h4", t("maestro.finding")), node("p", [finding.id, finding.path, finding.location].filter(Boolean).join(" · "), "maestro-identity"),
-            node("p", finding.problem, "maestro-text"), node("p", finding.evidence, "maestro-text"), node("p", finding.correction, "maestro-text"));
+          const item = node("div", undefined, "board-finding");
+          item.append(node("h4", t("helperBoard.finding")), node("p", [finding.id, finding.path, finding.location].filter(Boolean).join(" · "), "board-identity"),
+            node("p", finding.problem, "board-text"), node("p", finding.evidence, "board-text"), node("p", finding.correction, "board-text"));
           section.append(item);
         }
       }
     }
     // Exact identities, instants and accounting stay available without crowding the summary.
-    const lines = [t("maestro.runIdentity") + ": " + run.agentId + "/" + run.runId];
-    for (const key of ["acceptedAt", "startedAt", "finishedAt", "updatedAt", "attempt", "errorCode"]) lines.push(key + ": " + (run[key] ?? t("maestro.unrecorded")));
-    lines.push("receipt: " + (run.receipt?.outcome ?? t("maestro.unconfirmed")));
-    lines.push(t("maestro.accounting"));
-    for (const key of ["inputTokens", "cachedInputTokens", "outputTokens", "reasoningOutputTokens"]) lines.push(key + ": " + (run.usage?.[key] ?? t("maestro.unrecorded")));
-    for (const [label, record] of [["context", run.context], ["handoff", run.handoff]]) lines.push(label + ": " + (record ? JSON.stringify(record) : t("maestro.unrecorded")));
-    for (const message of (state.timeline || []).filter(value => value.type === "user" && typeof run.parentRunId === "string" && value.submission?.runId === run.parentRunId)) lines.push("message: " + message.id + " · received: " + (message.submittedAt ?? t("maestro.unrecorded")) + " · accepted: " + (message.submission.acceptedAt ?? t("maestro.unrecorded")));
-    const records = disclosure(JSON.stringify(["records", run.agentId, run.runId]), t("maestro.records"), false);
+    const lines = [t("helperBoard.runIdentity") + ": " + run.agentId + "/" + run.runId];
+    for (const key of ["acceptedAt", "startedAt", "finishedAt", "updatedAt", "attempt", "errorCode"]) lines.push(key + ": " + (run[key] ?? t("helperBoard.unrecorded")));
+    lines.push("receipt: " + (run.receipt?.outcome ?? t("helperBoard.unconfirmed")));
+    lines.push(t("helperBoard.accounting"));
+    for (const key of ["inputTokens", "cachedInputTokens", "outputTokens", "reasoningOutputTokens"]) lines.push(key + ": " + (run.usage?.[key] ?? t("helperBoard.unrecorded")));
+    for (const [label, record] of [["context", run.context], ["handoff", run.handoff]]) lines.push(label + ": " + (record ? JSON.stringify(record) : t("helperBoard.unrecorded")));
+    for (const message of (state.timeline || []).filter(value => value.type === "user" && typeof run.parentRunId === "string" && value.submission?.runId === run.parentRunId)) lines.push("message: " + message.id + " · received: " + (message.submittedAt ?? t("helperBoard.unrecorded")) + " · accepted: " + (message.submission.acceptedAt ?? t("helperBoard.unrecorded")));
+    const records = disclosure(JSON.stringify(["records", run.agentId, run.runId]), t("helperBoard.records"), false);
     records.append(node("pre", lines.join("\n")));
     section.append(records);
     return section;
@@ -514,11 +514,11 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     const entries = state.projectTasks || [];
     const filter = state.centerFilter || {};
     const workers = state.centerView === "workers";
-    const key = [entries, state.centerSelection, state.centerFilter, state.centerView, state.centerDetailOpen, state.workerOrder, c.orderError, loading, error, notice, observedAt, t("maestro.center"), state.team, state.centerScope, state.hiddenWorkers, teamHistoryVersion];
+    const key = [entries, state.centerSelection, state.centerFilter, state.centerView, state.centerDetailOpen, state.workerOrder, c.orderError, loading, error, notice, observedAt, t("helperBoard.center"), state.team, state.centerScope, state.hiddenWorkers, teamHistoryVersion];
     const drawList = listShown();
     if (c.renderKey && key.every((value, i) => value === c.renderKey[i]) && !(listStale && drawList)) return;
     // Native <details> toggle events are queued; capture actual open state before a fast refresh replaces nodes.
-    for (const group of detail.querySelectorAll(".maestro-group")) {
+    for (const group of detail.querySelectorAll(".board-group")) {
       const groupKey = group.querySelector(":scope > summary")?.dataset.centerGroup;
       if (groupKey) state.centerCollapsed = { ...state.centerCollapsed, [groupKey]: !group.open };
     }
@@ -533,8 +533,8 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     const fieldFocus = detail.contains(focused) && focused.id && ["TEXTAREA", "INPUT", "SELECT"].includes(focused.tagName)
       ? { id: focused.id, start: focused.selectionStart, end: focused.selectionEnd, scroll: focused.scrollTop } : undefined;
     const detailScroll = detail.scrollTop, listScroll = list.scrollTop;
-    const historyScroll = detail.querySelector(".maestro-worker-history-block")?.scrollTop || 0;
-    const historyFocused = focused?.classList?.contains("maestro-worker-history-block");
+    const historyScroll = detail.querySelector(".board-worker-history-block")?.scrollTop || 0;
+    const historyFocused = focused?.classList?.contains("board-worker-history-block");
     const mainIds = [...new Set(entries.map(entry => entry.mainAgentId).filter(Boolean))];
     function options(element, values, value) {
       if (!element) return;
@@ -545,15 +545,15 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     }
     workerView?.setAttribute("aria-selected", String(workers)); taskView?.setAttribute("aria-selected", String(state.centerView === "tasks"));
     workerView?.setAttribute("tabindex", workers ? "0" : "-1"); taskView?.setAttribute("tabindex", state.centerView === "tasks" ? "0" : "-1");
-    list.setAttribute("aria-label", t(workers ? "maestro.workers" : "maestro.tasks"));
+    list.setAttribute("aria-label", t(workers ? "helperBoard.workers" : "helperBoard.tasks"));
     list.classList.toggle("is-workers", workers);
-    options(scope, [["", t("maestro.scope") + ": " + t("maestro.all")], ...mainIds.map(id => [id, id])], filter.scope);
+    options(scope, [["", t("helperBoard.scope") + ": " + t("helperBoard.all")], ...mainIds.map(id => [id, id])], filter.scope);
     if (statusOptions && !statusOptions.children.length) {
       for (const id of ["", ...statuses]) {
         const label = node("label");
         const input = node("input"); input.type = "checkbox"; input.dataset.status = id;
-        input.id = "maestro-status-" + (id || "all");
-        label.append(input, node("span", id ? filterStatusLabel(id) : t("maestro.all"))); statusOptions.append(label);
+        input.id = "board-status-" + (id || "all");
+        label.append(input, node("span", id ? filterStatusLabel(id) : t("helperBoard.all"))); statusOptions.append(label);
       }
     }
     for (const input of statusOptions?.querySelectorAll("input") || []) input.checked = input.dataset.status ? selectedStatuses().includes(input.dataset.status) : !selectedStatuses().length;
@@ -562,7 +562,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     const rows = entries.flatMap(entry => entry.tasks.map(task => {
       const latest = latestRun(task.runs);
       const owner = task.workAgentId || task.runs?.find(run => run.role === "work")?.agentId;
-      return { entry, task, owner, status: app.maestroStatus(entry, task), run: latest, at: activityTime(latest) || entry.updatedAt };
+      return { entry, task, owner, status: app.boardStatus(entry, task), run: latest, at: activityTime(latest) || entry.updatedAt };
     }));
     const needle = (filter.search || "").toLocaleLowerCase();
     const matches = value => (!filter.scope || value.entry.mainAgentId === filter.scope) && (!needle ||
@@ -603,19 +603,19 @@ globalThis.AgentFactoryChat.maestro = function (host) {
       && (!activeOnly || ["busy", "queued", "waiting-human", "uncertain"].includes(item.availability) || item.failed.length > 0)
       && (!needle || [item.agentId, item.model, item.lastModel, item.latestRun?.model].join(" ").toLocaleLowerCase().includes(needle))
       && (filter.showHidden || !(state.hiddenWorkers || []).includes(item.agentId))
-      && (!selectedStatuses().length || selectedStatuses().includes(item.availability === "waiting-human" ? "decision" : app.maestroActivity(item.latestRun))) && !filter.scope) : [];
+      && (!selectedStatuses().length || selectedStatuses().includes(item.availability === "waiting-human" ? "decision" : app.boardActivity(item.latestRun))) && !filter.scope) : [];
     if (scopeSwitch) {
       scopeSwitch.hidden = !workers;
-      scopeActive.textContent = t("maestro.scopeActive", activeCount);
-      scopeAll.textContent = t("maestro.scopeAll", listedWorkers.length + (roster ? state.team.workers.filter(item => item.role !== "main" && !listedIds.has(item.agentId)).length : 0));
+      scopeActive.textContent = t("helperBoard.scopeActive", activeCount);
+      scopeAll.textContent = t("helperBoard.scopeAll", listedWorkers.length + (roster ? state.team.workers.filter(item => item.role !== "main" && !listedIds.has(item.agentId)).length : 0));
       scopeActive.setAttribute("aria-pressed", String(scopeChoice === "active")); scopeAll.setAttribute("aria-pressed", String(scopeChoice !== "active"));
       scopeSwitch.dataset.searching = String(Boolean(needle));
-      scopeSwitch.title = needle ? t("maestro.scopeSearchAll") : "";
+      scopeSwitch.title = needle ? t("helperBoard.scopeSearchAll") : "";
     }
     const shown = workers ? visibleWorkers : visible;
     const total = workers ? listedWorkers.length : rows.length;
     if (workerCount) workerCount.textContent = workers ? String(total) : "";
-    workerView?.setAttribute("aria-label", workers ? t("maestro.workers") + " " + total : t("maestro.workers"));
+    workerView?.setAttribute("aria-label", workers ? t("helperBoard.workers") + " " + total : t("helperBoard.workers"));
     const anchor = drawList ? c.listAnchor() : undefined;
     listStale = !drawList;
     if (drawList) {
@@ -628,22 +628,22 @@ globalThis.AgentFactoryChat.maestro = function (host) {
       }
       list.replaceChildren();
       if (notice) {
-        const message = node("p", notice, "maestro-list-notice");
+        const message = node("p", notice, "board-list-notice");
         message.setAttribute("role", "status");
         list.append(message);
       }
       if (error && entries.length) {
-        const problem = node("p", t("maestro.error", error), "maestro-error maestro-list-notice");
+        const problem = node("p", t("helperBoard.error", error), "board-error board-list-notice");
         problem.setAttribute("role", "status");
         list.append(problem);
       }
       const filtered = Boolean(filter.search || selectedStatuses().length || filter.scope);
       const order = (left, right) => String(right.at || "").localeCompare(String(left.at || ""));
-      const sectionOf = value => app.maestroSection(value.status, value.at, now);
+      const sectionOf = value => app.boardSection(value.status, value.at, now);
       const rank = value => sections.indexOf(sectionOf(value));
       // Worker view: one list of workers, each with its assigned task and result. Work-area domains were removed
       // (Human decision 2026-11-05); status and time order the rows, and a saved order (moved by the Human) wins.
-      if (workers && c.orderError) { const problem = node("p", c.orderError, "maestro-error maestro-drag-error maestro-order-error"); problem.setAttribute("role", "alert"); list.append(problem); }
+      if (workers && c.orderError) { const problem = node("p", c.orderError, "board-error board-drag-error board-order-error"); problem.setAttribute("role", "alert"); list.append(problem); }
       if (workers && shown.length) {
         list.append(c.workerListHeader());
         const members = shown.slice();
@@ -659,7 +659,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
           seen.set(key, (seen.get(key) || 0) + 1);
           duplicate.set(worker.agentId, count > 1 ? seen.get(key) : 0);
         }
-        const arranged = app.maestroArrange(sorted, workerOrder());
+        const arranged = app.boardArrange(sorted, workerOrder());
         const place = { group: arranged.map(worker => worker.agentId), known: workerIndex.map(worker => worker.agentId) };
         for (const worker of arranged) list.append(c.workerRowFor({ ...worker, duplicate: duplicate.get(worker.agentId) }, selected, place));
       }
@@ -668,35 +668,35 @@ globalThis.AgentFactoryChat.maestro = function (host) {
         const key = JSON.stringify(["team-only"]);
         const open = Boolean(needle) || state.centerCollapsed?.[key] === false;
         if (!(workers && shown.length)) list.append(c.workerListHeader());
-        list.append(c.groupHeader(key, t("maestro.teamOnly"), teamOnly.length, open, t("maestro.teamOnlyNote")));
+        list.append(c.groupHeader(key, t("helperBoard.teamOnly"), teamOnly.length, open, t("helperBoard.teamOnlyNote")));
         if (open) for (const item of teamOnly) list.append(c.teamOnlyRow(item));
       }
       // Task view: a kanban board with one column per recorded task state; assignees are card details.
       if (!workers && shown.length) {
-        const board = node("div", undefined, "maestro-board");
+        const board = node("div", undefined, "board-board");
         board.setAttribute("role", "group");
-        board.setAttribute("aria-label", t("maestro.tasks"));
+        board.setAttribute("aria-label", t("helperBoard.tasks"));
         for (const [columnId, members] of c.columns.map(([id, states]) => [id, shown.filter(value => states.includes(value.status)).sort(order)])) {
           if (columnId === "unknown" && !members.length) continue;
-          const column = node("section", undefined, "maestro-column");
+          const column = node("section", undefined, "board-column");
           column.dataset.column = columnId;
-          const heading = node("h3", undefined, "maestro-column-title");
-          heading.append(node("span", t("maestro.column." + columnId)), node("span", String(members.length), "maestro-count"));
-          const cards = node("div", undefined, "maestro-cards");
+          const heading = node("h3", undefined, "board-column-title");
+          heading.append(node("span", t("helperBoard.column." + columnId)), node("span", String(members.length), "board-count"));
+          const cards = node("div", undefined, "board-cards");
           for (const value of members) cards.append(c.cardFor(value, selected));
-          if (!members.length) cards.append(node("p", t("maestro.none"), "maestro-column-empty"));
+          if (!members.length) cards.append(node("p", t("helperBoard.none"), "board-column-empty"));
           column.append(heading, cards);
           board.append(column);
         }
         list.append(board);
       }
       if (!shown.length && !teamOnly.length && (loading || error || activeOnly || !entries.length)) {
-        const empty = node("div", undefined, "maestro-empty");
-        empty.append(loading ? globalThis.AgentFactoryLoading.skeleton(t("maestro.loading"), 4) : node("p", error ? t("maestro.error", error) : activeOnly && entries.length ? t("maestro.scopeActiveEmpty") : t("maestro.noRecords")));
-        if (!loading && activeOnly && entries.length) empty.append(button(t("maestro.scopeShowAll"), () => { setScope("all"); scopeAll?.focus(); }, "maestro-button"));
-        if (!loading && entries.length && filtered) empty.append(button(t("maestro.clearFilters"), () => {
+        const empty = node("div", undefined, "board-empty");
+        empty.append(loading ? globalThis.AgentFactoryLoading.skeleton(t("helperBoard.loading"), 4) : node("p", error ? t("helperBoard.error", error) : activeOnly && entries.length ? t("helperBoard.scopeActiveEmpty") : t("helperBoard.noRecords")));
+        if (!loading && activeOnly && entries.length) empty.append(button(t("helperBoard.scopeShowAll"), () => { setScope("all"); scopeAll?.focus(); }, "board-button"));
+        if (!loading && entries.length && filtered) empty.append(button(t("helperBoard.clearFilters"), () => {
           state.centerFilter = {}; c.renderKey = undefined; render(); persist(false); search.focus();
-        }, "maestro-button"));
+        }, "board-button"));
         list.append(empty);
       }
       for (const badge of list.querySelectorAll("[data-worker-motion-key]")) {
@@ -727,23 +727,23 @@ globalThis.AgentFactoryChat.maestro = function (host) {
       detail.replaceChildren(); detail.dataset.workerId = chosenTeam.agentId;
       delete detail.dataset.workflowId; delete detail.dataset.taskId;
       detail.dataset.view = "worker";
-      const header = node("header", undefined, "maestro-detail-header");
-      const close = button(t("maestro.returnList"), returnToList, "maestro-button");
-      const title = node("div", undefined, "maestro-detail-title");
+      const header = node("header", undefined, "board-detail-header");
+      const close = button(t("helperBoard.returnList"), returnToList, "board-button");
+      const title = node("div", undefined, "board-detail-title");
       title.append(node("h2", chosenTeam.latestRun?.model || chosenTeam.model || chosenTeam.agentId), close);
-      const facts = node("dl", undefined, "maestro-facts maestro-worker-assignment");
-      field(facts, t("maestro.assignedFor"), t("maestro.purposeUnset"));
+      const facts = node("dl", undefined, "board-facts board-worker-assignment");
+      field(facts, t("helperBoard.assignedFor"), t("helperBoard.purposeUnset"));
       const empty = { entry: {}, task: {}, run: chosenTeam.latestRun };
       const worker = { agentId: chosenTeam.agentId, team: chosenTeam, rows: [], active: [], current: [], latest: empty };
       header.append(title, host.inline ? c.manageSection(worker, type => c.workerPending[chosenTeam.agentId + "/" + type]) : node("span"), facts);
       const history = c.workerHistorySection({ agentId: chosenTeam.agentId, team: chosenTeam, rows: [], active: [] });
-      history.tabIndex = 0; history.setAttribute("aria-label", t("maestro.workerTasks"));
+      history.tabIndex = 0; history.setAttribute("aria-label", t("helperBoard.workerTasks"));
       if (chosenTeam.latestRun) history.append(c.teamDocuments(chosenTeam.agentId, chosenTeam.latestRun));
       detail.append(header, history);
     }
     else c.renderDetail(open ? chosen.entry : undefined, open ? chosen.task : undefined, workerRows);
     detail.scrollTop = detailScroll;
-    const history = detail.querySelector(".maestro-worker-history-block");
+    const history = detail.querySelector(".board-worker-history-block");
     if (history) history.scrollTop = historyScroll;
     if (drawList) c.restoreListAnchor(anchor, listScroll);
     if (fieldFocus && detail.querySelector("#" + CSS.escape(fieldFocus.id))?.disabled === false) {
@@ -756,7 +756,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     else if (focused?.dataset?.selectWorker) list.querySelector("[data-select-worker=\"" + CSS.escape(focused.dataset.selectWorker) + "\"]")?.focus({ preventScroll: true });
     else if (focused?.dataset?.visibilityWorker) list.querySelector('[data-visibility-worker="' + CSS.escape(focused.dataset.visibilityWorker) + '"]')?.focus({ preventScroll: true });
     else if (sessionFocusInDetail) detail.querySelector('[data-open-session="' + CSS.escape(focused.dataset.openSession) + '"]')?.focus({ preventScroll: true });
-    else if (focused?.dataset?.openSession) list.querySelector((focused.classList.contains("maestro-session-open") ? ".maestro-session-open" : ".maestro-worker-model") + '[data-open-session="' + CSS.escape(focused.dataset.openSession) + '"]')?.focus({ preventScroll: true });
+    else if (focused?.dataset?.openSession) list.querySelector((focused.classList.contains("board-session-open") ? ".board-session-open" : ".board-worker-model") + '[data-open-session="' + CSS.escape(focused.dataset.openSession) + '"]')?.focus({ preventScroll: true });
     else if (focused?.dataset?.historyWorker) list.querySelector("[data-history-worker=\"" + CSS.escape(focused.dataset.historyWorker) + "\"]")?.focus({ preventScroll: true });
     else if (focusTask) [...list.querySelectorAll("[data-center-task]")].find(value => value.dataset.centerTask === focusTask && value.dataset.centerAgent === focusAgent)?.focus({ preventScroll: true });
     else if (focusGroup) [...center.querySelectorAll("[data-center-group]")].find(value => value.dataset.centerGroup === focusGroup)?.focus({ preventScroll: true });

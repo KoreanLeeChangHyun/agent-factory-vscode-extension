@@ -107,35 +107,43 @@ export function sandboxProcesses(marker = `${MARKER}=${root}`, procRoot = "/proc
   return found;
 }
 
-/** The newest installed VS Code server (the Human's own installation is only read and copied, never run). */
-function installedServer() {
-  if (options.server) return resolve(options.server);
-  const bin = join(homedir(), ".vscode-server", "bin");
-  const servers = (existsSync(bin) ? readdirSync(bin) : []).map(name => join(bin, name))
-    .filter(dir => existsSync(join(dir, "bin", "code-server")) && existsSync(join(dir, "node")))
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
-  if (!servers.length) fail(`No VS Code server under ${bin}; pass --server <dir with bin/code-server>.`);
-  return servers[0];
+/** Only the web build of the server has the page the sandbox opens; the installation VS Code makes for Remote-SSH may lack it. */
+export function hasWebWorkbench(dir) {
+  return existsSync(join(dir, "bin", "code-server")) && existsSync(join(dir, "node"))
+    && existsSync(join(dir, "out", "vs", "code", "browser", "workbench", "workbench.html"));
+}
+
+/** The newest server in `parent` that can show the workbench, or undefined. */
+export function newestWebServer(parent) {
+  return (existsSync(parent) ? readdirSync(parent) : []).filter(name => !name.includes(".partial")).map(name => join(parent, name))
+    .filter(hasWebWorkbench).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+}
+
+/** The server to run: --server, else a copy kept from before, else the Human's installation (only read and copied, never run). */
+function webServer() {
+  const installed = join(homedir(), ".vscode-server", "bin");
+  const chosen = options.server ? resolve(options.server) : newestWebServer(paths.servers) ?? newestWebServer(installed);
+  if (chosen && hasWebWorkbench(chosen)) return chosen;
+  return fail(`${chosen ?? `No server under ${paths.servers} or ${installed}`} has no web workbench. Unpack the web build `
+    + `(https://update.code.visualstudio.com/latest/server-linux-x64-web/stable) into a new folder under ${paths.servers}, or pass --server <dir>.`);
 }
 
 /**
  * A private copy of the server: VS Code removes old server versions from ~/.vscode-server when it updates, which must not
- * stop the sandbox. Hard links make the copy free when both are on one file system. Older copies are removed.
+ * stop the sandbox. Hard links make the copy free when both are on one file system. Copies are never deleted here: a newer
+ * installation can lack the web workbench, and then an older copy is the only one that works (Human decision 2026-12-22).
  */
 function serverCopy(source) {
+  if (dirname(source) === paths.servers) return source;
   const target = join(paths.servers, basename(source));
-  if (!existsSync(join(target, "bin", "code-server"))) {
-    mkdirSync(paths.servers, { recursive: true });
-    const partial = `${target}.partial`;
-    rmSync(partial, { recursive: true, force: true });
-    if (spawnSync("cp", ["-al", source, partial]).status !== 0) {
-      rmSync(partial, { recursive: true, force: true });
-      if (spawnSync("cp", ["-a", source, partial], { stdio: "inherit" }).status !== 0) fail(`Could not copy ${source} to ${partial}`);
-    }
-    renameSync(partial, target);
-    console.log(`server copy ${target}`);
-  }
-  for (const name of readdirSync(paths.servers)) if (join(paths.servers, name) !== target) rmSync(join(paths.servers, name), { recursive: true, force: true });
+  if (hasWebWorkbench(target)) return target;
+  mkdirSync(paths.servers, { recursive: true });
+  const partial = `${target}.partial-${Date.now()}`;
+  if (spawnSync("cp", ["-al", source, partial]).status !== 0
+    && spawnSync("cp", ["-a", source, `${partial}-full`], { stdio: "inherit" }).status !== 0) fail(`Could not copy ${source} to ${partial}-full`);
+  if (existsSync(target)) renameSync(target, `${target}.no-web-${Date.now()}`);
+  renameSync(existsSync(`${partial}-full`) ? `${partial}-full` : partial, target);
+  console.log(`server copy ${target}`);
   return target;
 }
 
@@ -191,7 +199,7 @@ async function launch() {
   if (leftovers.length) { console.log(`stopping ${leftovers.length} process(es) left from an earlier sandbox`); await stopProcesses(leftovers); }
   if (options.build) build();
   if (!existsSync(join(EXTENSION, "dist", "extension.js"))) fail("extension/dist/extension.js is missing; build the extension first.");
-  const server = serverCopy(installedServer());
+  const server = serverCopy(webServer());
   for (const dir of [root, paths.appdata, paths.extensions, paths.serverData, paths.browser]) mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(paths.token, randomBytes(32).toString("hex"), { mode: 0o600 });
   const port = await reusablePort(state?.port);

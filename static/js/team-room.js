@@ -1,4 +1,4 @@
-/* A conductor's team room in the work list: posts and the direct messages between its performers. */
+/* An owner's team room in the work list: posts and the direct messages between its performers. */
 globalThis.AgentFactoryTeamRooms = function (host) {
   "use strict";
   const { vscode, t } = host;
@@ -80,14 +80,14 @@ globalThis.AgentFactoryTeamRooms = function (host) {
     else { for (const entry of content.entries) list.append(entryNode(entry)); panel.append(list); }
     if (listError) panel.append(node("p", listError, "work-room-status"));
   }
-  /** Keep each open room right below its conductor row; rooms whose row is gone close. */
+  /** Keep each open room right below its owner row; rooms whose row is gone close. */
   function place(_root, rows) {
     for (const room of [...panels.keys()]) {
-      const row = rows.find(row => row.dataset.kind === "conductor" && row._item?.agentId === room);
+      const row = rows.find(row => row.dataset.kind === "owner" && row._item?.agentId === room);
       if (!open.has(room) || !row) { panels.get(room).remove(); panels.delete(room); if (!row) open.delete(room); }
     }
     for (const room of open) {
-      const row = rows.find(row => row.dataset.kind === "conductor" && row._item?.agentId === room);
+      const row = rows.find(row => row.dataset.kind === "owner" && row._item?.agentId === room);
       if (!row) continue;
       let panel = panels.get(room);
       if (!panel) {
@@ -95,7 +95,7 @@ globalThis.AgentFactoryTeamRooms = function (host) {
         panel.setAttribute("aria-label", t("work.teamRoom.title") + " · " + room);
         panels.set(room, panel); paint(room);
       }
-      // Reading order follows the visual order: the room directly after its conductor row.
+      // Reading order follows the visual order: the room directly after its owner row.
       if (row.nextElementSibling !== panel) row.after(panel);
       panel.style.order = String(Number(row.style.order) + 1);
     }

@@ -24,7 +24,7 @@ const TEAM_ROSTER_MAX_AGE_MS = 30_000;
 export interface TeamRecords {
   /** Scheduler message references resolved to the runtime's actual runs. */
   docsAudits?(root: string): Promise<readonly DocsAuditRecord[]>;
-  /** The messages whose requests the plugin finds stalled (`conductor_queue.py requests`, K31). */
+  /** The messages whose requests the plugin finds stalled (`chat_queue.py requests`, K31). */
   requestStalls?(root: string): Promise<readonly string[]>;
   logRuns?(root: string, includeAnalysis?: boolean): Promise<LogCatalog>;
   runLogs?(root: string, query: RunLogQuery): Promise<LogPage>;
@@ -47,10 +47,10 @@ export interface TeamRecords {
   runContext?(root: string, agentId: string, runId: string): Promise<{ readonly usedTokens: number; readonly contextWindowTokens: number } | undefined>;
   /** The context a session's last compaction left, with when it was compacted (read-only). */
   compactedContext?(root: string, agentId: string): Promise<{ readonly usedTokens: number; readonly contextWindowTokens?: number; readonly compactedAt: string } | undefined>;
-  /** Runs whose recorded request carries these message references, for one conductor and its sessions (read-only). */
-  messageRuns?(root: string, conductorId: string, messageIds: readonly string[]): Promise<Readonly<Record<string, { readonly agentId: string; readonly runId: string }>>>;
-  /** Engine report runs that continue these conductor runs, keyed by the delegating run ID (read-only). */
-  reportRuns?(root: string, conductorId: string, parentRunIds: readonly string[]): Promise<Readonly<Record<string, { readonly agentId: string; readonly runId: string }>>>;
+  /** Runs whose recorded request carries these message references, for one owner and its sessions (read-only). */
+  messageRuns?(root: string, ownerId: string, messageIds: readonly string[]): Promise<Readonly<Record<string, { readonly agentId: string; readonly runId: string }>>>;
+  /** Engine report runs that continue these owner runs, keyed by the delegating run ID (read-only). */
+  reportRuns?(root: string, ownerId: string, parentRunIds: readonly string[]): Promise<Readonly<Record<string, { readonly agentId: string; readonly runId: string }>>>;
   /** The same roster with its running runs' state, phase and latest activity read again (cheap; every refresh). */
   live?(root: string, roster: TeamRoster): Promise<TeamRoster>;
   /** Team rooms with entries, and one room's members and entries (read-only). */
@@ -157,16 +157,16 @@ export class TeamScreenHost {
     const reply = (fields: Record<string, unknown>) => center.closed ? undefined
       : Promise.resolve(center.panel.webview.postMessage({ type: "worker.result", action: action.type, agentId: action.agentId,
         ...(action.type === "worker.command" ? { commandId: action.commandId } : {}), ...fields })).catch(() => false);
-    if (this.workerActions.has(key)) { await reply({ error: localize("maestro.workerBusy"), code: "worker_action_pending" }); return; }
+    if (this.workerActions.has(key)) { await reply({ error: localize("helperBoard.workerBusy"), code: "worker_action_pending" }); return; }
     this.workerActions.add(key);
     try {
       const workers = this.port.workers();
       if (!workers) throw Object.assign(new Error("Worker control is unavailable in this runtime"), { code: "worker_control_unavailable" });
       // Stopping and handing off change real records, so the Human confirms the exact worker and task first.
       if (action.type !== "worker.command") {
-        const prompt = action.type === "worker.stop" ? localize("maestro.confirmStop", action.agentId, action.taskId)
-          : localize("maestro.confirmHandoff", action.agentId, action.loopId, action.toModel);
-        const accept = localize(action.type === "worker.stop" ? "maestro.forceStop" : "maestro.providerSwitch");
+        const prompt = action.type === "worker.stop" ? localize("helperBoard.confirmStop", action.agentId, action.taskId)
+          : localize("helperBoard.confirmHandoff", action.agentId, action.loopId, action.toModel);
+        const accept = localize(action.type === "worker.stop" ? "helperBoard.forceStop" : "helperBoard.providerSwitch");
         if (!await this.port.confirm(prompt, accept)) { await reply({ cancelled: true }); return; }
       }
       let result: unknown;

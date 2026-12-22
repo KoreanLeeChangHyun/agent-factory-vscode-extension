@@ -1,3 +1,5 @@
+import { OWNER_CHOOSES } from "../stored-names";
+
 /** One registered model of a delegated role, with its own effort and Fast. */
 export interface AgentModelCandidate {
   readonly model: string;
@@ -15,8 +17,8 @@ export interface AgentModelSetting {
    * the fixed or default model, so a setting without candidates behaves exactly as before.
    */
   readonly candidates?: readonly AgentModelCandidate[];
-  /** "conductor": Main chooses one candidate per task and states why; "fixed" (default): the role's own model. */
-  readonly selection?: "fixed" | "conductor";
+  /** OWNER_CHOOSES: Main chooses one candidate per task and states why; "fixed" (default): the role's own model. */
+  readonly selection?: "fixed" | typeof OWNER_CHOOSES;
 }
 /**
  * Delegated roles with their own model settings; explore and scribe fall back to workLight. designer (Designer, 도안자)
@@ -32,7 +34,7 @@ export const SEMANTIC_MODEL_ROLES = ["router"] as const;
 const RETIRED_MODEL_ROLES: readonly string[] = ["editor"];
 export type SemanticModelRole = typeof SEMANTIC_MODEL_ROLES[number];
 /**
- * The chat's own settings for performer (direct) mode, apart from the Conductor's (Main's) and from every delegated
+ * The chat's own settings for performer (direct) mode, apart from Main's and from every delegated
  * profile (Human request 2026-10-19, messages d161092a and 82b9a0a9). It is never sent as a delegated model.
  */
 export const DIRECT_MODEL_ROLE = "direct";
@@ -62,7 +64,7 @@ export function parseAgentModels(value: unknown): AgentModels | undefined {
     if (Object.keys(fields).some(key => key !== "model" && key !== "reasoningEffort" && key !== "fast" && !(delegated && (key === "candidates" || key === "selection")))) return undefined;
     const own = parseModelFields(fields, false);
     if (!own) return undefined;
-    if (fields.selection !== undefined && fields.selection !== "fixed" && fields.selection !== "conductor") return undefined;
+    if (fields.selection !== undefined && fields.selection !== "fixed" && fields.selection !== OWNER_CHOOSES) return undefined;
     let candidates: AgentModelCandidate[] | undefined;
     if (fields.candidates !== undefined) {
       if (!Array.isArray(fields.candidates)) return undefined;

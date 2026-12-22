@@ -1,4 +1,4 @@
-// The activity model shared by the chat timeline, the conductor board and the owner window: what one recorded action is
+// The activity model shared by the chat timeline, the owner board and the owner window: what one recorded action is
 // (kind, verb, target, result, duration). Its rows are drawn by activity-rows.js (split off at refactoring unit E4).
 (function () {
   "use strict";

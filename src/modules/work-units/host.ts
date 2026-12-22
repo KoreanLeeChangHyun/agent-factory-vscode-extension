@@ -92,7 +92,7 @@ interface Memory {
 
 // Per project (workspaceState): the Human's Work isolation toggle, off by default.
 const WORK_ISOLATION_KEY = "agentFactory.mainChat.workIsolation";
-// A conductor chat's owner session keeps its own Work isolation value (Human 2026-11-12, proposal "전체 탭을 지휘자 기준으로").
+// Each owner session keeps its own Work isolation value (Human 2026-11-12).
 const SESSION_WORK_ISOLATION_KEY = "agentFactory.mainChat.sessionWorkIsolation";
 
 export class WorkUnitHost<P extends WorkUnitPanel> {

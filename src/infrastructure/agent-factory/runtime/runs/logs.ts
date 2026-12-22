@@ -91,7 +91,7 @@ export async function listLogRuns(ports: RunLogPorts, includeAnalysis = false): 
 }
 
 /**
- * A request is a run ID, or the chat message reference its conductor run recorded in its request.
+ * A request is a run ID, or the chat message reference its owner run recorded in its request.
  * The result names that run and every run it started (recursively), so one ID shows the whole request.
  */
 async function requestRuns(ports: RunLogPorts, runs: readonly LogRun[], request: string): Promise<ReadonlySet<string>> {
@@ -205,7 +205,7 @@ export async function readRunLogs(ports: RunLogPorts, query: LogQuery, only?: Re
         }
       } catch (error) {
         // The plugin says where a missing source should exist: receipts and results belong to delegated
-        // (work/verification) runs once they finished; conductor runs answer in their own reply.
+        // (work/verification) runs once they finished; owner runs answer in their own reply.
         const finished = runStatus.stopped.includes(String(run.status)) && run.role !== "main";
         const expected = found.expected === "always" || (found.expected === "when-finished" && finished);
         if (!missing(error) || expected) issues.push({ agentId: run.agentId, runId: run.runId, source, status: missing(error) ? "missing" : "error", error: missing(error) ? undefined : errorText(error) });

@@ -176,7 +176,7 @@ async function checkStatusAccountWindows(page) {
   assert.match(await item('fiveHourRemaining').locator('.context-token-label').textContent(), /60%/);
 }
 
-// The control screen's status settings edit the one status bar owner and helper chats share (the conductor's own list
+// The control screen's status settings edit the one status bar owner and helper chats share (the owner's own list
 // was removed with the conductor, 사용자님 2026-12-20): the shown items numbered in status bar order, the items it can
 // still add below them, and the list's own actions (Human requests 2026-10-28, messages bde65cac and dd014674).
 async function checkStatusRoleSettings(page) {

@@ -3,12 +3,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { artifactDirectory } = require('../support/artifact-output.cjs');
 
-// Browser fixture check (acquireVsCodeApi simulated; fixture fonts differ from VS Code): the conductor screen groups the
-// Human's questions by conductor session and shows, from recorded runs only, which tasks went to which performers.
-async function checkConductorSessions(page) {
-  const evidence = artifactDirectory('conductor-sessions', process.env.AF_RENDERING_ARTIFACT_DIR);
+// Browser fixture check (acquireVsCodeApi simulated; fixture fonts differ from VS Code): the owner screen groups the
+// Human's questions by owner session and shows, from recorded runs only, which tasks went to which performers.
+async function checkOwnerSessions(page) {
+  const evidence = artifactDirectory('owner-sessions', process.env.AF_RENDERING_ARTIFACT_DIR);
   fs.mkdirSync(evidence, { recursive: true });
-  const baseline = Boolean(process.env.CONDUCTOR_SESSIONS_BASELINE);
+  const baseline = Boolean(process.env.OWNER_SESSIONS_BASELINE);
   const emit = data => page.evaluate(data => {
     window.dispatchEvent(new MessageEvent('message', { data }));
     return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -61,12 +61,12 @@ async function checkConductorSessions(page) {
     status: node.dataset.status, top: Math.round(node.getBoundingClientRect().top), text: node.getAttribute('aria-label') || node.textContent }))
     .sort((a, b) => a.top - b.top));
   let list = await rows();
-  const sessions = list.filter(row => row.kind === 'conductor');
+  const sessions = list.filter(row => row.kind === 'owner');
   // Three sessions, all from chats named "Main Agent", are told apart by their session identity, with their question counts.
   assert.equal(sessions.length, 3, JSON.stringify(sessions));
   assert.deepEqual(sessions.map(row => JSON.parse(row.id)[1]).sort(), [sessionA, sessionA2, sessionB].sort());
   const header = id => sessions.find(row => JSON.parse(row.id)[1] === ({'main-aaaaaaaa':sessionA,'main-aaaaaaaa-c2':sessionA2,'main-bbbbbbbb':sessionB}[id]));
-  assert.deepEqual((await graph.locator('[data-kind="conductor"] .flow-session-id').allTextContents()).sort(), [sessionA, sessionA2, sessionB].sort(), 'Full recorded session IDs remain available');
+  assert.deepEqual((await graph.locator('[data-kind="owner"] .flow-session-id').allTextContents()).sort(), [sessionA, sessionA2, sessionB].sort(), 'Full recorded session IDs remain available');
   // Questions stay under their own session; the same title twice is two questions.
   const question = messageId => list.find(row => row.kind === 'request' && row.id.includes('"' + messageId + '"'));
   const under = (messageId, session) => { const q = question(messageId), s = header(session); const next = sessions.filter(row => row.top > s.top).map(row => row.top)[0] ?? Infinity; return q.top > s.top && q.top < next; };
@@ -84,7 +84,7 @@ async function checkConductorSessions(page) {
   assert.match(question('q-other').text, /분배 근거 없음/);
   // Each task row under its question names the performers that ran it, retries included, with their states.
   const assignments = list.filter(row => row.kind === 'performer');
-  const pdf = question('q-pdf'), nextQuestion = list.filter(row => ['request','conductor','router'].includes(row.kind) && row.top > pdf.top)[0].top;
+  const pdf = question('q-pdf'), nextQuestion = list.filter(row => ['request','owner','router'].includes(row.kind) && row.top > pdf.top)[0].top;
   const pdfRows = assignments.filter(row => row.top >= pdf.top && row.top < nextQuestion).map(row => row.text);
   assert.equal(pdfRows.length, 3, JSON.stringify({pdfRows,list}));
   assert.match(pdfRows.join('\n'), /PDF 변환 모듈 구현.*worker-export.*실패.*worker-export.*진행 중/s);
@@ -101,12 +101,12 @@ async function checkConductorSessions(page) {
   // Search and status filters still apply to whole questions, sessions included.
   await page.locator('.flow-toolbar input[type=search]').fill('PDF');
   list = await rows();
-  assert.deepEqual([list.filter(row => row.kind === 'conductor').length, list.filter(row => row.kind === 'request').length], [1, 1]);
+  assert.deepEqual([list.filter(row => row.kind === 'owner').length, list.filter(row => row.kind === 'request').length], [1, 1]);
   await page.locator('.flow-toolbar input[type=search]').fill('');
   // Fold and unfold a session (Human request e0a7e72f): only that session's questions and task rows hide; its header,
   // identity, state and counts stay, other sessions are unaffected, and the choice survives updates and filters.
   const toggleOf = session => graph.locator('[data-kind="session-toggle"]').filter({ has: page.locator('title', { hasText: ({'main-aaaaaaaa':sessionA,'main-aaaaaaaa-c2':sessionA2,'main-bbbbbbbb':sessionB}[session] || session) + '의' }) });
-  const visible = async () => { const now = await rows(); return { sessions: now.filter(row => row.kind === 'conductor').map(row => row.text),
+  const visible = async () => { const now = await rows(); return { sessions: now.filter(row => row.kind === 'owner').map(row => row.text),
     questions: now.filter(row => row.kind === 'request').map(row => row.id), assignments: now.filter(row => row.kind === 'performer').length }; };
   const unfolded = await visible();
   assert.equal(await graph.locator('[data-kind="session-toggle"]').count(), 4, 'every session header (and the no-session group) has a fold control');
@@ -155,4 +155,4 @@ async function checkConductorSessions(page) {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
 }
 
-module.exports = { checkConductorSessions };
+module.exports = { checkOwnerSessions };

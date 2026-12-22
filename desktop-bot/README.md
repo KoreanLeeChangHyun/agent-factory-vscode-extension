@@ -50,7 +50,7 @@ Ubuntu 23.10 이상에서는 AppArmor가 Chromium 샌드박스를 막아 `chrome
 ```sh
 cd extension
 node --test tests/unit/desktop-bot.test.mjs tests/unit/desktop-bot-host.test.mjs
-node tests/browser/desktop-bot-app.cjs            # 디스플레이와 desktop-bot/node_modules가 필요합니다.
+node tests/browser/chat-rendering.cjs --desktop-bot-webview-only
 ```
 
-`desktop-bot-app.cjs`는 실제 Electron 앱을 구동하지만, 채팅은 시험용 웹뷰 클라이언트로 대신합니다. 실제 VS Code 창과의 연결은 별도로 확인해야 합니다.
+단위 테스트는 앱 진입점(`main.js`)을 모의 Electron 창 API로 실행하고, 브라우저 검사는 실제 채팅 화면을 이 앱의 연결 코드에 연결합니다. 실제 데스크톱 창과 실제 VS Code 창의 동작은 별도로 확인해야 합니다.

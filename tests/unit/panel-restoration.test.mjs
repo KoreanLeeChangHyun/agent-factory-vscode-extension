@@ -401,7 +401,7 @@ test("a revived chat closes its other hidden restored copies, but never a tab an
   assert.deepEqual(ambiguous.closed, [], "two saved chats share the title: nothing is closed");
 });
 
-// Project conductor is explicit ON/OFF; + always adds a soloist (Human request 2026-10-20).
+// Project owner is explicit ON/OFF; + always adds a soloist (Human request 2026-10-20).
 test("screen masking metadata survives a new panel and marks history without changing originals", async () => {
   const first = await fixture();
   const panel = first.panel(), managed = { state: { ...saved }, panel };
@@ -479,7 +479,7 @@ function missingSessionClient({ capabilitiesError, resetError } = {}) {
       if (agentId === saved.agentId && capabilitiesError) throw capabilitiesError();
       return { submit: { worktrees: true }, send: {} };
     },
-    // Opened as the conductor chat or for a queued message, the chat is not checked against this list (12-02~12-05 logs).
+    // Opened as the owner chat or for a queued message, the chat is not checked against this list (12-02~12-05 logs).
     async listSessions() { return [{ agentId: saved.agentId }]; },
     async history(agentId) { calls.push(["history", agentId]); if (capabilitiesError) throw capabilitiesError(); return { messages: [], conversationId: "conversation-current" }; },
     async activeRun(agentId) { calls.push(["activeRun", agentId]); if (capabilitiesError) throw capabilitiesError(); return undefined; },

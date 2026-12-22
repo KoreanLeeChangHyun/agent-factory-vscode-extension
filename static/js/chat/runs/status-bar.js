@@ -281,7 +281,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     ]) {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "status-side-action maestro-button af-button--small";
+      button.className = "status-side-action board-button af-button--small";
       button.dataset.action = action;
       button.dataset.focusKey = action;
       button.textContent = label;

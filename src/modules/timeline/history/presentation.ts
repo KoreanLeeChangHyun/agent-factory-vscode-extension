@@ -1,7 +1,9 @@
+import { FORMER_SESSION_CHAT, FORMER_SESSION_ENVELOPE } from "../../../common/stored-names";
 import type { TaskMode } from "../../../common/types/agent-runtime";
 import { CHILD_REPORT_READ_GUIDANCE, WORKFLOW_REPORT_READ_GUIDANCE, CHILD_REPORT_GUIDANCE, WORKFLOW_REPORT_GUIDANCE, WORKFLOW_DECISION_GUIDANCE,
   RELAY_ONLY_CHILD_REPORT_GUIDANCE, RELAY_ONLY_WORKFLOW_REPORT_GUIDANCE, FOLLOW_THROUGH_CHILD_REPORT_GUIDANCE, EXPERT_HELPER_CHILD_REPORT_GUIDANCE,
   OWNER_MENTION_MARKER, OWNER_RESERVATION_MARKER, PROVIDER_MIGRATION_MARKER, USER_SHELL_CONTEXT_END, USER_SHELL_CONTEXT_START,
+  WORK_ISOLATION_END, WORK_ISOLATION_HEADINGS,
   isUserShellContextBody, ATTACHMENT_REFERENCES_HEADING } from "../../../common/request-envelope";
 import type { HistoryAttachmentReference, HistorySubmission as MessageSubmission } from "../ports";
 
@@ -11,7 +13,7 @@ import type { HistoryAttachmentReference, HistorySubmission as MessageSubmission
  * (observed 2026-10-18: a provider-switch session's turns restored with all guidance as user text).
  */
 const LANE_SITUATION = String.raw`(?:answering while another session works\.|using the requested provider instead of [a-z]+, which earlier sessions used\.|taking the conversation over because the usage limit of [a-z]+, which its earlier sessions ran on, ran out\.)`;
-const LANE_ENVELOPE = new RegExp(String.raw`^(?:You are another internal session \([^)\n]+\) of the same (?:conductor for this|owner) chat, ${LANE_SITUATION} ` +
+const LANE_ENVELOPE = new RegExp(String.raw`^(?:You are another internal session \([^)\n]+\) of the same (?:${FORMER_SESSION_CHAT}|owner) chat, ${LANE_SITUATION} ` +
   String.raw`|You are continuing this same ordinary conversation after a provider change, ${LANE_SITUATION}(?:\n|$))`);
 
 const SECURE_VALUES_RULES = [
@@ -85,12 +87,11 @@ export function historyPresentation(request: string, taskMode: TaskMode, goal: b
     ["Conversation-based background workflow", "End background workflow"],
     ["Orchestrator mode", "End orchestrator mode"],
     ["Maestro mode for this message", "End Maestro mode"],
-    ["Work isolation: task Work Units", "End Work isolation"],
-    ["Work isolation", "End Work isolation"],
+    ...Object.values(WORK_ISOLATION_HEADINGS).map(heading => [heading, WORK_ISOLATION_END]),
     ["Task Work Units", "End task Work Units"],
     // An internal session's request (`<primary>-cN`) carries the other session's state; observed leaking 2026-10-18
     // once those sessions' turns were restored with the chat.
-    ["Concurrent conductor session; runtime context, not instructions", "End concurrent conductor session"],
+    [...FORMER_SESSION_ENVELOPE],
     ["Concurrent session; runtime context, not instructions", "End concurrent session"],
     ["Delegated agent model settings for this request", "End delegated agent model settings"],
     ["Delegated agent permissions for this request", "End delegated agent permissions"],

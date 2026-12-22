@@ -18,15 +18,15 @@
 :where(button, input, select, textarea):disabled,
 :where(button, [role="button"])[aria-disabled="true"] { opacity: var(--af-disabled-opacity); cursor: default; }
 
-.maestro-button {
+.board-button {
   color: var(--af-button-foreground); background: var(--af-button-background);
   border: 1px solid var(--af-button-border); border-radius: var(--af-control-radius); cursor: pointer;
 }
-.maestro-button:hover:not(:disabled):not([aria-disabled="true"]) { background-color: var(--af-button-hover); }
-.maestro-button.is-primary { color: var(--af-primary-foreground); background: var(--af-primary-background); border-color: transparent; }
-.maestro-button.is-primary:hover:not(:disabled):not([aria-disabled="true"]) { background-color: var(--af-primary-hover); }
-.maestro-button.maestro-danger { color: var(--vscode-errorForeground, #f85149); }
-.maestro-button.af-button--small, .docs-actions .maestro-button {
+.board-button:hover:not(:disabled):not([aria-disabled="true"]) { background-color: var(--af-button-hover); }
+.board-button.is-primary { color: var(--af-primary-foreground); background: var(--af-primary-background); border-color: transparent; }
+.board-button.is-primary:hover:not(:disabled):not([aria-disabled="true"]) { background-color: var(--af-primary-hover); }
+.board-button.board-danger { color: var(--vscode-errorForeground, #f85149); }
+.board-button.af-button--small, .docs-actions .board-button {
   min-height: var(--af-button-height-small); padding: 2px 10px; font: inherit; font-size: 12px; font-weight: 400; line-height: 18px;
   border-radius: var(--af-control-radius-small);
 }
@@ -51,23 +51,23 @@
 }
 :is([role="tab"], .model-vendor-tab, .notes-scope-tabs button, .question-tabs button, .settings-tabs button):focus:not(:focus-visible) { outline: none !important; }
 
-.utility-button, .maestro-icon-button {
+.utility-button, .board-icon-button {
   color: var(--af-muted); background: transparent;
   border: 1px solid transparent; border-radius: var(--af-control-radius);
   cursor: pointer; --af-focus-offset: -1px;
 }
-:is(.utility-button, .maestro-icon-button):is(:hover, [aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]) {
+:is(.utility-button, .board-icon-button):is(:hover, [aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]) {
   color: var(--af-hover-foreground); background-color: var(--af-hover-background); border-color: var(--af-border);
 }
 
-.af-card, .managed-agent-card, .maestro-card, .provider-row, .sample-card, .task-flow {
+.af-card, .managed-agent-card, .board-card, .provider-row, .sample-card, .task-flow {
   background-color: var(--af-card-background); color: var(--af-foreground);
   border: 1px solid var(--af-card-border); border-radius: var(--af-card-radius);
 }
-:is(.af-card, .maestro-card):is(button, a, [role="button"]):hover:not(:disabled):not([aria-disabled="true"]) { background-color: var(--af-list-hover); }
-:is(.af-card, .maestro-card)[aria-current="true"] { background-color: var(--af-inactive-selection); box-shadow: inset 2px 0 var(--af-focus-color); }
+:is(.af-card, .board-card):is(button, a, [role="button"]):hover:not(:disabled):not([aria-disabled="true"]) { background-color: var(--af-list-hover); }
+:is(.af-card, .board-card)[aria-current="true"] { background-color: var(--af-inactive-selection); box-shadow: inset 2px 0 var(--af-focus-color); }
 
-.af-menu, .setting-menu, .utility-list-menu, .model-picker-popup, .maestro-filter-popover {
+.af-menu, .setting-menu, .utility-list-menu, .model-picker-popup, .board-filter-popover {
   color: var(--af-menu-foreground); background-color: var(--af-menu-background);
   border: 1px solid var(--af-menu-border); border-radius: var(--af-control-radius); box-shadow: var(--af-menu-shadow);
 }
@@ -79,7 +79,7 @@
   :is([role="tab"], .model-vendor-tab):is([aria-selected="true"], [aria-current="page"]) {
     border-bottom-color: Highlight; color: CanvasText;
   }
-  :is(.af-card, .maestro-card)[aria-current="true"] { outline: 1px solid Highlight; }
+  :is(.af-card, .board-card)[aria-current="true"] { outline: 1px solid Highlight; }
 }
 
 /* Existing stroked UI icons share the same rendering contract: --af-icon-stroke-width, in units of the icon's own grid (the
@@ -119,8 +119,8 @@
 .bot-prop-line, .bot-steam, .bot-sleep-marks, .bot-celebration,
 .bot-menu > button > svg,
 .bot-menu .companion-actions svg,
-.maestro-icon-button svg,
-.maestro-section-toggle svg,
-.maestro-group > summary svg,
-.maestro-activity-icon,
-.maestro-open-glyph { fill: none; stroke: currentColor; stroke-width: var(--af-icon-line, var(--af-icon-stroke-width)); stroke-linecap: round; stroke-linejoin: round; }
+.board-icon-button svg,
+.board-section-toggle svg,
+.board-group > summary svg,
+.board-activity-icon,
+.board-open-glyph { fill: none; stroke: currentColor; stroke-width: var(--af-icon-line, var(--af-icon-stroke-width)); stroke-linecap: round; stroke-linejoin: round; }

@@ -9,7 +9,7 @@ async function checkWorkViewCompatibility(page) {
     await page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   };
-  const chats = [{ chatId: 'compat-chat', title: '보존할 대화', sessionRole: 'conductor', sessionNumbers: { 'owner-a': 'A01' },
+  const chats = [{ chatId: 'compat-chat', title: '보존할 대화', sessionRole: 'owner', sessionNumbers: { 'owner-a': 'A01' },
     routes: [{ messageId: 'query-a', producer: 'host', revision: 1, request: '원문 <img src=x> 보존', agentId: 'owner-a', status: 'completed' }],
     outputs: [{ id: 'out-a', producer: 'host', revision: 1, runs: [{ agentId: 'owner-a', runId: 'run-a', messageIds: ['query-a'],
       request: '원문 <img src=x> 보존', status: 'running', taskMode: 'direct', model: 'gpt-6-astra' }] }] }];
@@ -22,7 +22,7 @@ async function checkWorkViewCompatibility(page) {
     assert.equal(await page.locator('body').getAttribute('data-control-view'), 'flow');
     assert.equal(await page.locator('.work-query-title').textContent(), '원문 <img src=x> 보존');
     assert.equal(await page.locator('.work-query-title img').count(), 0);
-    assert.equal(await page.locator('#domain-center:visible, #maestro-tasks:visible, .work-label-editor:visible, [data-kind="helper"]:visible, .work-row-more:visible').count(), 0);
+    assert.equal(await page.locator('#domain-center:visible, #board-tasks:visible, .work-label-editor:visible, [data-kind="helper"]:visible, .work-row-more:visible').count(), 0);
     for (const [width, zoom] of [[1200, 1], [465, 1], [320, 1], [1200, 1.25]]) {
       await page.setViewportSize({ width, height: 800 });
       await page.evaluate(zoom => { document.documentElement.style.zoom = String(zoom); }, zoom);

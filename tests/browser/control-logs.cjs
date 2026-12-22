@@ -35,7 +35,7 @@ exports.checkControlLogs = async function (page) {
   // An empty request field reads every run's logs; the header has one request ID field.
   assert.equal(request.query.request, undefined); assert.equal(request.query.runId, undefined);
   assert.equal(await view.locator('[data-log-field="request"]').inputValue(), '');
-  assert.equal(await view.getByRole('button', { name: 'AI에게 설명 요청' }).count(), 0, 'asking the conductor needs no button');
+  assert.equal(await view.getByRole('button', { name: 'AI에게 설명 요청' }).count(), 0, 'asking the owner needs no button');
   assert.equal(await view.locator('select[data-log-field], [data-log-field="raw"], .logs-more').count(), 0, 'no run selects or filter popover');
   const row = (id, body = '{"tool":"read","output":"<img src=x onerror=alert(1)>"}') => ({ id, agentId: 'worker-a', runId: 'run-a', source: 'trace.jsonl', line: 1, at: '2026-10-15T10:01:00Z', event: 'tool.completed', severity: 'INFO', body });
   const response = { type: 'logs.page', requestId: request.requestId, total: 101, next: 100, rows: [row('row-1')], issues: [{ agentId: 'worker-a', runId: 'run-a', source: 'provider.jsonl', status: 'missing' }, { source: 'receipt.json', status: 'error', error: 'invalid record' }] };
@@ -127,7 +127,7 @@ exports.checkControlLogs = async function (page) {
     await page.setViewportSize({ width, height: 900 });
     assert.equal(await page.locator('#dashboard-panel-logs').evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, 'Log controls and source body fit narrow windows');
   }
-  if (process.env.AF_LOGS_SCREENSHOT) await page.locator('#maestro-center').screenshot({ path: process.env.AF_LOGS_SCREENSHOT });
+  if (process.env.AF_LOGS_SCREENSHOT) await page.locator('#board-center').screenshot({ path: process.env.AF_LOGS_SCREENSHOT });
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
   await page.reload();
   assert.equal(await page.locator('#dashboard-panel-logs').isVisible(), true, 'Reload restores the log tab');

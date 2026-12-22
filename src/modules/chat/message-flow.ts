@@ -1,4 +1,5 @@
 import type { ChatOutput, MessageRoute, PresentedRun } from "./output-presenter";
+import { readSessionRole, type SessionRole } from "../../common/stored-names";
 import { runStatus } from "../../common/run-status";
 
 /** UI observations only. Cached observations never resume or complete an execution. */
@@ -6,29 +7,18 @@ export interface ConversationFlow {
   readonly chatId: string;
   readonly title: string;
   /**
-   * The chat's role, independent of a conductor choosing direct execution for one message. `performer` is a Work or
-   * Verification agent's own chat: it is not a conductor session and never becomes a work-tree session row.
+   * The chat's role, whatever route one message takes. `performer` is a Work or Verification agent's own chat and never
+   * becomes a work-tree session row; `archived` is a read-only chat of an earlier version.
    */
-  readonly sessionRole?: "conductor" | "soloist" | "performer";
+  readonly sessionRole?: SessionRole;
   /** User annotations for each exact Main session; these never change an execution identity or state. */
   readonly sessionLabels?: Readonly<Record<string, string>>;
   /**
-   * Fixed address numbers for each exact Main session (Human request 2026-11-08, message 1082973c): conductor sessions
-   * A01, A02, … and soloist sessions S001, S002, …, so the Human can tell a session by its number. They are given in
-   * first-seen order across the project and never reused; they never change an execution identity or state.
+   * Fixed address numbers for each exact Main session (Human request 2026-11-08, message 1082973c): owner sessions are
+   * S001, S002, …, so the Human can tell and mention a session by its number. They are given in first-seen order across
+   * the project and never reused; they never change an execution identity or state. Archived chats keep theirs (A01, …).
    */
   readonly sessionNumbers?: Readonly<Record<string, string>>;
-  /**
-   * Conductor owner numbers a chat held before it was demoted to an ordinary soloist chat (Human 2026-11-25, message
-   * 75d2077c: "단독자는 여러개여도됨 근데 지휘자는 1개여야함"). Kept as a record and never reused; they number no owner.
-   */
-  readonly formerConductorNumbers?: Readonly<Record<string, string>>;
-  /**
-   * Standing announcements an earlier version kept for every owner of a conductor chat. The Human replaced them with the
-   * one-time "@전체" mention (2026-11-16: "공지는 필요 없고 전체 멘션이 필요한거라"); saved ones stay in the record
-   * unread and are never sent to an owner.
-   */
-  readonly notices?: readonly unknown[];
   /**
    * Owner sessions the Human closed, with the close time (Human 2026-11-10, message 79079e3b): they receive no new
    * message and leave the tabs; their records stay and their numbers are never reused.
@@ -90,52 +80,42 @@ const fillExecution = (run: PresentedRun, metadata: RunExecution): PresentedRun 
   return model === run.model && reasoningEffort === run.reasoningEffort ? run : { ...run, model, reasoningEffort };
 };
 
-/**
- * Session number prefix and minimum digits of a soloist chat's sessions. A conductor chat's owner numbers (A01 …) are the
- * plugin's owner set (unit E9, `messages.py owner-add`); the numbers recorded here before it stay as the window's record.
- */
-const SESSION_NUMBERS = { soloist: { prefix: "S", width: 3 } } as const;
+/** Prefix and minimum digits of an owner session's number. */
+const OWNER_NUMBER = { prefix: "S", width: 3 } as const;
+
+/** One owner session the flow records number: the number the Human tells and mentions it by. */
+export interface OwnerSession { readonly agentId: string; readonly number: string }
+
+/** Every numbered owner session of a project's flow records, in number order. A helper's or an archived chat has none. */
+export function ownerSessions(flows: readonly ConversationFlow[]): OwnerSession[] {
+  return flows.flatMap(chat => readSessionRole(chat.sessionRole) !== "owner" ? [] : Object.entries(chat.sessionNumbers ?? {})
+    .filter(([, number]) => /^S\d+$/.test(number)).map(([agentId, number]) => ({ agentId, number }))).sort((a, b) => Number(a.number.slice(1)) - Number(b.number.slice(1)));
+}
 
 export class MessageFlowStore {
   private readonly chats = new Map<string, ConversationFlow>();
-  private readonly highest = { A: 0, S: 0 };
+  private highest = 0;
 
   public constructor(saved: readonly ConversationFlow[] = []) {
     for (const chat of saved) {
       if (!chat || typeof chat.chatId !== "string" || !Array.isArray(chat.routes) || !Array.isArray(chat.outputs)) continue;
-      this.chats.set(chat.chatId, { ...chat, routes: chat.routes.map(savedRoute),
+      const { sessionRole: savedRole, ...rest } = chat, sessionRole = readSessionRole(savedRole);
+      this.chats.set(chat.chatId, { ...rest, ...(sessionRole ? { sessionRole } : {}), routes: chat.routes.map(savedRoute),
         outputs: chat.outputs.map(output => ({ ...output, restored: true })) });
-      for (const value of [...Object.values(chat.sessionNumbers ?? {}), ...Object.values(chat.formerConductorNumbers ?? {})]) {
-        const match = /^([AS])(\d+)$/.exec(String(value)), prefix = match?.[1] as "A" | "S" | undefined;
-        if (match && prefix) this.highest[prefix] = Math.max(this.highest[prefix], Number(match[2]));
+      for (const value of Object.values(chat.sessionNumbers ?? {})) {
+        const match = /^S(\d+)$/.exec(String(value));
+        if (match) this.highest = Math.max(this.highest, Number(match[1]));
       }
     }
     this.numberSessions([...this.chats.keys()]);
   }
 
-  /**
-   * Makes a conductor chat an ordinary soloist chat: its owner numbers (A…) move to `formerConductorNumbers`, and its
-   * sessions receive soloist numbers (S…) as any soloist chat's would. Routes, outputs and labels stay. False when the
-   * chat is not a conductor chat; soloist chats are never changed by this rule.
-   */
-  public demoteConductor(chatId: string, title: string): boolean {
-    const chat = this.chats.get(chatId);
-    if (!chat || chat.sessionRole !== "conductor") return false;
-    const numbers = Object.entries(chat.sessionNumbers ?? {});
-    const former = Object.fromEntries(numbers.filter(([, value]) => /^A\d+$/.test(String(value))));
-    const sessionNumbers = Object.fromEntries(numbers.filter(([, value]) => !/^A\d+$/.test(String(value))));
-    this.chats.set(chatId, { ...chat, title, sessionRole: "soloist", sessionNumbers,
-      formerConductorNumbers: { ...chat.formerConductorNumbers, ...former } });
-    this.numberSessions([chatId]);
-    return true;
-  }
-
-  /** Give every soloist session of these chats its next number, earliest first; numbers are never reused. */
+  /** Give every owner session of these chats its next number, earliest first; numbers are never reused. */
   private numberSessions(chatIds: readonly string[]): void {
     const pending: { chatId: string; agentId: string; at: number; order: number }[] = [];
     for (const chatId of chatIds) {
       const chat = this.chats.get(chatId);
-      if (chat?.sessionRole !== "soloist") continue;
+      if (chat?.sessionRole !== "owner") continue;
       const seen = new Map<string, number>();
       const note = (agentId: string | undefined, at: string | undefined): void => {
         if (!agentId || chat.sessionNumbers?.[agentId]) return;
@@ -148,13 +128,11 @@ export class MessageFlowStore {
     }
     pending.sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? -1 : 1) || a.order - b.order);
     for (const item of pending) {
-      const chat = this.chats.get(item.chatId)!, format = SESSION_NUMBERS.soloist;
-      const value = format.prefix + String(++this.highest[format.prefix]).padStart(format.width, "0");
+      const chat = this.chats.get(item.chatId)!;
+      const value = OWNER_NUMBER.prefix + String(++this.highest).padStart(OWNER_NUMBER.width, "0");
       this.chats.set(item.chatId, { ...chat, sessionNumbers: { ...chat.sessionNumbers, [item.agentId]: value } });
     }
   }
-
-
 
   /** Whether any message was routed to this session or any run of it was seen. */
   public sessionStarted(chatId: string, agentId: string): boolean {
@@ -218,18 +196,18 @@ export class MessageFlowStore {
   }
 
   /**
-   * The role the Human assigned to this exact session: the area of work it is responsible for (Human 2026-11-08,
-   * proposal "지휘자 역할 부여"). It is stored as the session's label.
+   * The role the Human assigned to this exact session: the area of work it is responsible for (Human 2026-11-08). It is
+   * stored as the session's label.
    */
   public sessionRole(chatId: string, agentId: string): string | undefined {
     const labels = this.chats.get(chatId)?.sessionLabels;
     return labels && Object.hasOwn(labels, agentId) && typeof labels[agentId] === "string" ? labels[agentId] : undefined;
   }
 
-  /** Only an observed conductor of this chat can be annotated. An empty label removes the annotation. */
+  /** Only an observed owner session of this chat can be annotated. An empty label removes the annotation. */
   public setSessionLabel(chatId: string, agentId: string, label: string): boolean {
     const chat = this.chats.get(chatId);
-    if (!chat || chat.sessionRole === "soloist" || chat.sessionRole === "performer" || typeof label !== "string" || /[\r\n\0]/.test(label)
+    if (!chat || chat.sessionRole === "archived" || chat.sessionRole === "performer" || typeof label !== "string" || /[\r\n\0]/.test(label)
       || !chat.routes.some(route => route.agentId === agentId) && !chat.outputs.some(output => output.runs.some(run => run.agentId === agentId))) return false;
     const sessionLabels = { ...chat.sessionLabels };
     if (label.trim()) sessionLabels[agentId] = label.trim(); else delete sessionLabels[agentId];
@@ -333,7 +311,7 @@ export class MessageFlowStore {
   }
 
   /**
-   * Add an engine report run the runtime records for a conductor run, when no chat observed it. A report has no message
+   * Add an engine report run the runtime records for an owner run, when no chat observed it. A report has no message
    * reference; its request keeps the report marker and the parent run so the request ledger attaches it.
    */
   public linkReport(chatId: string, run: { readonly agentId: string; readonly runId: string; readonly status: string },

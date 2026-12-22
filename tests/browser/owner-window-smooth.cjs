@@ -27,7 +27,7 @@ function ownerChat(revisions = {}, activities = {}, titles = {}) {
     }
     outputs.push({ id: 'out-' + owner, producer: 'host', revision: revisions['out-' + owner] || 1, runs });
   }
-  return { chatId: 'chat-owners', title: '지휘자', sessionRole: 'conductor', sessionNumbers, routes, outputs };
+  return { chatId: 'chat-owners', title: '지휘자', sessionRole: 'owner', sessionNumbers, routes, outputs };
 }
 
 function helperTasks(startedAt) {
@@ -60,7 +60,7 @@ async function checkOwnerWindowSmooth(page) {
     window.__perf = { renders: 0, modelMs: 0, longTasks: [] };
     // Renders are counted where the owner list is built; the model, view and tree time is kept apart from the DOM work.
     const timed = (name, count) => { const original = globalThis[name]; globalThis[name] = function (...args) { const start = performance.now(); try { return original.apply(this, args); } finally { window.__perf.modelMs += performance.now() - start; if (count) window.__perf.renders++; } }; };
-    timed('AgentFactoryConductorFlowModel'); timed('AgentFactoryConductorFlowView'); timed('AgentFactoryWorkTree', true);
+    timed('AgentFactoryOwnerFlowModel'); timed('AgentFactoryOwnerFlowView'); timed('AgentFactoryWorkTree', true);
     new PerformanceObserver(list => { for (const entry of list.getEntries()) window.__perf.longTasks.push(Math.round(entry.duration)); }).observe({ type: 'longtask', buffered: true });
   });
   const initial = await page.evaluate(([chats, tasks, display]) => {
@@ -73,7 +73,7 @@ async function checkOwnerWindowSmooth(page) {
   const tree = page.locator('.work-tree.work-queries');
   await tree.locator('.work-activity-beat').first().waitFor();
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity), null, { timeout: 15000 });
-  const shape = await page.evaluate(() => ({ owners: document.querySelectorAll('.work-owner [data-kind="conductor"]').length, queries: document.querySelectorAll('.work-owner [data-kind="request"]').length,
+  const shape = await page.evaluate(() => ({ owners: document.querySelectorAll('.work-owner [data-kind="owner"]').length, queries: document.querySelectorAll('.work-owner [data-kind="request"]').length,
     helpers: document.querySelectorAll('.work-owner [data-kind="helper"]').length, beats: document.querySelectorAll('.work-activity-beat').length, nodes: document.querySelectorAll('#control-flow *').length }));
   assert.deepEqual([shape.owners, shape.queries, shape.helpers], [OWNERS, OWNERS * QUERIES, HELPER_OWNERS * HELPERS], 'Every owner, query and working helper is drawn: ' + JSON.stringify(shape));
 

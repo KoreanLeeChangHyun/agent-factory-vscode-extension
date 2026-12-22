@@ -330,7 +330,7 @@ export class HelpersHost<P extends HelperPanel, C extends HelperRuntime<HelperCh
       for (const session of sessions) {
         const items = await client.queueView?.(session).catch(() => []) ?? [];
         // A report carries its deliveryId; another owner's `@` message is `dispatch-mention-<id>` (`messages.py mention`), and a
-        // former conductor's reservation start `dispatch-reservation-<id>` (unit E9) may still wait on an old ledger.
+        // earlier version's reservation start `dispatch-reservation-<id>` (unit E9) may still wait on an old ledger.
         if (items.some(item => item.status !== "failed" && (item.execution?.deliveryId || /^dispatch-(?:mention|reservation)-/.test(item.id)))) {
           managed.reportsWaiting = new Set([...managed.reportsWaiting ?? [], session]);
         }

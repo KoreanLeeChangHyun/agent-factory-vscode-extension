@@ -22,15 +22,15 @@ export interface TeamRoomContent {
 
 function statusRow(item: unknown): TeamStatusRow[] {
   const row = readRecordOrUndefined(item);
-  if (!row || typeof row.conductor !== "string") return [];
+  if (!row || typeof row.owner !== "string") return [];
   const strings = (value: unknown) => Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : [];
   const claims = (Array.isArray(row.claims) ? row.claims : []).flatMap(claim => {
     const value = readRecordOrUndefined(claim);
     return value && typeof value.id === "string" && typeof value.text === "string"
       ? [{ id: value.id, text: value.text, paths: strings(value.paths), ...(typeof value.createdAt === "string" ? { createdAt: value.createdAt } : {}) }] : [];
   });
-  return [{ conductor: row.conductor, active: row.active === true,
-    performers: Number.isSafeInteger(row.performers) ? row.performers as number : 0, working: strings(row.working), claims,
+  return [{ owner: row.owner, active: row.active === true,
+    helpers: Number.isSafeInteger(row.helpers) ? row.helpers as number : 0, working: strings(row.working), claims,
     ...(typeof row.lastActivity === "string" ? { lastActivity: row.lastActivity } : {}) }];
 }
 
@@ -64,7 +64,7 @@ export async function teamDirects(client: ClientCore, agentId: string): Promise<
 }
 
 /**
- * The Human's `@이름` message from one owner's chat to another (messages.py mention, 사용자님 2026-12-20): the plugin
+ * The Human's `@S003` message from one owner's chat to another (messages.py mention, 사용자님 2026-12-20): the plugin
  * records it in both owners' one-to-one conversation and queues it for the mentioned owner. The same message ID is
  * recorded and queued once.
  */

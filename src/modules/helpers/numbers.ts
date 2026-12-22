@@ -1,9 +1,8 @@
 /**
  * Helper numbers as the plugin publishes them (refactoring unit E7; plugin unit P12, `tasks/helpers.py`). Helpers (보조자)
- * are named after the owner session that called them: A04's first helper is A04-1, its second A04-2 (Human decision
- * 2026-11-10, proposal "보조자 호출 표시"). The plugin numbers each owner's helpers from the loop records, in the order of
+ * are named by their number among their owner's helpers: 보조자 1, 보조자 2. The plugin numbers each owner's helpers from the loop records, in the order of
  * their first dispatch; the project snapshot carries them as `helpers` (owner → helper → number). The extension only
- * reads them; the owner's own number (A04) is added by each screen.
+ * reads them.
  */
 
 /** owner agent ID → helper agent ID → 1-based number. */

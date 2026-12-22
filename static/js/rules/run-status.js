@@ -82,8 +82,8 @@
       working: ["running", "helpers"]
     },
 
-    // Conductor board (maestro.js).
-    maestro: {
+    // Helper board (control/helpers/board.js).
+    helperBoard: {
       /** Run statuses shown under another board state. */
       aliases: { "needs-human-decision": "decision", "runtime-error": "failed", queued: "waiting", pending: "waiting" },
       /** Run statuses shown as themselves. */
@@ -114,7 +114,7 @@
     /** Task states a task flow block may record. */
     taskFlow: ["pending", "running", "verifying", "completed", "failed", "blocked", "cancelled"],
 
-    // Conductor flow (control/flow/model.js, control/flow/graph.js).
+    // Owner flow (control/flow/model.js, control/flow/graph.js).
     flow: {
       /** Statuses a flow node shows as themselves. */
       shown: ["running", "waiting", "failed", "completed", "cancelled"],

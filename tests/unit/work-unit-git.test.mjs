@@ -3,7 +3,7 @@ import test from 'node:test';
 import { importTypeScript } from '../support/import-typescript.mjs';
 
 // Branch collisions, push and merge evidence and the reset distinction are the plugin's since unit P15 (K32, K33):
-// plugin tests/runtime/test_conductor_work_units.py runs them on a real repository. The extension picks the plugin's
+// plugin tests/runtime/test_owners_work_units.py runs them on a real repository. The extension picks the plugin's
 // evidence for the chat's checkout from `exec.py worktree repositories` and shows the notice.
 const { defaultBranchEvidence } = await importTypeScript('src/modules/work-units/index.ts');
 const evidence = (branch, operations = []) => ({ key: 'k-' + branch, branch, onDefaultBranch: ['main', 'master'].includes(branch), operations });

@@ -37,7 +37,7 @@ test('Maestro persists only the chat choice, and protocol rejects unbound naviga
 test('result summaries preserve link formatting, including malformed and nested bracket runs', async () => {
   const context = { AgentFactoryRunStatus };
   await loadMaestro(context);
-  const result = context.AgentFactoryChat.maestroResultLine;
+  const result = context.AgentFactoryChat.boardResultLine;
   const old = summary => {
     const text = String(summary || '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim()
       .replace(/^(사용자님|Dear user)[,，]\s*/, '').replace(/^사용자님(의)? (요청|변경 요청|지시)(에 따라|대로)[,，]?\s+(?=\S)/, '');
@@ -60,7 +60,7 @@ test('result summaries preserve link formatting, including malformed and nested 
 
 test('control center distinguishes actual completion receipts, decisions, blocked inputs and legacy unknowns', async () => {
   const context={AgentFactoryRunStatus};await loadMaestro(context);
-  const status=context.AgentFactoryChat.maestroStatus;
+  const status=context.AgentFactoryChat.boardStatus;
   assert.equal(status({status:'completed'},{workStatus:'completed'}),'unknown');
   assert.equal(status({status:'completed'},{runs:[{role:'work',status:'completed',receipt:{outcome:'completed'}}]}),'completed');
   assert.equal(status({status:'needs-human-decision'},{workStatus:'blocked'}),'decision');
@@ -79,9 +79,9 @@ test('control center distinguishes actual completion receipts, decisions, blocke
 import { build } from 'esbuild';
 import { createRequire } from 'node:module';
 
-// The conductor center's scripts in the control center's order (unit E8 split maestro.js in four; its dots are the
+// The owner center's scripts in the control center's order (unit E8 split it in four; its dots are the
 // common status dot).
-const MAESTRO = ['shared/components/status-dot.js', 'chat/conductor/center-model.js', 'chat/conductor/flow-view.js', 'chat/conductor/workers-view.js', 'chat/conductor/maestro.js'];
+const MAESTRO = ['shared/components/status-dot.js', 'control/helpers/board-model.js', 'control/helpers/task-view.js', 'control/helpers/helper-view.js', 'control/helpers/board.js'];
 async function loadMaestro(context) {
   for (const name of MAESTRO) runInNewContext(await readFile(new URL('../../static/js/' + name, import.meta.url), 'utf8'), context);
 }
@@ -295,7 +295,7 @@ test('close while refresh is pending suppresses delivery; refresh errors remain 
 
 test('chat template has no center tabs or hidden center; navigation is validated',async()=>{
   const html=await readFile(new URL('../../templates/chat.html',import.meta.url),'utf8');
-  assert.doesNotMatch(html,/id="maestro-(mode|open|center)"/);assert.match(html,/id="prompt"/);assert.match(html,/id="timeline"/);
+  assert.doesNotMatch(html,/id="board-(mode|open|center)"/);assert.match(html,/id="prompt"/);assert.match(html,/id="timeline"/);
   const {parseClientMessage}=await importTypeScript('src/protocol/validator.ts');
   assert.deepEqual(parseClientMessage({type:'control.center.open'}),{type:'control.center.open'});
   assert.equal(parseClientMessage({type:'control.center.open',workflowId:'flow-one'}),undefined);
@@ -314,7 +314,7 @@ test('tab movement and group closure do not dispose a surviving editor; reopenin
 test('worker index names the model and first assignment, lists every open task and only the newest ended one',async()=>{
   const context={AgentFactoryRunStatus};await loadMaestro(context);
   const row=(id,status,at,extra={})=>({agentId:'same-model-a',entry:{id:'flow-'+id,status:'active'},task:{id,title:'Task '+id,...extra.task},run:extra.run,status,at,domain:'',domainName:''});
-  const index=context.AgentFactoryChat.maestroWorkerIndex([
+  const index=context.AgentFactoryChat.boardWorkerIndex([
     row('first','completed','2026-10-01T00:00:00Z',{task:{allocation:{unitReason:'  One owner for the API  '}},run:{model:'model-x'}}),
     row('older-done','failed','2026-10-02T00:00:00Z'),
     row('newest-done','completed','2026-10-05T00:00:00Z',{run:{provider:'claude'}}),
@@ -330,7 +330,7 @@ test('worker index names the model and first assignment, lists every open task a
   assert.equal(a.status,'running','The row state is an open task, not a past result');
   // The row's task: title, state and the line under the row all describe the most urgent open task.
   assert.equal(a.primary.task.id,'running');assert.equal(a.primaryShort,'Task running');assert.equal(a.status,a.primary.status);
-  const ended=context.AgentFactoryChat.maestroWorkerIndex([row('only','completed','2026-10-05T00:00:00Z',{run:{provider:'codex'}})],undefined,Date.now())[0];
+  const ended=context.AgentFactoryChat.boardWorkerIndex([row('only','completed','2026-10-05T00:00:00Z',{run:{provider:'codex'}})],undefined,Date.now())[0];
   assert.equal(ended.model,'');assert.equal(ended.provider,'codex');assert.equal(ended.current.length,0);assert.equal(ended.status,'completed');
   assert.equal(ended.primary,ended.ended,'Without open work the row task is the newest ended one, with its own result');
   assert.equal(ended.purposeReason,'');
@@ -338,12 +338,12 @@ test('worker index names the model and first assignment, lists every open task a
 
 test('worker indexer gives the uncached index and recomputes only the workers of changed briefs',async()=>{
   const context={AgentFactoryRunStatus};await loadMaestro(context);const app=context.AgentFactoryChat;
-  const assignmentRow=value=>{const run=value.runs.at(-1);return {...value,run,status:app.maestroAssignment(value.task,run),at:run?.updatedAt||value.entry.updatedAt};};
-  const uncached=entries=>({rows:[...app.maestroWorkers(entries).map(assignmentRow)],index:[...app.maestroWorkerIndex(app.maestroWorkers(entries).map(assignmentRow))]});
+  const assignmentRow=value=>{const run=value.runs.at(-1);return {...value,run,status:app.boardAssignment(value.task,run),at:run?.updatedAt||value.entry.updatedAt};};
+  const uncached=entries=>({rows:[...app.boardWorkers(entries).map(assignmentRow)],index:[...app.boardWorkerIndex(app.boardWorkers(entries).map(assignmentRow))]});
   const brief=(id,agentId,status,at)=>({id:'flow-'+id,status:'active',updatedAt:at,tasks:[{id,title:'Task '+id,workAgentId:agentId,workStatus:status,
     runs:[{agentId,runId:'run-'+id,role:'work',status,updatedAt:at,model:'model-'+id}]}]});
   const first=[brief('a1','worker-a','running','2026-12-08T01:00:00Z'),brief('b1','worker-b','completed','2026-12-08T02:00:00Z'),brief('a2','worker-a','completed','2026-12-08T03:00:00Z')];
-  const index=app.maestroWorkerIndexer(assignmentRow);
+  const index=app.boardWorkerIndexer(assignmentRow);
   const once=index(first);
   assert.deepEqual({rows:[...once.rows],index:[...once.index]},uncached(first));
   assert.equal(index(first),once,'The same task list is not indexed again');
@@ -361,7 +361,7 @@ test('worker indexer gives the uncached index and recomputes only the workers of
 
 test('purpose and result lines shorten recorded text by rule without adding facts',async()=>{
   const context={AgentFactoryRunStatus};await loadMaestro(context);
-  const {maestroPurpose:purpose,maestroResultLine:result}=context.AgentFactoryChat;
+  const {boardPurpose:purpose,boardResultLine:result}=context.AgentFactoryChat;
   assert.equal(purpose('Agent Factory 작업 조율을 다양한 정상·경계·실패 조건에서 반복 시험하고, 실제 실행 증거와 남은 취약 지점을 보고하십시오. 단순 계산 반복이 아니라'),'Agent Factory 작업 조율을 다양한 정상·경계·실패 조건에서 반복 시험');
   assert.equal(purpose('사용자님이 승인하셨습니다. 하나의 채팅에서 실행 기반을 구현하고, 진전을 감찰하십시오.'),'하나의 채팅에서 실행 기반 구현');
   assert.equal(purpose('사용자님의 “다시 수정해”에 따라 작업자 항목의 높이를 바로잡으십시오.'),'작업자 항목의 높이 바로잡기');
@@ -383,7 +383,7 @@ test('purpose and result lines shorten recorded text by rule without adding fact
 
 test('worker rows follow terminal task records, group by next action and show recorded relative times only', async () => {
   const context={AgentFactoryRunStatus,Intl,Date};await loadMaestro(context);
-  const {maestroStatus:status,maestroAssignment:assignment,maestroSection:section,maestroRelative:relative}=context.AgentFactoryChat;
+  const {boardStatus:status,boardAssignment:assignment,boardSection:section,boardRelative:relative}=context.AgentFactoryChat;
   // A verification that was never requested keeps its initial pending record without running.
   assert.equal(status({status:'completed'},{workStatus:'completed',verificationDisposition:'not-requested',verificationStatus:'pending',runs:[{role:'work',receipt:{outcome:'completed'}}]}),'completed');
   assert.equal(status({status:'completed'},{workStatus:'completed',verificationStatus:'pending',runs:[{role:'work',receipt:{outcome:'completed'}}]}),'verifying');
@@ -672,7 +672,7 @@ test('provider handoff is confirmed and carries a control-center reference; supe
 
 test('worker display order: saved IDs follow the Human, new workers lead, moves keep one entry per ID', async()=>{
   const context={AgentFactoryRunStatus};await loadMaestro(context);
-  const {maestroArrange:arrange,maestroReorder:reorder}=context.AgentFactoryChat;
+  const {boardArrange:arrange,boardReorder:reorder}=context.AgentFactoryChat;
   const json=value=>JSON.parse(JSON.stringify(value));
   const workers=['run','twin-a','twin-b','gpt'].map(agentId=>({agentId,model:agentId.startsWith('twin')?'same-model':agentId}));
   const ids=list=>json(list.map(worker=>worker.agentId));
@@ -910,9 +910,9 @@ test('the work tab receives a flow snapshot only when the records changed, and r
   assert.deepEqual(Object.values(opened).map(Boolean), [true, true], 'A screen that loads receives the snapshot and the requests: ' + JSON.stringify(opened));
   for (let query = 0; query < 10; query++) {
     const route = { messageId: 'q' + query, producer: 'host', revision: 1, status: 'running', agentId: 'main-' + (query % 6 + 1), request: 'Query ' + query };
-    f.windows.recordFlow(root, 'chat-a', 'Conductor', { route }, 'conductor'); await settle();
-    f.windows.recordFlow(root, 'chat-a', 'Conductor', { route }, 'conductor'); await settle();
-    f.windows.recordFlow(root, 'chat-a', 'Conductor', { route: { ...route, revision: 2, status: 'completed' } }, 'conductor'); await settle();
+    f.windows.recordFlow(root, 'chat-a', '담당자', { route }, 'owner'); await settle();
+    f.windows.recordFlow(root, 'chat-a', '담당자', { route }, 'owner'); await settle();
+    f.windows.recordFlow(root, 'chat-a', '담당자', { route: { ...route, revision: 2, status: 'completed' } }, 'owner'); await settle();
   }
   await new Promise(resolve => setTimeout(resolve, 250)); await settle();
   const after = counts(), sent = Object.fromEntries(Object.entries(after).map(([type, count]) => [type, count - opened[type]]));
@@ -929,12 +929,12 @@ test('the work tab receives a flow snapshot only when the records changed, and r
   f.windows.dispose();
 });
 
-// The conductor's screen row (Human 2026-11-30): every entry the chat template draws sends a message the host accepts, and the
+// The owner's screen row (Human 2026-11-30): every entry the chat template draws sends a message the host accepts, and the
 // Main chat routes the screens to their editors and the gear to the existing settings.
-test('the conductor screen row sends only messages the Main chat host opens', async () => {
+test('the owner screen row sends only messages the Main chat host opens', async () => {
   const {parseClientMessage} = await importTypeScript('src/protocol/validator.ts');
   const template = await readFile(new URL('../../templates/chat.html', import.meta.url), 'utf8');
-  const row = template.slice(template.indexOf('<nav id="conductor-panel-bar"'), template.indexOf('</nav>', template.indexOf('<nav id="conductor-panel-bar"')));
+  const row = template.slice(template.indexOf('<nav id="panel-bar"'), template.indexOf('</nav>', template.indexOf('<nav id="panel-bar"')));
   const views = [...row.matchAll(/data-control-open="([a-z]+)"/g)].map(match => match[1]);
   assert.deepEqual(views, ['flow', 'dashboard', 'docs', 'notes', 'connections', 'secrets']);
   for (const view of views) assert.deepEqual(parseClientMessage({type:'control.view.open',view}), {type:'control.view.open',view});

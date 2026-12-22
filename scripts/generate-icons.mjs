@@ -13,9 +13,9 @@ const COLOURS = { light: "#424242", dark: "#c5c5c5" };
 /** Tab icon files: [file name without colour suffix, icon, colours]. */
 export const TAB_ICONS = [
   ["control-home", "gear"], ["control-performers", "performers"], ["control-dashboard", "dashboard"],
-  ["control-owners", "owner"], ["control-logs", "logs"],
+  ["control-owners", "owners"], ["control-logs", "logs"],
   ["control-docs", "docs"], ["control-notes", "notes"], ["control-tools", "tools"], ["control-connections", "connections"],
-  ["control-secrets", "secrets"], ["tab-soloist", "soloist"]
+  ["control-secrets", "secrets"], ["tab-soloist", "owner"]
 ];
 
 /** The attention dot of a chat tab (tab-icons.ts TabAttention): VS Code's default charts.orange and charts.blue per theme. */
@@ -28,7 +28,7 @@ export function tabIconSvg(icon, colour, dot) {
     (dot ? `  <circle cx="19.5" cy="19.5" r="3.5" fill="${dot}"/>\n` : "") + `</svg>\n`;
 }
 
-/** Every generated file and its content. tab-soloist keeps its historical names: tab-soloist.svg is the dark one. */
+/** Every generated file and its content. tab-soloist, the owner chat's icon, keeps the names restored tabs carry: tab-soloist.svg is the dark one. */
 export function tabIconFiles() {
   const files = {};
   for (const [name, icon] of TAB_ICONS) {
@@ -36,8 +36,8 @@ export function tabIconFiles() {
     files[`${name}-light.svg`] = tabIconSvg(icon, COLOURS.light);
     files[dark] = tabIconSvg(icon, COLOURS.dark);
   }
-  for (const role of ["soloist"]) for (const [attention, dots] of Object.entries(ATTENTION_DOTS)) {
-    for (const theme of ["light", "dark"]) files[`tab-${role}-${attention}-${theme}.svg`] = tabIconSvg(role, COLOURS[theme], dots[theme]);
+  for (const [attention, dots] of Object.entries(ATTENTION_DOTS)) {
+    for (const theme of ["light", "dark"]) files[`tab-soloist-${attention}-${theme}.svg`] = tabIconSvg("owner", COLOURS[theme], dots[theme]);
   }
   return files;
 }

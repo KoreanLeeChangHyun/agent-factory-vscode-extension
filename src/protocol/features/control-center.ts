@@ -91,7 +91,7 @@ export interface DocumentText {
 
 // ---- Request cards (was protocol/request-tracking.ts) ----
 /**
- * Request tracking messages shared by the chat and the conductor screen. They read, navigate and record the Human's
+ * Request tracking messages shared by the chat and the owner screen. They read, navigate and record the Human's
  * confirmation of a delivered result; none of them sends, starts, resumes, approves or cancels a run.
  */
 export type RequestTrackingMessage =
@@ -130,17 +130,17 @@ export function parseRequestTrackingMessage(value: unknown): RequestTrackingMess
 }
 
 // The request cards' records (refactoring unit E10): the host's projection (modules/control-center/request-ledger.ts) fills them
-// and the chat and the conductor screen show them. Whether a request stalled is the plugin's verdict (K31).
+// and the chat and the owner screen show them. Whether a request stalled is the plugin's verdict (K31).
 /**
- * Where one Human request stands. The host computes it once and posts the same records to the conductor screen and
+ * Where one Human request stands. The host computes it once and posts the same records to the owner screen and
  * to the chat, so both show one state. It is a read-only projection: it never starts, resumes or completes a run.
  *
  * - not-started: routed or approved, but no run carries it yet (or the runtime records none);
  * - interviewing / planning: sent as an interview or planning message (or the runtime run is planning) and nothing has
  *   been delegated yet. Neither is an approval to execute; both come before work starts and are listed first;
- * - running: the conductor run for it is executing;
+ * - running: the owner run for it is executing;
  * - needs-human-decision: a run asks the Human; only the Human's answer continues it;
- * - waiting-internal: delegated work is running, or finished and waiting for the conductor's report;
+ * - waiting-internal: delegated work is running, or finished and waiting for the owner's report;
  * - failed / cancelled: the request's latest run ended so, or it failed before any run took it;
  * - result-check: an answer or report was delivered; the Human checks that it was really done;
  * - completed: the Human confirmed the delivered result (an answer or a finished performer alone never completes it);
@@ -148,14 +148,14 @@ export function parseRequestTrackingMessage(value: unknown): RequestTrackingMess
  */
 export type RequestStage = "not-started" | "interviewing" | "planning" | "running" | "needs-human-decision" | "waiting-internal" | "failed" | "cancelled"
   | "result-check" | "completed" | "unconfirmed";
-export type NextActor = "user" | "router" | "output" | "conductor" | "performer" | "none" | "unknown";
+export type NextActor = "user" | "router" | "output" | "owner" | "performer" | "none" | "unknown";
 export type RequestReason = "routing" | "queued" | "no-run-recorded" | "routing-failed" | "start-failed" | "insufficient-evidence"
-  | "answer-pending-start" | "correction-pending-start" | "conductor-running" | "decision" | "performer-decision"
+  | "answer-pending-start" | "correction-pending-start" | "owner-running" | "decision" | "performer-decision"
   | "performer-running" | "performer-queued" | "awaiting-report" | "report-running" | "report-failed" | "run-failed"
   | "answer-delivered" | "result-reported" | "confirmed" | "cancelled" | "output-queued" | "output-processing"
   | "interview-preparing" | "interview-answer" | "planning-organizing" | "planning-input" | "planning-run";
 
-export interface TrackedRun { readonly agentId: string; readonly runId: string; readonly status: string; readonly kind: "conductor" | "report" | "work" | "verification" }
+export interface TrackedRun { readonly agentId: string; readonly runId: string; readonly status: string; readonly kind: "owner" | "report" | "work" | "verification" }
 export interface TrackedCorrection { readonly messageId: string; readonly text: string; readonly kind: "answer" | "continue"; readonly at?: string }
 export interface TrackedRequest {
   /** The flow screen's request node identity: JSON ["message", chatId, messageId]. */
@@ -177,7 +177,7 @@ export interface TrackedRequest {
   /** The run whose decision is open; the chat answers it. */
   readonly decision?: { readonly agentId: string; readonly runId: string };
   readonly updatedAt?: string;
-  /** The plugin found it stalled (`conductor_queue.py requests`, unit P10, K31): not started or without progress too long. */
+  /** The plugin found it stalled (`chat_queue.py requests`, unit P10, K31): not started or without progress too long. */
   readonly stalled: boolean;
   /** How the run link is known: observed by the chat, recovered from runtime message references, or not at all. */
   readonly evidence: "observed" | "recovered" | "none";
@@ -352,7 +352,7 @@ export type TeamRoster =
   | { readonly status: "unsupported" }
   | { readonly status: "error"; readonly error: string };
 
-/** One conductor's team room (messages.py rooms): its lead agent ID, entry count and latest activity. */
+/** One owner's team room (messages.py rooms): its lead agent ID, entry count and latest activity. */
 export interface TeamRoomSummary {
   readonly room: string; readonly entries: number; readonly lastAt?: string;
   /** The newest entry's sender (agent id, or "human"/"runtime") and the start of its text. */
@@ -361,7 +361,7 @@ export interface TeamRoomSummary {
   readonly lastKind?: string;
   /** The lead's chat name in this window (its session label, else the chat title), when the host knows it. */
   readonly label?: string;
-  /** project: the working conductors' room; session: a conductor and the performers it dispatched. */
+  /** project: the working owners' room; session: an owner and the performers it dispatched. */
   readonly kind?: "project" | "session";
 }
 
@@ -380,10 +380,10 @@ export interface TeamRoomEntry {
   readonly paths?: readonly string[]; readonly claimIds?: readonly string[]; readonly sessions?: readonly string[];
 }
 
-/** One working conductor on the project room's status board, read from the records. */
+/** One working owner on the project room's status board, read from the records. */
 export interface TeamStatusRow {
-  readonly conductor: string; readonly active: boolean;
-  readonly lastActivity?: string; readonly performers: number; readonly working: readonly string[];
+  readonly owner: string; readonly active: boolean;
+  readonly lastActivity?: string; readonly helpers: number; readonly working: readonly string[];
   readonly claims: readonly { readonly id: string; readonly paths: readonly string[]; readonly text: string; readonly createdAt?: string }[];
 }
 
@@ -516,7 +516,7 @@ export type ControlCenterClientMessage =
   | { readonly type: "handoff.models.request" }
   | { readonly type: "worktree.create"; readonly repository: string; readonly name: string; readonly base: string }
   | { readonly type: "worktree.merge" | "worktree.refresh" | "worktree.repositories" }
-  /** Without agentId the project's value; with it, that owner session's own value in a conductor chat (Human 2026-11-12). */
+  /** Without agentId the project's value; with it, that owner session's own value in an owner chat (Human 2026-11-12). */
   | { readonly type: "workIsolation.set"; readonly value: boolean; readonly agentId?: string }
   | { readonly type: "general.set"; readonly key: keyof GeneralSettingsTypes.GeneralSettings; readonly value: GeneralSettingsTypes.GeneralSettings[keyof GeneralSettingsTypes.GeneralSettings] }
   | ({ readonly type: "docsAudit.set" } & DocsAuditTypes.DocsAuditSchedule)

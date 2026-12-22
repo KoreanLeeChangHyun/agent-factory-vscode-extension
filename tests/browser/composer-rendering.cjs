@@ -250,7 +250,7 @@ async function checkPendingQueueHeader(page) {
 async function checkComposerStatusLine(page) {
   await page.goto(new URL('/?lang=ko', page.url()).href);
   const post = message => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), message);
-  // This is the performer progress line. The conductor surface has separate Router/Output role indicators.
+  // This is the performer progress line. The owner surface has separate Router/Output role indicators.
   const capability = { model: true, reasoning: true, fast: true, workIsolation: true, taskModes: ['direct'] };
   await post({ type: 'host.initialize', panelId: 'status-line', role: 'main', runtimeAvailable: true, botsEnabled: false, botsAvailable: false, companionAvailable: false, capabilities: { submit: capability, send: capability } });
   const sends = () => page.evaluate(() => window.sentMessages.filter(message => message.type === 'chat.send'));

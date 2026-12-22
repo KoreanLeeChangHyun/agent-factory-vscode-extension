@@ -391,7 +391,7 @@ test("deploy status polling retries transient failures and stops on persistent o
   assert.equal(managed.deployPolling, false);
 });
 
-// The Conductor and performer (direct) settings are saved apart and come back apart after a restart: the webview's
+// The owner and performer (direct) settings are saved apart and come back apart after a restart: the webview's
 // composer.settings is stored by the host, and a new host revives the chat from that stored state (Human request
 // 2026-10-19, message 82b9a0a9).
 test("conductor and direct settings are saved and restored independently across a restart", async t => {
@@ -401,7 +401,7 @@ test("conductor and direct settings are saved and restored independently across 
   const settings = (model, reasoning) => ({ type: "composer.settings", model, reasoning, fastMode: false, goalMode: false,
     agentModels: { direct }, agentFastModes: { direct: { "gpt-6.1-sol": true } }, agentSettingsScope: "chat", agentSettingsSet: "Chat" });
   await host.receive(settings("gpt-6-astra", "medium"));
-  // A later Conductor-only change leaves the saved direct row as it was.
+  // A later owner-only change leaves the saved direct row as it was.
   await host.receive(settings("gpt-6-luna", "low"));
   // Read the stored value as the storage would hand it back (the host runs in its own VM context here).
   const saved = JSON.parse(JSON.stringify(host.manager.context.workspaceState.get("agentFactory.sidebar.agents").find(state => state.panelId === managed.state.panelId)));
@@ -417,8 +417,8 @@ test("conductor and direct settings are saved and restored independently across 
   await restarted.manager.revive(panel, saved);
   await receive.fire({ type: "client.ready" });
   const initialize = posted.filter(message => message.type === "host.initialize").at(-1);
-  assert.deepEqual([initialize.model, initialize.reasoning, initialize.fastMode], ["gpt-6-luna", "low", false], "the Conductor settings come back");
-  assert.deepEqual(initialize.agentModels.direct, direct, "the direct settings come back unchanged, not re-copied from the Conductor");
+  assert.deepEqual([initialize.model, initialize.reasoning, initialize.fastMode], ["gpt-6-luna", "low", false], "the owner settings come back");
+  assert.deepEqual(initialize.agentModels.direct, direct, "the direct settings come back unchanged, not re-copied from the owner");
   assert.deepEqual(initialize.agentFastModes.direct, { "gpt-6.1-sol": true });
 });
 

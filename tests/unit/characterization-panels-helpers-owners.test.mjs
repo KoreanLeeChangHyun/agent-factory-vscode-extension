@@ -3,7 +3,7 @@ import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
 // Characterization of the panel, helper and composer-settings migration units (refactoring phase 1, 2026-12-01) at
-// their pure entry points. The conductor and its owner set were removed on 2026-12-20 (사용자님, message 435c57af).
+// their pure entry points. The owner and its owner set were removed on 2026-12-20 (사용자님, message 435c57af).
 const chatState = await importTypeScript("src/modules/chat/chat-state.ts");
 const { helperNumbersOf } = await importTypeScript("src/modules/helpers/index.ts");
 const { pluginHelperNumbers } = await import("../support/plugin-reports.mjs");

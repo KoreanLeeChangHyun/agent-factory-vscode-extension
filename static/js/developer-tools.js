@@ -4,7 +4,7 @@
   "use strict";
   globalThis.AgentFactoryDeveloperTools = function ({ container, tab, vscode, t }) {
     const button = (key, className) => {
-      const el = document.createElement("button"); el.type = "button"; el.className = "maestro-button " + className;
+      const el = document.createElement("button"); el.type = "button"; el.className = "board-button " + className;
       el.dataset.i18n = key; el.textContent = t(key); return el;
     };
     const apply = button("developer.apply", "developer-apply is-primary");

@@ -109,7 +109,7 @@
       "id": "agents",
       "type": "backend",
       "label": "Agents",
-      "sublabel": "conductor · performers",
+      "sublabel": "owner · helpers",
       "row": 1,
       "col": 3,
       "size": [

@@ -39,8 +39,8 @@ export interface ExecutionCapabilities {
   readonly modelRecommendation?: boolean;
   /** loop.py handoff moves the current Work task to a new linked session on another provider or model. */
   readonly providerHandoff?: boolean;
-  /** The runtime's orchestrate route instruction carries the complete conductor-mode guidance, so the host sends none of its own. */
-  readonly conductorGuidance?: boolean;
+  /** The runtime's orchestrate route instruction carries the complete delegation-mode guidance, so the host sends none of its own. */
+  readonly delegationGuidance?: boolean;
   /** exec.py --agent-models captures role model settings (with candidates) with the Main run for loop.py start. */
   readonly roleModelCandidates?: boolean;
   /** A stopped loop reports `failureClass`; Main is then told what to do for each class. */

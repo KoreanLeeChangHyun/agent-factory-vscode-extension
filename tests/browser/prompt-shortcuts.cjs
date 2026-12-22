@@ -98,7 +98,7 @@ async function checkPromptShortcuts(page) {
   assert.equal(message.attachments.length, 1);
   const plain = message.execution;
   // Built-in and saved shortcuts chain in one draft with ordinary text and an attachment. Choosing them sends nothing,
-  // posts nothing to the host and changes no setting; the request phrases reach the conductor only in the sent text.
+  // posts nothing to the host and changes no setting; the request phrases reach the owner only in the sent text.
   await post({ type: 'attachments.add', attachments: [{ id: 'file-two', kind: 'file', name: 'spec.md', uri: 'file:///fixture/spec.md' }] });
   await prompt.fill('');
   await prompt.click();

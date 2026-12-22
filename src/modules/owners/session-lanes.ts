@@ -2,7 +2,7 @@
  * An owner chat's internal sessions (`<primary>-c<N>`). The primary session answers the Human; another session of the
  * same chat answers an independent message while the primary works, continues a message on another provider, or
  * continues the work a reported delegation started. Which session takes a message is this chat's own choice; the plugin
- * only queues it (`conductor_queue.py enqueue|take`). The sessions' own runs are `lanes.ts`; the primary session's queue
+ * only queues it (`chat_queue.py enqueue|take`). The sessions' own runs are `lanes.ts`; the primary session's queue
  * and open decision are `modules/chat-queue` and `modules/decisions`.
  *
  * The runtime, events and output it uses are structural ports: the runtime client and the chat's output presenter

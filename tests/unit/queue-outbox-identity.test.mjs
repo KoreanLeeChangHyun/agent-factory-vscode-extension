@@ -6,7 +6,7 @@
  * `batch.dispatch`), but `exec.py send` ran with `--dispatch-id dispatch-3e09bece-…`: the composer outbox, which wraps the
  * session's runtime, replaced the batch's identity with its own. No run carried the batch's identity, so the ledger kept
  * the row `dispatching` and offered it again at the next take. These checks run the session controller on the real
- * plugin ledger (`conductor_queue.py`) through the composer outbox, as the panel host does, with run records that carry
+ * plugin ledger (`chat_queue.py`) through the composer outbox, as the panel host does, with run records that carry
  * the dispatch id each send was given, as `exec.py send` writes them.
  */
 import assert from "node:assert/strict";
@@ -35,7 +35,7 @@ function pluginProject(t) {
   const projects = join(base, "home", "projects");
   const agentsRoot = join(projects, readdirSync(projects)[0], "agents");
   const queueCommand = args => new Promise((done, fail) => {
-    const child = spawn("python3", [join(PLUGIN, "conductor_queue.py"), ...args, "--project-root", project], { env });
+    const child = spawn("python3", [join(PLUGIN, "chat_queue.py"), ...args, "--project-root", project], { env });
     let stdout = "", stderr = "";
     child.stdout.on("data", chunk => { stdout += chunk; });
     child.stderr.on("data", chunk => { stderr += chunk; });

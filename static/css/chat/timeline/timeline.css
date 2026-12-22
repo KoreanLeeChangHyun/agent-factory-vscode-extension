@@ -32,7 +32,7 @@
   --af-scrollbar-size: 8px;
   --af-scrollbar-display: block;
   --af-scrollbar-gutter: stable; }
-/* The conductor chat has no follow controller: the browser's own anchoring keeps what the reader sees (Human 2026-11-15).
+/* An archived chat has no follow controller: the browser's own anchoring keeps what the reader sees (Human 2026-11-15).
    Its messages render at their real size: with skipped (content-visibility) messages, an answer appended below the reader at
    the very bottom while the oldest message leaves the page moved the view by the removed message's height (reproduced
    2026-11-15, 140px in Chromium). */
@@ -435,7 +435,7 @@
 .message-submission span { padding: 1px 6px; border-radius: 4px; background: var(--vscode-editorWidget-background); }
 /* The routed session, shown once on the user's message instead of in the reply. */
 .message-assignment { display: inline-block; margin-right: 6px; color: var(--af-muted); font-size: 11px; white-space: nowrap; vertical-align: baseline; }
-/* The assignment mark opens a menu to send the message again to another conductor session (2026-11-09). */
+/* The assignment mark opens a menu to send the message again to another owner session (2026-11-09). */
 .message-assignment-toggle { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 /* Where the message went: the session's number as a small, restrained chip at the front of the text. */
 .message-assignment-target { display: inline-block; padding: 0 5px; border-radius: 3px; color: var(--af-foreground, var(--vscode-foreground)); background: color-mix(in srgb, currentColor 10%, transparent); line-height: 16px; }

@@ -312,7 +312,7 @@ exports.checkControlDashboard = async function (page) {
   const readsBefore=await page.evaluate(()=>window.sentMessages.filter(item=>item.type==='logs.read.request').length);
   await page.locator('.dashboard-refresh').click();
   assert.equal(await page.evaluate(()=>window.sentMessages.filter(item=>item.type==='logs.read.request').length),readsBefore+1,'The dashboard refresh reads the logs again on the logs tab');
-  assert.equal(await page.locator('#control-tools .logs-toolbar:has([data-log-field="request"]) .maestro-icon-button').isVisible(),false,'One refresh button serves the whole dashboard');
+  assert.equal(await page.locator('#control-tools .logs-toolbar:has([data-log-field="request"]) .board-icon-button').isVisible(),false,'One refresh button serves the whole dashboard');
   await showTab('tokens');await report();
   assert.equal(await page.locator('#control-tools [data-log-field="request"]').isVisible(),false,'Other dashboard tabs hide the log request field');
   await selectProviders('project',['codex']);

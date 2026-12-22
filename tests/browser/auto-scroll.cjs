@@ -321,7 +321,7 @@ async function checkAutoScroll(page) {
     assert.ok(after.id === before.id && Math.abs(after.offset - before.offset) <= 1, 'OFF keeps the reader still at the ' + position + ': ' + JSON.stringify({ before, after }));
   }
 
-  // A conductor answer is placed after its own query, in the middle of the conversation, and is created after the messages
+  // An owner answer is placed after its own query, in the middle of the conversation, and is created after the messages
   // below it. Reading it while not following must keep it still when more of that run arrives below it (Human 2026-11-15,
   // message 7c37101b: "지휘자 스크롤이 진짜 이상한데").
   await emit({ type: 'chat.started', id: 'mid-q', text: 'Middle query', attachments: [], submission: { runId: 'run-mid', taskMode: 'orchestrate' } });

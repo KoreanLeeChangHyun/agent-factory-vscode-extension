@@ -26,6 +26,8 @@ export interface ChatDebugPort {
   /** Whether a chat still runs, queues or awaits a reply. */
   busy(panel: ManagedPanel): boolean;
   chatTabs(title: string): readonly vscode.Tab[];
+  /** The title the chat's tab shows (an owner's number, then its title). */
+  tabTitle(state: ChatPanelState): string;
   openChat(state: ChatPanelState): Promise<void>;
   post(panel: ManagedPanel, message: HostMessage): Promise<void>;
   /** Handles a message as if the chat webview had sent it. */
@@ -53,13 +55,13 @@ export function chatDebugHost(port: ChatDebugPort): DebugBridgeHost {
   return {
     chats: async (): Promise<DebugChat[]> => {
       const states = await port.chats();
-      // Tabs are matched by title, so chats sharing a title (two new 단독자 chats) each see the others' tabs:
+      // Tabs are matched by title, so chats sharing a title (two new chats without a number) each see the others' tabs:
       // only tabs beyond one per same-titled chat are duplicates.
-      const sharing = (title: string) => states.filter(state => state.title === title).length;
+      const sharing = (title: string) => states.filter(state => port.tabTitle(state) === title).length;
       return states.map(state => {
-        const tabs = port.chatTabs(state.title);
+        const label = port.tabTitle(state), tabs = port.chatTabs(label);
         return { panelId: state.panelId, title: state.title, ...(state.agentId ? { agentId: state.agentId } : {}), open: Boolean(port.panel(state.panelId)),
-          tabs: Math.max(0, tabs.length - (sharing(state.title) - 1)),
+          tabs: Math.max(0, tabs.length - (sharing(label) - 1)),
           tabPlaces: tabs.map(tab => `group ${tab.group.viewColumn} ${tab.isActive ? "shown" : "hidden"}`) };
       });
     },
@@ -144,7 +146,7 @@ async function resetSandboxView(port: ChatDebugPort, authorizationReference: str
     throw new Error("The sandbox still has pending chat activity");
   }
   const ids = new Set([...selected, ...live.map(panel => panel.state)].map(state => state.panelId));
-  const titles = new Set(selected.map(state => state.title).filter(title => !saved.some(state => state.projectRoot !== root && state.title === title)));
+  const titles = new Set(selected.map(state => port.tabTitle(state)).filter(title => !saved.some(state => state.projectRoot !== root && port.tabTitle(state) === title)));
   const tabs = [...titles].flatMap(title => port.chatTabs(title));
   await port.forgetProject(root, ids, selected);
   // Keep a new chat in the left group before closing its old tabs; otherwise closing the last tab removes the split.

@@ -1,6 +1,6 @@
 /**
  * Unit E11: the host tests' queue ledger stand-in (tests/support/queue-ledger.mjs) gives the same batches and withdrawal
- * verdicts as the plugin ledger (conductor_queue.py, unit P10) for the same inputs, and the extension's ledger client
+ * verdicts as the plugin ledger (chat_queue.py, unit P10) for the same inputs, and the extension's ledger client
  * reads the plugin's answers (`pluginLedger`).
  */
 import assert from "node:assert/strict";
@@ -26,7 +26,7 @@ function pluginProject(t) {
   const init = spawnSync("python3", [join(PLUGIN, "exec.py"), "init", "--project-root", project], { env, encoding: "utf8" });
   assert.equal(init.status, 0, init.stderr);
   const command = args => new Promise((done, fail) => {
-    const child = spawn("python3", [join(PLUGIN, "conductor_queue.py"), ...args, "--project-root", project], { env });
+    const child = spawn("python3", [join(PLUGIN, "chat_queue.py"), ...args, "--project-root", project], { env });
     let stdout = "", stderr = "";
     child.stdout.on("data", chunk => { stdout += chunk; });
     child.stderr.on("data", chunk => { stderr += chunk; });

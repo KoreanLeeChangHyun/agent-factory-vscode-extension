@@ -28,7 +28,7 @@ globalThis.AgentFactoryChat.restoredState = function (host) {
     // Ordinary Enter sends orchestrator mode unless the Human switches this chat to worker mode (direct).
     // Per project; the host restores it on initialize and stores every change.
     workIsolation: false,
-    // A conductor chat's owner sessions with their own Work isolation value, by agent ID; the host restores them too.
+    // Owner sessions with their own Work isolation value, by agent ID; the host restores them too.
     sessionWorkIsolation: {},
     docsAuditInterval: "off",
     uiLanguage: ["auto", "ko", "en"].includes(saved?.uiLanguage) ? saved.uiLanguage : "auto",

@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { importTypeScript } from '../support/import-typescript.mjs';
-const { MessageFlowStore } = await importTypeScript('src/modules/chat/message-flow.ts');
+const { MessageFlowStore, ownerSessions } = await importTypeScript('src/modules/chat/message-flow.ts');
 
-test('session labels persist per exact conductor without changing requests, outputs or identities', () => {
-  // The owner numbers in front of a label are the plugin's since unit E9 (control-center-tabs, session-tabs); the store keeps the label.
-  const chat = { chatId: 'chat', title: '지휘자', sessionRole: 'conductor', routes: [
+test('session labels persist per exact owner without changing requests, outputs or identities', () => {
+  const chat = { chatId: 'chat', title: '담당자', sessionRole: 'owner', routes: [
     { messageId: 'm1', agentId: 'main-a' }, { messageId: 'm2', agentId: 'main-a-c1' }
   ], outputs: [] };
   const store = new MessageFlowStore([chat]);
@@ -24,13 +23,12 @@ test('session labels persist per exact conductor without changing requests, outp
   assert.equal(restored.setSessionLabel('chat', 'main-a', ''), true);
   assert.equal(restored.sessionRole('chat', 'main-a'), undefined, 'An empty label removes it');
   assert.equal(new MessageFlowStore(restored.snapshot()).sessionRole('chat', 'main-a-c1'), '런타임');
-  restored.rename('chat', 'Solo', 'soloist');
-  assert.equal(restored.setSessionLabel('chat', 'main-a', '단독자 라벨'), false);
+  restored.rename('chat', 'Helper', 'performer');
+  assert.equal(restored.setSessionLabel('chat', 'main-a', '보조자 라벨'), false, "a helper's own chat has no owner role");
 });
 
-test('soloist sessions are numbered S001, … in first-seen order, never reused; owner numbers are the plugin\'s', () => {
-  // Since unit E9 the plugin's owner set numbers conductor sessions (A01, …; plugin test_owner_set); the store keeps a number
-  // it recorded before only to hand it over.
+test('owner sessions are numbered S001, … in first-seen order, never reused; archived chats keep the number they had', () => {
+  // Saved records keep the words of the removed conductor: `conductor` is an archived chat, `soloist` an owner chat.
   const at = minute => new Date(Date.UTC(2026, 10, 8, 0, minute)).toISOString();
   const route = (messageId, agentId, minute) => ({ messageId, agentId, observedAt: at(minute), producer: 'host', revision: 1, status: 'completed' });
   const store = new MessageFlowStore([
@@ -41,18 +39,27 @@ test('soloist sessions are numbered S001, … in first-seen order, never reused;
     { chatId: 'unknown', title: '새 채팅', routes: [route('u1', 'main-unknown', 0)], outputs: [] }
   ]);
   assert.deepEqual(['main-early', 'main-early-c1', 'main-late'].map(agentId => store.sessionNumber(agentId === 'main-late' ? 'late' : 'early', agentId)), ['A01', undefined, undefined],
-    'The store gives no owner number; one it recorded before stays readable');
+    'An archived chat gets no new number; one it recorded before stays readable');
   assert.equal(store.sessionNumber('solo', 'main-solo'), 'S001');
   assert.equal(store.sessionNumber('work', 'worker'), undefined, 'Performer chats are not addressable sessions');
   assert.equal(store.sessionNumber('unknown', 'main-unknown'), undefined, 'A chat without a known role waits for it');
-  store.rename('unknown', '새 채팅', 'soloist');
+  store.rename('unknown', '새 채팅', 'owner');
   assert.equal(store.sessionNumber('unknown', 'main-unknown'), 'S002');
+  assert.deepEqual(store.snapshot().map(chat => chat.sessionRole), ['archived', 'archived', 'owner', 'performer', 'owner'], 'a saved role is read by its live name');
   // A restored store keeps every number and continues after the highest one, even when a chat is gone.
   const restored = new MessageFlowStore(store.snapshot().filter(chat => chat.chatId !== 'solo'));
   assert.equal(restored.sessionNumber('unknown', 'main-unknown'), 'S002');
   restored.record('fresh', '단독자', { route: route('f1', 'main-fresh', 10) });
-  restored.rename('fresh', '단독자', 'soloist');
+  restored.rename('fresh', '단독자', 'owner');
   assert.equal(restored.sessionNumber('fresh', 'main-fresh'), 'S003');
+});
+
+test('owner sessions are listed by number, from live and saved records alike', () => {
+  const chats = [
+    { chatId: 'b', title: '담당자', sessionRole: 'soloist', routes: [], outputs: [], sessionNumbers: { 'main-b': 'S010' } },
+    { chatId: 'a', title: '담당자', sessionRole: 'owner', routes: [], outputs: [], sessionNumbers: { 'main-a': 'S002' } },
+    { chatId: 'old', title: '지휘자', sessionRole: 'conductor', routes: [], outputs: [], sessionNumbers: { 'main-old': 'A01' } }];
+  assert.deepEqual(ownerSessions(chats), [{ agentId: 'main-a', number: 'S002' }, { agentId: 'main-b', number: 'S010' }]);
 });
 const { parseClientMessage } = await importTypeScript('src/protocol/validator.ts');
 
@@ -114,10 +121,10 @@ test('message flow keeps conversation ownership, canonical output groups and cac
   restored.record('chat', 'Title', { route });
   assert.equal(restored.snapshot()[0].routes[0].restored, undefined);
   assert.equal(restored.snapshot()[1].routes[0].restored, true);
-  assert.equal(restored.rename('chat', 'Title', 'soloist'), true, 'A known role updates even when the title stays the same');
+  assert.equal(restored.rename('chat', 'Title', 'owner'), true, 'A known role updates even when the title stays the same');
   restored.record('chat', 'Renamed', { output: output('c') });
-  assert.equal(restored.snapshot()[0].sessionRole, 'soloist');
-  assert.equal(new MessageFlowStore(restored.snapshot()).snapshot()[0].sessionRole, 'soloist', 'Role survives cached restoration and later output observations');
+  assert.equal(restored.snapshot()[0].sessionRole, 'owner');
+  assert.equal(new MessageFlowStore(restored.snapshot()).snapshot()[0].sessionRole, 'owner', 'Role survives cached restoration and later output observations');
 });
 
 test('flow navigation accepts message identity and cannot carry unrelated task or notes mutations', () => {

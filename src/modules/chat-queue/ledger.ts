@@ -1,6 +1,6 @@
 /**
  * The plugin's queue ledger as this extension reads and writes it (refactoring unit E11; plugin unit P10,
- * `runtime/conductor/queue/sends.py`, `scripts/conductor_queue.py`). The ledger owns the waiting inputs of each agent:
+ * `runtime/owners/queue/sends.py`, `scripts/chat_queue.py`). The ledger owns the waiting inputs of each agent:
  * which inputs leave together (`take`), when they are held (a running run, a dispatch on its way, a Goal control, an
  * open decision), whether one may still be withdrawn, and which batch failed to start. The host only delivers: it
  * records an input, takes the batch the ledger gives and sends it with the batch's dispatch identity.
@@ -66,7 +66,7 @@ export interface QueueLedger {
   startFailed(agentId: string, dispatchId: string, code: string, message: string): Promise<void>;
 }
 
-/** Runs `conductor_queue.py` with the project binding and returns its process result. */
+/** Runs `chat_queue.py` with the project binding and returns its process result. */
 export type LedgerCommand = (args: readonly string[]) => Promise<{ readonly exitCode: number | null; readonly stdout: string; readonly stderr: string }>;
 
 const DISPATCH_TOKEN = /[^A-Za-z0-9._-]/g;
@@ -85,7 +85,7 @@ export function pluginLedger(command: LedgerCommand): QueueLedger {
     // A refusal is an error document; an input's own `error` is the start failure the ledger recorded for it.
     const error = document?.kind === "error" ? document.error as { code?: unknown; message?: unknown } | undefined : undefined;
     if (error) throw new LedgerRefusal(String(error.code ?? "queue_error"), String(error.message ?? error.code ?? "queue ledger refused"));
-    if (exitCode !== 0 || !document) throw new Error(`conductor_queue.py ${args[0]} failed: ${(stderr || stdout).trim().slice(0, 400)}`);
+    if (exitCode !== 0 || !document) throw new Error(`chat_queue.py ${args[0]} failed: ${(stderr || stdout).trim().slice(0, 400)}`);
     return document;
   };
   return {

@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyze, main, readRecords, timeline } from '../../scripts/routing-report.mjs';
 
-// Distributor records (Human 2026-11-15, message 10a88815): every assignment step of a conductor chat message is kept
-// durably for later analysis. Since unit E8 the plugin's routing writes them (`conductor/routing/log.py`, unit P14);
+// Distributor records (Human 2026-11-15, message 10a88815): every assignment step of an owner chat message is kept
+// durably for later analysis. Since unit E8 the plugin's routing writes them (`owners/routing/log.py`, unit P14);
 // this development report still reads the same daily files.
 
 const at = seconds => new Date(Date.UTC(2026, 10, 15, 1, 0, seconds)).toISOString();

@@ -60,7 +60,7 @@ async function checkRewind(page) {
     { id: 'q-1', type: 'user', runId: 'run-1', text: 'APPLE 질문' }, { id: 'a-1', type: 'assistant', runId: 'run-1', phase: 'final', text: 'APPLE 답변' },
     { id: 'q-2', type: 'user', runId: 'run-2', text: 'BANANA 질문' }, { id: 'a-2', type: 'assistant', runId: 'run-2', phase: 'final', text: 'BANANA 답변' }] } });
   await page.waitForFunction(() => document.querySelector('#timeline')?.textContent.includes('BANANA 답변'));
-  // A conductor's performer chat or a secure question has no checkpoint action.
+  // An owner's performer chat or a secure question has no checkpoint action.
   await emit({ type: 'chat.started', id: 'secure', text: '', secureInput: true, attachments: [], submission: { taskMode: 'direct', runId: 'run-9' } });
   assert.equal(await page.locator('#timeline article.message-user').last().locator('.message-rewind').count(), 0);
 }

@@ -1,7 +1,7 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 // An owner chat's one-to-one conversations with other owners (Human 2026-12-05, message 54b69f92; 사용자님 2026-12-20,
 // message 435c57af: owners talk to each other directly): first the list of them, then the chosen one, its own session's
-// messages on the right. The owners write them (`messages.py send`), and an `@이름` mention the Human sent from one
+// messages on the right. The owners write them (`messages.py send`), and an `@S003` mention the Human sent from one
 // owner's composer is kept in the same conversation. Its own composer button opens and closes the room; the room's back
 // button and Escape leave a conversation for the list first. Entries are runtime records shown as plain text; nothing
 // here grants an agent authority.
@@ -52,7 +52,7 @@ globalThis.AgentFactoryChat.ownerRoom = function (host) {
     if (agentId) node.title = agentId;
     return node;
   }
-  /** A mention names its recipient as a chip, unless the text already names it with "@이름". */
+  /** A mention names its recipient as a chip, unless the text already names it with "@S003". */
   function mentionText(text, to) {
     const node = element("div", "owner-room-text");
     const value = String(text || "");

@@ -3,14 +3,14 @@
  * The documents check schedule, due rule, request text and records (`experience.py docs-audit*`, K26), docs Git
  * (`exec.py docs-git`, K27), record classification (`catalog_documents.py` `recordRoots`, K28), sync times
  * (`experience.py sync-status` `lastSyncedAt`, K29), the tools tree (`tools.py`, K25), test setup (`testing.py start`,
- * K35), request stalls (`conductor_queue.py requests`, K31) and Work Unit names, merge previews and the default-branch
+ * K35), request stalls (`chat_queue.py requests`, K31) and Work Unit names, merge previews and the default-branch
  * evidence (`exec.py worktree branch|merge-preview|repositories`, K32, K33; shown through `modules/work-units`) are the
  * plugin's. The developer tab reads `release.py apply --json` (K34). Other features and adapters import this file only.
  *
  *   display-prefs.ts      worker and tab order, hidden workers, folding and editor columns (VS Code storage)
  *   docs-audit.ts         the periodic documents check: the timer's offer to one Main chat and the records it shows
  *   documents.ts          the documents tab: list, text pinned to its revision, diagrams, sync and evidence selection
- *   flow-records.ts       the work tab's flow records and the tracked requests, settled from run records; old conductor chats
+ *   flow-records.ts       the work tab's flow records and the tracked requests, settled from run records; archived chats
  *   links.ts              links in chat text: which local paths may open, their line, and the `link.open` request
  *   notes.ts              the notes screen: notes, folders, chat drafts and attachments
  *   request-ledger.ts     the request cards' projection of the flow records, tasks and the plugin's stall verdicts
@@ -32,7 +32,7 @@ export { DOCS_TREE_KEY, DisplayPrefs, EDITOR_POSITIONS_KEY, FLOW_COLLAPSED_KEY, 
 export type { DisplayPrefsPort, PrefsScreen, PrefsStorage } from "./display-prefs";
 export { ProjectTaskTracker } from "./task-delta";
 export type { ProjectTasksPost, TaskFields } from "./task-delta";
-export { FlowRecordsHost, MESSAGE_FLOWS_KEY, formerConductorChat } from "./flow-records";
+export { FlowRecordsHost, MESSAGE_FLOWS_KEY, archivedChat } from "./flow-records";
 export type { FlowRecordsPort, FlowRuns, FlowScreen, FlowStorage, RequestBridge } from "./flow-records";
 export { NotesHost } from "./notes";
 export type { NoteAttachmentRequest, NotesAttachments, NotesPort, NotesRequest, NotesScreen, NotesSelection, NotesStore } from "./notes";

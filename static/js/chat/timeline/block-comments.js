@@ -4,7 +4,7 @@
 // above the composer as "의견 N개" where it can be edited or removed, and goes with the next message: each comment after
 // its block quoted as it is shown, then what the Human wrote in the composer. The answer itself never changes.
 // Comments on a helper's result go to Main like any message (the single screen has no helper conversation of its own;
-// the conductor's rework path changes the task loop behind the owning session), naming the helper before the quote.
+// the owner's rework path changes the task loop behind the owning session), naming the helper before the quote.
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 globalThis.AgentFactoryChat.blockComments = function (host) {
   "use strict";

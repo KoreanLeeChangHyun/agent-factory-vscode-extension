@@ -40,7 +40,7 @@ function harness(storage = new Map(), options = {}) {
       agents.splice(agents.findIndex(agent => agent.state.panelId === state.panelId), 1);
     },
     async openSidebarAgent(state) { opened.push(state); },
-    isFormerConductorChat(state) { return state.panelId === options.conductor; },
+    isArchivedChat(state) { return state.panelId === options.conductor; },
     async renameSidebarAgent(state, title) { renamed.push(title); agents.find(agent => agent.state.panelId === state.panelId).state.title = title; }
   };
   const sidebar = new module.exports.AgentSidebar({ workspaceState: {

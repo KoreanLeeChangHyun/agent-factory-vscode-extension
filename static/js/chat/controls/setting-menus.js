@@ -17,7 +17,7 @@ globalThis.AgentFactoryChat.settingMenus = function (host) {
 
   function updateConversationClearControl() {
     const clear = document.getElementById("conversation-clear-button");
-    // A conductor chat resets one owner at a time from the owner window, never the whole chat (Human 2026-11-15, message fcda0521).
+    // A chat with several sessions resets one at a time from the owner window, never the whole chat (Human 2026-11-15, message fcda0521).
     clear.hidden = host.state.readOnly === true;
     clear.disabled = host.state.readOnly === true;
     clear.title = t(host.conversationClearing ? "ui.clearing.conversation" : "ui.clear.conversation");

@@ -12,7 +12,7 @@
 
     const heading = node("h2", t("imageTool.title"), "image-tool-heading"); heading.id = "image-tool-title";
     const input = node("input"); input.type = "file"; input.accept = ACCEPT.join(","); input.hidden = true;
-    const pick = node("button", t("imageTool.pick"), "maestro-button image-tool-pick"); pick.type = "button";
+    const pick = node("button", t("imageTool.pick"), "board-button image-tool-pick"); pick.type = "button";
     const thumb = node("img", "", "image-tool-preview"); thumb.alt = ""; thumb.hidden = true;
     const name = node("p", t("imageTool.empty"), "image-tool-name");
     const facts = node("p", "", "image-tool-facts");
@@ -31,8 +31,8 @@
     const note = node("p", t("attachment.convert.loss.short"), "image-tool-note");
     const location = node("p", "", "image-tool-location");
     location.append(node("span", t("attachment.convert.destination")), node("code", "docs/output/"), node("span", t("attachment.convert.preserved")));
-    const save = node("button", t("imageTool.save"), "maestro-button image-tool-save"); save.type = "button";
-    const reveal = node("button", t("attachment.convert.reveal"), "maestro-button image-tool-reveal"); reveal.type = "button"; reveal.hidden = true;
+    const save = node("button", t("imageTool.save"), "board-button image-tool-save"); save.type = "button";
+    const reveal = node("button", t("attachment.convert.reveal"), "board-button image-tool-reveal"); reveal.type = "button"; reveal.hidden = true;
     const status = node("p", "", "image-tool-status"); status.setAttribute("role", "status"); status.setAttribute("aria-live", "polite");
     const actions = node("div", "", "image-tool-actions"); actions.append(save, reveal, status);
     const editor = node("div", "", "image-tool-editor"); editor.append(controls, note, location, actions);

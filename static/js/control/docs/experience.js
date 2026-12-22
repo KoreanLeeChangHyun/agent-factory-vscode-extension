@@ -16,7 +16,7 @@
     // The shared small button (static/css/base/components/button.css) for the sync action band, unit E10.
     const SMALL_BUTTON = "af-button af-button--small";
     const button = (label, click) => {
-      const element = node("button", label, "maestro-button"); element.type = "button";
+      const element = node("button", label, "board-button"); element.type = "button";
       element.addEventListener("click", click); return element;
     };
     const status = value => t("experience.status." + value) === "experience.status." + value ? String(value || "") : t("experience.status." + value);

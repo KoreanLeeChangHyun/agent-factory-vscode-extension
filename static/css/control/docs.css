@@ -21,7 +21,7 @@
 
 /* Sync details: back to Memory and the one-line summary, the action band, then the selected tool. */
 .sync-head { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-bottom: 12px; }
-.maestro-center .sync-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.board-center .sync-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
 .sync-back { padding: 0; border: 0; background: none; color: var(--vscode-textLink-foreground, var(--af-muted)); font: inherit; font-size: 12px; cursor: pointer; }
 .sync-back:hover { color: var(--vscode-textLink-activeForeground, var(--af-foreground)); text-decoration: underline; }
 .sync-resolve { margin: 0 0 14px; padding: 8px 10px; border-radius: 4px; background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 9%, transparent); }
@@ -30,7 +30,7 @@
 .sync-outcome { margin: 0 0 14px; }
 .sync-outcome-title { margin: 0 0 6px; font-weight: 600; }
 .sync-backup-path, .sync-backup { display: block; }
-.maestro-center .sync-host-title { margin: 6px 0 4px; font-size: 13px; font-weight: 600; }
+.board-center .sync-host-title { margin: 6px 0 4px; font-size: 13px; font-weight: 600; }
 .sync-sentence { margin: 0 0 12px; }
 .sync-update { margin: 0 0 14px; }
 .docs-metadata.sync-more { display: block; margin-top: 12px; font-size: 12px; }
@@ -53,9 +53,9 @@
 .sync-tool[data-tone="warn"] .sync-state-icon { color: var(--vscode-editorWarning-foreground, #cca700); }
 .sync-tool[data-tone="fail"] .sync-state-icon { color: var(--vscode-errorForeground, #f14c4c); }
 
-.docs-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-inline-end: 1px solid var(--maestro-separator); }
+.docs-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-inline-end: 1px solid var(--board-separator); }
 .docs-scopes[hidden] { display: none; }
-.experience-entry { border-radius: 0; border-bottom: 1px solid var(--maestro-separator); }
+.experience-entry { border-radius: 0; border-bottom: 1px solid var(--board-separator); }
 .experience-paging { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; }
 .experience-summary { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; }
 .experience-summary dd { margin: 0; overflow-wrap: anywhere; }
@@ -65,7 +65,7 @@
 .docs-list { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto; padding: 4px 0 12px; }
 
 /* Global | Project: the explorer's two tabs, underlined like the control center's own tabs. */
-.docs-scopes { display: flex; flex: none; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--maestro-separator); }
+.docs-scopes { display: flex; flex: none; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--board-separator); }
 .docs-scope { min-height: 28px; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--af-muted); font: inherit; cursor: pointer; }
 .docs-scope:hover { color: var(--af-foreground); }
 .docs-scope[aria-selected="true"], .docs-scope[aria-current="page"] { border-bottom-color: var(--vscode-focusBorder, #007fd4); color: var(--af-foreground); }
@@ -74,7 +74,7 @@
 /* Explorer tree: one line per folder or file, indented by level with a guide line per level, as in the editor's explorer. */
 .docs-tree { min-width: 0; }
 .docs-row { --docs-indent: 12px; position: relative; display: flex; align-items: center; gap: 2px; height: 22px; min-width: 0; padding-inline: calc(6px + var(--docs-level) * var(--docs-indent)) 8px; cursor: pointer; white-space: nowrap; outline: none; }
-.docs-row::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 25px; width: calc((var(--docs-level) - 1) * var(--docs-indent)); background: repeating-linear-gradient(to right, var(--maestro-separator) 0 1px, transparent 1px var(--docs-indent)); pointer-events: none; }
+.docs-row::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 25px; width: calc((var(--docs-level) - 1) * var(--docs-indent)); background: repeating-linear-gradient(to right, var(--board-separator) 0 1px, transparent 1px var(--docs-indent)); pointer-events: none; }
 .docs-row[aria-level="1"]::before, .docs-row[aria-level="2"]::before { display: none; }
 .docs-row:hover { background: var(--vscode-list-hoverBackground, #ffffff10); }
 .docs-row[aria-selected="true"] { background: var(--maestro-selection); }
@@ -96,7 +96,7 @@
 
 /* Empty viewer: the current documents changed most recently. */
 .docs-home { max-width: 720px; }
-.maestro-center .docs-home-title { margin: 2px 0 8px; font-size: 13px; font-weight: 600; color: var(--af-foreground); }
+.board-center .docs-home-title { margin: 2px 0 8px; font-size: 13px; font-weight: 600; color: var(--af-foreground); }
 .docs-recent { list-style: none; margin: 0; padding: 0; }
 .docs-recent-entry { display: block; width: 100%; min-width: 0; padding: 6px 8px; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .docs-recent-entry:hover { background: var(--vscode-list-hoverBackground, #ffffff10); }
@@ -107,7 +107,7 @@
 .docs-view { min-width: 0; min-height: 0; overflow: auto; padding: 10px 18px 24px; outline: none; }
 .docs-status { color: var(--af-muted); padding: 8px 2px; }
 .docs-error { color: var(--vscode-errorForeground, #f48771); }
-.docs-head { display: flex; align-items: center; gap: 4px 8px; padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px solid var(--maestro-separator); }
+.docs-head { display: flex; align-items: center; gap: 4px 8px; padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px solid var(--board-separator); }
 .docs-path { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--af-muted); font-size: 11px; }
 .docs-actions { display: flex; flex: none; gap: 4px; }
 /* A package's overview and references use the explorer's scope tabs; long reference lists wrap. */
@@ -119,20 +119,20 @@
 
 /* The document body reads at the control center's size; the panel's zero-margin reset is undone for prose. */
 .docs-body { max-width: 900px; font-size: 13px; line-height: 1.6; user-select: text; }
-.maestro-center .docs-body :is(h1, h2, h3, h4, h5, h6) { margin: 1.2em 0 0.4em; color: var(--af-foreground); }
-.maestro-center .docs-body h1 { font-size: 1.45em; }
-.maestro-center .docs-body h2 { font-size: 1.2em; padding-bottom: 2px; border-bottom: 1px solid var(--maestro-separator); }
-.maestro-center .docs-body h3 { font-size: 1.05em; }
-.maestro-center .docs-body p { margin: 0.5em 0; }
+.board-center .docs-body :is(h1, h2, h3, h4, h5, h6) { margin: 1.2em 0 0.4em; color: var(--af-foreground); }
+.board-center .docs-body h1 { font-size: 1.45em; }
+.board-center .docs-body h2 { font-size: 1.2em; padding-bottom: 2px; border-bottom: 1px solid var(--board-separator); }
+.board-center .docs-body h3 { font-size: 1.05em; }
+.board-center .docs-body p { margin: 0.5em 0; }
 .docs-body :is(ul, ol) { margin: 0.4em 0; padding-inline-start: 1.6em; }
 .docs-body li + li { margin-top: 2px; }
 .docs-body code { font-family: var(--vscode-editor-font-family, monospace); font-size: 0.92em; padding: 0 3px; border-radius: 3px; background: var(--vscode-textCodeBlock-background, #ffffff12); }
 .docs-body pre { margin: 0.6em 0; padding: 8px 10px; overflow: auto; border-radius: 3px; background: var(--vscode-textCodeBlock-background, #ffffff0a); }
 .docs-body pre code { padding: 0; background: none; }
-.docs-body blockquote { margin: 0.6em 0; padding: 0 10px; border-inline-start: 2px solid var(--maestro-separator); color: var(--af-muted); }
+.docs-body blockquote { margin: 0.6em 0; padding: 0 10px; border-inline-start: 2px solid var(--board-separator); color: var(--af-muted); }
 .docs-table { max-width: 100%; overflow: auto; margin: 0.6em 0; }
 .docs-body table { border-collapse: collapse; font-size: 12px; }
-.docs-body :is(th, td) { padding: 4px 8px; border: 1px solid var(--maestro-separator); text-align: start; vertical-align: top; }
+.docs-body :is(th, td) { padding: 4px 8px; border: 1px solid var(--board-separator); text-align: start; vertical-align: top; }
 .docs-body th { font-weight: 600; background: var(--vscode-textCodeBlock-background, #ffffff08); }
 .docs-body a.docs-link, .docs-link { color: var(--vscode-textLink-foreground, #3794ff); text-decoration: none; }
 .docs-body a.docs-link:hover { text-decoration: underline; }
@@ -142,17 +142,17 @@
 .docs-diagram { margin: 0.6em 0 1em; }
 .docs-diagram-open { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
 .docs-diagram-open:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
-.docs-diagram img { display: block; width: 100%; height: auto; border: 1px solid var(--maestro-separator); border-radius: 3px; }
+.docs-diagram img { display: block; width: 100%; height: auto; border: 1px solid var(--board-separator); border-radius: 3px; }
 .docs-diagram figcaption { margin-top: 4px; color: var(--af-muted); font-size: 11px; }
 .docs-asset { margin: 0.6em 0 1em; }
 .docs-asset-open { padding: 0; border: 0; background: none; color: var(--vscode-textLink-foreground); font: inherit; cursor: pointer; }
 .docs-asset-open:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
-.docs-asset img { display: block; max-width: 100%; height: auto; border: 1px solid var(--maestro-separator); border-radius: 3px; }
+.docs-asset img { display: block; max-width: 100%; height: auto; border: 1px solid var(--board-separator); border-radius: 3px; }
 .docs-asset figcaption { margin-top: 2px; font-size: 11px; }
 
 /* Narrow panes stack the list above the document. */
 @media (max-width: 620px) {
   .control-docs { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 38%) minmax(0, 1fr); }
   .docs-sash { display: none; }
-  .docs-pane { border-inline-end: 0; border-bottom: 1px solid var(--maestro-separator); }
+  .docs-pane { border-inline-end: 0; border-bottom: 1px solid var(--board-separator); }
 }

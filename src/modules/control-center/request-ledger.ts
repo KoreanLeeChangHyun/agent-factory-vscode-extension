@@ -25,7 +25,7 @@ const latest = (...values: (number | undefined)[]): number | undefined => {
   return known.length ? Math.max(...known) : undefined;
 };
 
-/** The parent conductor run named by an engine report message, when its JSON index records it. */
+/** The parent owner run named by an engine report message, when its JSON index records it. */
 function reportParent(text: string): { agentId?: string; runId: string } | undefined {
   if (!text.startsWith(REPORT_MARKER)) return undefined;
   const line = text.split("\n")[1];
@@ -41,7 +41,7 @@ interface ChatRun { readonly run: SettledRun; readonly restored: boolean; readon
 interface TaskState { readonly status: string; readonly runs: readonly { readonly agentId: string; readonly runId: string; readonly role: string; readonly status: string; readonly at?: number }[]; readonly endedAt?: number; readonly updatedAt?: number }
 
 function taskStates(entries: readonly ProjectTaskEntry[]): Map<string, TaskState[]> {
-  // Keyed by the delegating conductor run: JSON [mainAgentId, parentRunId].
+  // Keyed by the delegating owner run: JSON [mainAgentId, parentRunId].
   const byParent = new Map<string, TaskState[]>();
   for (const entry of entries) {
     if (!entry.mainAgentId) continue;
@@ -60,7 +60,7 @@ function taskStates(entries: readonly ProjectTaskEntry[]): Map<string, TaskState
         : task.verificationStatus === "running" ? "running" : task.workStatus ?? runs.at(-1)?.status ?? "unknown";
       const ended = runs.filter(run => TERMINAL.has(run.status)).map(run => run.endAt);
       // A stopped loop can stop while its run is still recorded as running: the stop itself is the end. Once every run has
-      // ended, the runs date the end: a later recovery attempt only touches the loop (observed 2026-11-07: a conductor's heal
+      // ended, the runs date the end: a later recovery attempt only touches the loop (observed 2026-11-07: an owner's heal
       // during its report turn moved the loop's updatedAt past the report start, leaving the request awaiting a report).
       const endedAt = !TERMINAL.has(status) ? undefined
         : entry.status === "runtime-error" && (!runs.length || runs.some(run => !TERMINAL.has(run.status))) ? latest(...ended, time(entry.updatedAt)) : latest(...ended);
@@ -77,7 +77,7 @@ function taskStates(entries: readonly ProjectTaskEntry[]): Map<string, TaskState
 export interface LedgerInput {
   readonly flows: readonly ConversationFlow[];
   readonly entries?: readonly ProjectTaskEntry[];
-  /** The messages whose requests the plugin found stalled (`conductor_queue.py requests`, K31). */
+  /** The messages whose requests the plugin found stalled (`chat_queue.py requests`, K31). */
   readonly stalls?: ReadonlySet<string>;
 }
 
@@ -124,7 +124,7 @@ export function trackRequests(input: LedgerInput): TrackedRequest[] {
       reported.add(item.run.runId);
       reports.push({ text: item.run.request, runs: [item] });
     }
-    // An engine report continues the conductor run that delegated the reported work.
+    // An engine report continues the owner run that delegated the reported work.
     let attached = true;
     while (attached && reports.length) {
       attached = false;
@@ -140,25 +140,25 @@ export function trackRequests(input: LedgerInput): TrackedRequest[] {
 
     for (const request of requests.values()) {
       const route = routes.get(request.messageId);
-      const conductorRuns = [...request.runs, ...request.reports].sort((a, b) => (runStartedAt(a.run.runId) ?? 0) - (runStartedAt(b.run.runId) ?? 0));
-      const tasks = conductorRuns.flatMap(item => tasksByParent.get(JSON.stringify([item.run.agentId, item.run.runId])) ?? []);
+      const ownerRuns = [...request.runs, ...request.reports].sort((a, b) => (runStartedAt(a.run.runId) ?? 0) - (runStartedAt(b.run.runId) ?? 0));
+      const tasks = ownerRuns.flatMap(item => tasksByParent.get(JSON.stringify([item.run.agentId, item.run.runId])) ?? []);
       const runs: TrackedRun[] = [
-        ...conductorRuns.map(item => ({ agentId: item.run.agentId, runId: item.run.runId, status: statusOf(item), kind: request.reports.includes(item) ? "report" as const : "conductor" as const })),
+        ...ownerRuns.map(item => ({ agentId: item.run.agentId, runId: item.run.runId, status: statusOf(item), kind: request.reports.includes(item) ? "report" as const : "owner" as const })),
         ...tasks.flatMap(task => task.runs.map(run => ({ agentId: run.agentId, runId: run.runId, status: run.status, kind: run.role === "verification" ? "verification" as const : "work" as const })))
       ];
       const text = route?.request || request.runs[0]?.run.request || request.messageId;
       const lastCorrection = request.corrections.at(-1);
       const updated = latest(time(route?.observedAt), time(route?.checkedAt), ...request.corrections.map(item => time(item.at)),
-        ...conductorRuns.map(item => latest(time(item.run.endedAt), runStartedAt(item.run.runId), item.run.final || item.restored ? undefined : time(item.observedAt))),
+        ...ownerRuns.map(item => latest(time(item.run.endedAt), runStartedAt(item.run.runId), item.run.final || item.restored ? undefined : time(item.observedAt))),
         ...tasks.map(task => task.updatedAt));
       const base = { id: JSON.stringify(["message", chat.chatId, request.messageId]), chatId: chat.chatId, chatTitle: chat.title,
         messageId: request.messageId, text, corrections: request.corrections, runs, tasks: tasks.length,
-        agentId: conductorRuns.at(-1)?.run.agentId ?? route?.agentId,
-        evidence: conductorRuns.some(item => !item.recovered) ? "observed" as const : conductorRuns.length ? "recovered" as const : "none" as const,
+        agentId: ownerRuns.at(-1)?.run.agentId ?? route?.agentId,
+        evidence: ownerRuns.some(item => !item.recovered) ? "observed" as const : ownerRuns.length ? "recovered" as const : "none" as const,
         ...(updated !== undefined ? { updatedAt: new Date(updated).toISOString() } : {}) };
       const acknowledged = Boolean(chat.acknowledged?.[request.messageId]);
-      const state = preStart(stageOf(request, route, conductorRuns, tasks, acknowledged, lastCorrection), route,
-        conductorRuns.at(-1) ? statusOf(conductorRuns.at(-1)!) : undefined, tasks.length, acknowledged);
+      const state = preStart(stageOf(request, route, ownerRuns, tasks, acknowledged, lastCorrection), route,
+        ownerRuns.at(-1) ? statusOf(ownerRuns.at(-1)!) : undefined, tasks.length, acknowledged);
       const live = state.stage === "not-started" ? state.reason !== "no-run-recorded" : state.stage === "running" || state.stage === "waiting-internal";
       tracked.push({ ...base, ...state, stalled: live && Boolean(input.stalls?.has(request.messageId)) });
     }
@@ -170,17 +170,17 @@ type StageState = { stage: RequestStage; next: NextActor; reason: RequestReason;
 
 /**
  * Interview and planning are recorded on the message (its workflow selection) or by the runtime run status. Until work
- * is delegated the request is in that phase: the conductor is preparing or organizing, or the Human answers or adds.
+ * is delegated the request is in that phase: the owner is preparing or organizing, or the Human answers or adds.
  */
 function preStart(state: StageState, route: FlowRoute | undefined, latestStatus: string | undefined, tasks: number, acknowledged: boolean): StageState {
-  if (latestStatus === "planning") return { stage: "planning", next: "conductor", reason: "planning-run" };
+  if (latestStatus === "planning") return { stage: "planning", next: "owner", reason: "planning-run" };
   const mode = route?.businessMode;
   if ((mode !== "interview" && mode !== "planning") || tasks) return state;
   // The Human closed the interview or planning phase while it waited on them.
   if (acknowledged) return state.stage === "needs-human-decision" || state.stage === "result-check" ? { stage: "completed", next: "none", reason: "confirmed" } : state;
   const stage: RequestStage = mode === "interview" ? "interviewing" : "planning";
   if (state.stage === "running" || (state.stage === "not-started" && (state.reason === "answer-pending-start" || state.reason === "correction-pending-start"))) {
-    return { stage, next: "conductor", reason: mode === "interview" ? "interview-preparing" : "planning-organizing" };
+    return { stage, next: "owner", reason: mode === "interview" ? "interview-preparing" : "planning-organizing" };
   }
   if (state.stage === "needs-human-decision" || state.stage === "result-check") {
     return { ...state, stage, next: "user", reason: mode === "interview" ? "interview-answer" : "planning-input" };
@@ -194,10 +194,10 @@ function statusOf(item: ChatRun): string {
   return item.restored ? "unknown" : item.run.status;
 }
 
-function stageOf(request: { corrections: TrackedCorrection[]; reports: ChatRun[] }, route: FlowRoute | undefined, conductorRuns: readonly ChatRun[],
+function stageOf(request: { corrections: TrackedCorrection[]; reports: ChatRun[] }, route: FlowRoute | undefined, ownerRuns: readonly ChatRun[],
   tasks: readonly TaskState[], acknowledged: boolean, lastCorrection: TrackedCorrection | undefined)
   : { stage: RequestStage; next: NextActor; reason: RequestReason; detail?: string; decision?: { agentId: string; runId: string } } {
-  const latestRun = conductorRuns.at(-1);
+  const latestRun = ownerRuns.at(-1);
   if (!latestRun) {
     if (route?.status === "failed") return { stage: "failed", next: "user", reason: "routing-failed", ...(route.explanation ? { detail: route.explanation } : {}) };
     if (route?.status === "cancelled") return { stage: "cancelled", next: "none", reason: "cancelled" };
@@ -208,13 +208,13 @@ function stageOf(request: { corrections: TrackedCorrection[]; reports: ChatRun[]
     if (route?.runtimeCheck === "absent") return { stage: "not-started", next: "user", reason: "no-run-recorded" };
     if (route?.restored) return { stage: "unconfirmed", next: "unknown", reason: "insufficient-evidence" };
     const routing = route?.status === "waiting" || route?.status === "running";
-    return { stage: "not-started", next: routing ? "router" : "conductor", reason: routing ? "routing" : "queued" };
+    return { stage: "not-started", next: routing ? "router" : "owner", reason: routing ? "routing" : "queued" };
   }
   // A correction or decision answer sent after the latest run started is not running yet.
   const correctionAt = time(lastCorrection?.at);
   const latestStart = runStartedAt(latestRun.run.runId);
   if (lastCorrection && correctionAt !== undefined && latestStart !== undefined && correctionAt > latestStart && TERMINAL.has(statusOf(latestRun))) {
-    return { stage: "not-started", next: "conductor", reason: lastCorrection.kind === "answer" ? "answer-pending-start" : "correction-pending-start" };
+    return { stage: "not-started", next: "owner", reason: lastCorrection.kind === "answer" ? "answer-pending-start" : "correction-pending-start" };
   }
   const status = statusOf(latestRun);
   if (latestRun.run.final && latestRun.delivery === "pending") return { stage: "waiting-internal", next: "output",
@@ -229,16 +229,16 @@ function stageOf(request: { corrections: TrackedCorrection[]; reports: ChatRun[]
     return { stage: "needs-human-decision", next: "user", reason: "performer-decision", ...(run ? { decision: { agentId: run.agentId, runId: run.runId } } : {}) };
   }
   if (status === "unknown") return { stage: "unconfirmed", next: "unknown", reason: "insufficient-evidence" };
-  if (!TERMINAL.has(status)) return { stage: "running", next: "conductor", reason: isReport ? "report-running" : "conductor-running" };
+  if (!TERMINAL.has(status)) return { stage: "running", next: "owner", reason: isReport ? "report-running" : "owner-running" };
   if (status === "failed") return { stage: "failed", next: "user", reason: isReport ? "report-failed" : "run-failed", ...(latestRun.run.text ? { detail: latestRun.run.text } : {}) };
   if (status === "cancelled" || status === "skipped") return { stage: "cancelled", next: "none", reason: "cancelled" };
-  // The latest conductor run completed. Delegated work still running or queued keeps the request waiting internally.
+  // The latest owner run completed. Delegated work still running or queued keeps the request waiting internally.
   if (tasks.some(task => ACTIVE_TASK.has(task.status))) return { stage: "waiting-internal", next: "performer", reason: "performer-running" };
   if (tasks.some(task => QUEUED_TASK.has(task.status) || !TERMINAL.has(task.status))) return { stage: "waiting-internal", next: "performer", reason: "performer-queued" };
-  // Every task ended after the latest conductor run started: the conductor has not reported them yet.
+  // Every task ended after the latest owner run started: the owner has not reported them yet.
   const tasksEnded = latest(...tasks.map(task => task.endedAt));
   if (tasks.length && tasksEnded !== undefined && latestStart !== undefined && tasksEnded > latestStart) {
-    return { stage: "waiting-internal", next: "conductor", reason: "awaiting-report" };
+    return { stage: "waiting-internal", next: "owner", reason: "awaiting-report" };
   }
   if (acknowledged) return { stage: "completed", next: "none", reason: "confirmed" };
   return { stage: "result-check", next: "user", reason: tasks.length ? "result-reported" : "answer-delivered" };

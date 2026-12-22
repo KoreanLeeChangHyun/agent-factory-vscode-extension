@@ -440,7 +440,7 @@ test('chat sessions keep their number order and exclusions from a reused folder 
 
 test('a deleted run settles its execution lookup once; an unreadable one is asked again later', async t => {
   const root = '/project';
-  const saved = { [root]: [{ chatId: 'chat', title: 'chat', sessionRole: 'conductor', routes: [], outputs: [{ id: 'o', observedAt: 0, runs: [
+  const saved = { [root]: [{ chatId: 'chat', title: 'chat', sessionRole: 'owner', routes: [], outputs: [{ id: 'o', observedAt: 0, runs: [
     { agentId: 'main-gone-c1', runId: 'run-deleted', request: '', messageIds: [], status: 'completed', text: '', final: true },
     { agentId: 'main-live', runId: 'run-unreadable', request: '', messageIds: [], status: 'completed', text: '', final: true }] }] }] };
   const asked = [];

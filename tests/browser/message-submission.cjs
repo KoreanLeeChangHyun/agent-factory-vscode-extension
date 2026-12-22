@@ -33,7 +33,7 @@ async function checkMessageSubmission(page) {
     ['goal-submission', { taskMode: 'direct', businessMode: 'normal', goal: true }, 'Goal'],
     ['action-submission', { taskMode: 'plan-work', businessMode: 'normal', goal: false }, 'Plan → Work'],
     ['legacy-submission', undefined, ''],
-    ['maestro-submission', { taskMode: 'work', businessMode: 'maestro', goal: true, guidance: 'INTERNAL MAESTRO' }, 'Work\nGoal']
+    ['board-submission', { taskMode: 'work', businessMode: 'maestro', goal: true, guidance: 'INTERNAL MAESTRO' }, 'Work\nGoal']
   ]) {
     await page.evaluate(({ id, metadata }) => window.postMessage({ type: 'chat.started', id, text: id, attachments: [], submission: metadata }, '*'), { id, metadata });
     const row = page.locator(`[data-id="${id}"]`);
@@ -60,7 +60,7 @@ async function checkMessageSubmission(page) {
   assert.equal(await submissionText(message), 'Contract');
   assert.equal(await message.locator('.message-guidance').count(), 0);
   assert.deepEqual(await page.evaluate(id => window.saved.timeline.find(item => item.id === id).submission, sent.id), submission);
-  assert.ok(!(await page.locator('[data-id="maestro-submission"]').textContent()).includes('Maestro'));
+  assert.ok(!(await page.locator('[data-id="board-submission"]').textContent()).includes('Maestro'));
   assert.equal(await page.locator('[data-id="legacy-submission"] .message-submission').count(), 0);
 }
 module.exports = { checkMessageSubmission };

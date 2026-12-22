@@ -10,8 +10,8 @@ import type * as MessagesTypes from "../../../../protocol/messages";
 import type { AgentDefaults } from "../../../../core/config/agent-settings";
 import { AGENT_ROLES, directProfileModel, effectiveResolver, semanticProfileModels } from "../../../../core/config/agent-settings";
 import type { BackgroundOutcome } from "../../../../modules/helpers";
-import { formerConductorChat, MESSAGE_FLOWS_KEY } from "../../../../modules/control-center";
-import type { ConversationFlow } from "../../../../modules/chat";
+import { archivedChat, MESSAGE_FLOWS_KEY } from "../../../../modules/control-center";
+import { ownerSessions, type ConversationFlow, type OwnerSession } from "../../../../modules/chat";
 import { restoredControlCenterRoot, restoredControlCenterView, type ControlCenterWindows } from "../../windows/control-center-window";
 import type { EmbeddedChatSurface } from "../embedded-chat-surface";
 import { readAgentDefaults, ensureAgentPresets, watchAgentSets } from "../../settings/agent-settings-store";
@@ -164,16 +164,21 @@ export class ChatPanelManager implements vscode.Disposable, PanelHost {
   }
 
   /**
-   * An old conductor chat (사용자님 2026-12-20, message 435c57af: the conductor is gone, its records stay readable): the
+   * An archived chat (사용자님 2026-12-20, message 435c57af: its records stay readable): the
    * owner window's flow record still names its role, else its fixed name does. It opens as read-only history.
    */
-  public isFormerConductorChat(state: ChatPanelState): boolean {
-    if ((state.role ?? "main") !== "main") return false;
-    const root = state.projectRoot;
-    let flows: readonly ConversationFlow[] = [];
-    if (root && this.centers.current) flows = this.centers.current.flowRecords(root);
-    else if (root) flows = this.context.globalState?.get<Record<string, readonly ConversationFlow[]>>(MESSAGE_FLOWS_KEY)?.[root] ?? [];
-    return formerConductorChat(Array.isArray(flows) ? flows : [], state.panelId, state.title);
+  public isArchivedChat(state: ChatPanelState): boolean {
+    return (state.role ?? "main") === "main" && archivedChat(this.flows(state.projectRoot), state.panelId, state.title);
+  }
+
+  /** The project's owner sessions by their numbers (S001, …), as the owner window numbers them. */
+  public ownerSessions(root: string | undefined): readonly OwnerSession[] { return ownerSessions(this.flows(root)); }
+
+  private flows(root: string | undefined): readonly ConversationFlow[] {
+    if (!root) return [];
+    const flows = this.centers.current ? this.centers.current.flowRecords(root)
+      : this.context.globalState?.get<Record<string, readonly ConversationFlow[]>>(MESSAGE_FLOWS_KEY)?.[root];
+    return Array.isArray(flows) ? flows as readonly ConversationFlow[] : [];
   }
 
 

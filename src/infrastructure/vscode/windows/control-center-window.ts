@@ -167,7 +167,7 @@ export class ControlCenterWindows implements vscode.Disposable {
   public renameFlowChat(...args: Parameters<FlowRecordsHost["renameFlowChat"]>): void { this.flowHost.renameFlowChat(...args); }
   /**
    * The project's saved flow records. They live in global state, so they outlast the workspace state that holds the
-   * chat list and the conductor designation when VS Code opens the folder under a new workspace identity.
+   * chat list and the flow records when VS Code opens the folder under a new workspace identity.
    */
   public flowRecords(root: string): readonly ConversationFlow[] { return this.flowHost.flowStore(root).snapshot(); }
   /** Forget this project's UI history after its runtime conversations have been explicitly deleted. */
@@ -197,7 +197,7 @@ export class ControlCenterWindows implements vscode.Disposable {
 
   /** The chats that show tracked requests: they receive every update and can ask to reveal a request. */
   public setRequestBridge(...args: Parameters<FlowRecordsHost["setRequestBridge"]>): void { this.flowHost.setRequestBridge(...args); }
-  /** One computation for the conductor screen and the chats, so both show the same state for the same request. */
+  /** One computation for the owner screen and the chats, so both show the same state for the same request. */
   public trackedRequests(root: string): ReturnType<FlowRecordsHost["trackedRequests"]> { return this.flowHost.trackedRequests(root); }
   /** A chat opened or asked again: settle cached runs and messages from the runtime records, then publish. */
   public refreshRequests(root: string, force = false): Promise<void> { return this.flowHost.refreshRequests(root, force); }
@@ -594,7 +594,7 @@ export class ControlCenterWindows implements vscode.Disposable {
       panel.webview.html = await this.templates.render(panel.webview, "control-center.html", { controlView: view });
       if (center.closed) return;
       await this.closeRestoredDuplicates(root, view);
-      // The launcher, performer list and conductor topology follow their project records.
+      // The launcher, performer list and owner topology follow their project records.
       this.updateObservation(center);
       if (!center.closed && view === "docs") await this.watchDocuments(root, center);
     } catch (error) {
@@ -668,7 +668,7 @@ export class ControlCenterWindows implements vscode.Disposable {
   private async openTeamRun(root: string, agentId: string, runId: string, document: "request" | "result" | "receipt", raw = false): Promise<void> {
     const path = this.team ? await this.team.runDocument(root, agentId, runId, document) : undefined;
     // Each open is logged with what it showed, so an agent can confirm the action from the diagnostics file.
-    if (!path) { log.warn("run.document.missing", { agentId, runId, document }); throw new Error(localize("maestro.teamDocumentMissing", document, runId)); }
+    if (!path) { log.warn("run.document.missing", { agentId, runId, document }); throw new Error(localize("helperBoard.teamDocumentMissing", document, runId)); }
     if (document === "request" && !raw && this.team?.requestView) {
       await this.showRequest(root, await this.team.requestView(root, agentId, runId));
       log.info("run.document.opened", { agentId, runId, document, as: "request-view" });
@@ -685,7 +685,7 @@ export class ControlCenterWindows implements vscode.Disposable {
   /**
    * The chat test bridge's capture target for one screen of a project. A screen that is not open opens without taking
    * focus and is closed by `close` afterwards, so the Human's layout stays as it was. Resolves once the screen is ready
-   * and, for the performers and conductor screens, has shown its records.
+   * and, for the performers and owner screens, has shown its records.
    */
   public async debugTarget(root: string, view: string, interactive = false): Promise<{ readonly id: string; readonly opened: boolean; close(): void } | undefined> {
     if (!(CONTROL_CENTER_VIEWS as readonly string[]).includes(view)) return undefined;

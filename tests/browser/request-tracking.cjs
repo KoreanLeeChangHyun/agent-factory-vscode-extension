@@ -5,7 +5,7 @@ const { artifactDirectory } = require('../support/artifact-output.cjs');
 const { setFlowFilter } = require('./control-toolbar.cjs');
 
 // Browser fixture check: the host's flow store and request ledger are the real modules run in Node; the chat and the
-// conductor screen receive the same records they would receive from the extension host. Synthetic identities only.
+// owner window receive the same records they would receive from the extension host. Synthetic identities only.
 async function checkRequestTracking(page) {
   const { importTypeScript } = await import('../support/import-typescript.mjs');
   const { MessageFlowStore } = await importTypeScript('src/modules/chat/message-flow.ts');
@@ -74,7 +74,7 @@ async function checkRequestTracking(page) {
   console.log('chat-composer-region-1280', chatArea.region);
   await page.screenshot({ path: path.join(evidence, 'chat-no-request-area-1280.png') });
 
-  // The conductor graph still asks the chat to show an original message or a pending question.
+  // The owner graph still asks the chat to show an original message or a pending question.
   await emit({ type: 'requests.reveal', chatId, messageId: 'dark-theme', runIds: [] });
   assert.equal(await page.evaluate(() => document.activeElement?.dataset?.id), 'dark-theme');
   assert.equal(await page.locator('.message[data-id="dark-theme"]').evaluate(element => element.classList.contains('request-revealed')), true);
@@ -100,19 +100,19 @@ async function checkRequestTracking(page) {
     'pdf-export': { stage: '수행 중', meta: '다음: 보조자 · 보조자 작업 중' }, sidebar: { stage: '진행 중', meta: '다음: 담당자 · 담당자 처리 중' }, lint: { stage: '실패', meta: '다음: 사용자 · 실행 실패' } };
   await page.setViewportSize({ width: 1280, height: 820 });
 
-  // --- Conductor screen: the same records drawn inside the conductor graph itself (no second list) ---
+  // --- Owner window: the same records drawn inside the owner graph itself (no second list) ---
   await require('./standalone-flow.cjs').installStandaloneFlow(page, 100);
   await page.goto(new URL('/center?lang=ko', page.url()).href);
   await emit({ type: 'control.center.project', view: 'flow' });
-  assert.ok((await sent('requests.request')).length >= 1, 'Opening the conductor screen asks for the tracked requests');
+  assert.ok((await sent('requests.request')).length >= 1, 'Opening the owner screen asks for the tracked requests');
   await emit({ type: 'control.flow.snapshot', chats: store.snapshot() });
   await emit({ type: 'project.tasks', entries, team: { status: 'ok', workers: [] } });
   // A request the ledger tracks but whose route and run never reached this screen (another chat, nothing started yet).
   const unlinked = { id: JSON.stringify(['message', 'other-chat', 'queued-elsewhere']), chatId: 'other-chat', chatTitle: '다른 대화', messageId: 'queued-elsewhere',
-    text: '다른 대화에서 보낸 알림 문구 요청', corrections: [], runs: [], tasks: 0, stage: 'not-started', next: 'conductor', reason: 'queued', updatedAt: at(2), stalled: false, evidence: 'none' };
+    text: '다른 대화에서 보낸 알림 문구 요청', corrections: [], runs: [], tasks: 0, stage: 'not-started', next: 'owner', reason: 'queued', updatedAt: at(2), stalled: false, evidence: 'none' };
   await emit({ type: 'requests.state', requests: [...requests(), unlinked] });
   const board = page.locator('#control-flow'), graph = board.locator('.flow-graph'), bar = board.locator('.flow-request-bar');
-  assert.equal(await board.locator('.request-tracker, .request-tracker-item').count(), 0, 'The conductor screen has no separate request list above its graph');
+  assert.equal(await board.locator('.request-tracker, .request-tracker-item').count(), 0, 'The owner screen has no separate request list above its graph');
   const cards = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#control-flow .flow-graph [data-kind="request"][data-node-id]')]
     .map(node => [JSON.parse(node.dataset.nodeId)[2], { status: node.dataset.status, state: node.querySelector('.flow-node-state')?.textContent,
       label: node.getAttribute('aria-label'), top: node.getBoundingClientRect().top }])));
@@ -134,10 +134,10 @@ async function checkRequestTracking(page) {
   await page.setViewportSize({ width: 1280, height: 820 });
   const flowDensity = await graphDensity();
   console.log('request-density flow-1280', JSON.stringify(flowDensity));
-  assert.ok(flowDensity.rowHeight <= 26, 'A wide conductor graph keeps each request on one line: ' + JSON.stringify(flowDensity));
+  assert.ok(flowDensity.rowHeight <= 26, 'A wide owner graph keeps each request on one line: ' + JSON.stringify(flowDensity));
   // The default view shows every request, including failures, queued requests and completed history.
   let drawn = await cards();
-  assert.equal(await page.locator('[data-flow-filter="conductorFlow.filter.status"] [data-value="all"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('[data-flow-filter="ownerFlow.filter.status"] [data-value="all"]').getAttribute('aria-pressed'), 'true');
   assert.equal(Object.values(drawn).some(row => /미착수|인터뷰 중|기획 중|사용자 응답 필요|사용자 결정 대기|결과 확인 필요/.test(row.state)), false, 'Removed stage names do not appear as statuses');
   assert.deepEqual(Object.keys(drawn).sort(), ['dark-theme', 'deploy', 'interview-topic', 'lint', 'pdf-export', 'plan-ideas', 'queued-elsewhere', 'review', 'sidebar'],
     'Every request is in the graph exactly once, including confirmed history; corrections remain linked');
@@ -151,7 +151,7 @@ async function checkRequestTracking(page) {
     assert.ok(drawn[messageId].label.includes(row.meta.split(' · ').slice(0, 2).join(' · ')), messageId + ' shows the same next actor and reason: ' + drawn[messageId].label);
   }
   assert.match(drawn['pdf-export'].label, /다음: 보조자 · 보조자 작업 중 · 작업 1 · 수행 기록 1/);
-  // Pre-start requests first, then the Human's decisions, then failures, under their conductor.
+  // Pre-start requests first, then the Human's decisions, then failures, under their owner.
   const ordered = Object.entries(drawn).filter(([id]) => id !== 'queued-elsewhere').sort((a, b) => a[1].top - b[1].top).map(([id]) => id);
   assert.deepEqual(ordered.slice(0, 3).sort(), ['dark-theme', 'interview-topic', 'plan-ideas']);
   assert.deepEqual(ordered.slice(3, 5), ['deploy', 'lint']);
@@ -220,7 +220,7 @@ async function checkRequestTracking(page) {
   await page.locator('.flow-pathbar button').first().click();
   await page.setViewportSize({ width: 1280, height: 820 });
 
-  // Internal dependency: the performer finishes, the conductor's report is pending, then the engine report continues it.
+  // Internal dependency: the performer finishes, the owner's report is pending, then the engine report continues it.
   const stageOf = async messageId => (await page.evaluate(id => [...document.querySelectorAll('#control-flow .flow-graph [data-kind="request"][data-node-id]')]
     .find(node => JSON.parse(node.dataset.nodeId)[2] === id)?.getAttribute('aria-label'), messageId)) || 'closed';
   entries = [task('completed', 5)];

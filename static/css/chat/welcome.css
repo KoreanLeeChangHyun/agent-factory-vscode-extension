@@ -68,8 +68,8 @@
     color-mix(in srgb, var(--af-hero-accent) 72%, var(--af-hero-ink)) 0%,
     var(--af-hero-accent) 45%,
     color-mix(in srgb, var(--af-hero-accent) 72%, var(--af-hero-paper)) 100%);
-  -webkit-mask-image: url("../../images/role-soloist.svg");
-  mask-image: url("../../images/role-soloist.svg");
+  -webkit-mask-image: url("../../images/role-owner.svg");
+  mask-image: url("../../images/role-owner.svg");
 }
 
 /* The focus arcs end at 81% of the SVG; keep the title just below the illustration. */

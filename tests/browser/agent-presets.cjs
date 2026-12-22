@@ -215,19 +215,19 @@ async function checkAgentPresets(page) {
   assert.match(await page.locator('#agent-preset-select option[value="Maestro"]').textContent(), /Maestro.*(Default|기본)/);
   await page.locator('#agent-preset-select').selectOption('Maestro');
   await page.setViewportSize({width:465,height:556});
-  await page.screenshot({path:path.join(artifactDir,'maestro-settings.png')});
+  await page.screenshot({path:path.join(artifactDir,'board-settings.png')});
   assert.equal(await page.locator('#agent-default-fields [data-agent-role="work"] [data-field="model"]').textContent(),'claude-opus-5-5');
   assert.equal(await page.locator('#agent-default-fields [data-agent-role="workLight"] [data-field="model"]').textContent(),'claude-sonnet-5-5');
   page = await surfaces.back();await page.locator('#model-button').click();
   assert.equal(await page.locator('#agent-preset-picker').isVisible(), false);
-  await page.screenshot({path:path.join(artifactDir,'maestro-chat.png')});
+  await page.screenshot({path:path.join(artifactDir,'board-chat.png')});
   assert.equal(await surfaces.chat.evaluate(()=>window.saved.agentModels?.direct?.model), supplied[0].settings.main.model, 'Browsing Maestro in settings preserves the chat snapshot');
   assert.equal(await page.locator('#model-menu [data-agent-role="direct"] [data-field="model"]').isDisabled(),false);
   await page.keyboard.press('Escape');
-  // Maestro stays selectable in a Codex-bound chat; the host adapts its Conductor model to Codex.
-  await initialize('bound-maestro','gpt-6-astra');
+  // Maestro stays selectable in a Codex-bound chat; the host adapts its owner model to Codex.
+  await initialize('bound-set','gpt-6-astra');
   await emit({type:'agent.defaults',settings:{global:{},project:supplied[0].settings,projectAvailable:true,defaultSetId:supplied[0].id,presets:supplied.map((set,index)=>({...set,scope:'global',builtIn:true,isDefault:index===0,inUse:index===0}))}});
-  await emit({type:'session.bound',agentId:'bound-maestro'});
+  await emit({type:'session.bound',agentId:'bound-set'});
   await emit({type:'capabilities.updated',capabilities:{...capabilities,send:{model:true,reasoning:true,sessionProvider:'codex'}}});
   await page.locator('#model-button').click();
   assert.equal(await page.locator('#agent-preset-select option[value="Maestro"]').evaluate(option=>option.disabled),false,'Maestro adapts to the bound provider');

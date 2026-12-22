@@ -232,7 +232,7 @@ body:has(#agent-progress:not([hidden])) .status-item[data-progress-echo] { displ
   .status-available-list { grid-template-columns: minmax(0, 1fr); }
 }
 /* Tabs and explicit button components keep their shared state styles. */
-.status-settings button:where(:not([role="tab"], .af-button, .maestro-button)) {
+.status-settings button:where(:not([role="tab"], .af-button, .board-button)) {
   border: 1px solid var(--af-button-border);
   color: var(--af-button-foreground);
   background: var(--af-button-background);
@@ -241,7 +241,7 @@ body:has(#agent-progress:not([hidden])) .status-item[data-progress-echo] { displ
 .status-settings .status-order-actions button,
 #status-settings-close { display: grid; place-items: center; width: 24px; height: 24px; padding: 3px; border: 0; border-radius: 4px; background: transparent; color: var(--af-foreground); }
 .status-settings button svg {width: var(--af-icon-size);height: var(--af-icon-size); }
-.status-settings button:where(:not([role="tab"], .af-button, .maestro-button)):hover { background: var(--af-button-hover); }
+.status-settings button:where(:not([role="tab"], .af-button, .board-button)):hover { background: var(--af-button-hover); }
 .status-settings :is(#shortcuts-reset) {
   display: inline-flex;
   align-items: center;

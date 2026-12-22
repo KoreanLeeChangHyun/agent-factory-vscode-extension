@@ -1,6 +1,6 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
-// Shows a request's original message (or the question awaiting an answer) when the conductor screen asks for it.
-// The chat has no open-request list of its own: the conductor graph carries them. Nothing here sends or starts a run.
+// Shows a request's original message (or the question awaiting an answer) when the owner screen asks for it.
+// The chat has no open-request list of its own: the owner graph carries them. Nothing here sends or starts a run.
 globalThis.AgentFactoryChat.requestTracker = function (host) {
   "use strict";
   const { t, reveal, focusComposer, notice, report } = host;
@@ -18,7 +18,7 @@ globalThis.AgentFactoryChat.requestTracker = function (host) {
     if (found && message.focus === "decision") focusComposer();
   }
   return {
-    /** The conductor screen asked to show a request here. */
+    /** The owner screen asked to show a request here. */
     reveal(message) {
       pending = message; cursor = undefined; show();
     },

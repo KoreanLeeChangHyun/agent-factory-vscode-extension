@@ -235,8 +235,8 @@ async function checkArtifacts(page) {
   await panel.locator('.artifact-actions .artifact-action').last().click();
   assert.equal(await panel.isHidden(), true);
   assert.equal(await page.locator('.chat-shell.artifact-open').count(), 0);
-  assert.equal(await page.locator('#conductor-panel-bar .artifact-toggle').count(), 1, 'The top row offers the panel toggle');
-  await page.locator('#conductor-panel-bar .artifact-toggle').evaluate(node => node.click());
+  assert.equal(await page.locator('#panel-bar .artifact-toggle').count(), 1, 'The top row offers the panel toggle');
+  await page.locator('#panel-bar .artifact-toggle').evaluate(node => node.click());
   await panel.locator('.artifact-markdown').waitFor();
   await page.setViewportSize({ width: 640, height: 820 });
   await settle();

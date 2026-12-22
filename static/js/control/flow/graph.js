@@ -1,10 +1,10 @@
-/* Readable conductor overview and source-bound request paths. */
-globalThis.AgentFactoryConductorFlowGraph = function (host) {
+/* Readable owner overview and source-bound request paths. */
+globalThis.AgentFactoryOwnerFlowGraph = function (host) {
   "use strict";
   const { t, vscode } = host;
-  const root = document.createElement("section"); root.className = "conductor-flow";
+  const root = document.createElement("section"); root.className = "owner-flow";
   const toolbar = document.createElement("div"); toolbar.className = "flow-toolbar";
-  const grouping = "conductor";
+  const grouping = "owner";
   let openFilter;
   // Compact filter buttons open the same multi-selection groups without adding header rows.
   function field(key, element, quiet = false) {
@@ -15,7 +15,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
   function filterButtons(key, choices, initial) {
     const field = document.createElement("div"); field.className = "flow-filter-field";
     field.dataset.flowFilterField = key.split(".").pop();
-    const toggle = document.createElement("button"); toggle.type = "button"; toggle.className = "maestro-button maestro-filter-toggle flow-filter-toggle";
+    const toggle = document.createElement("button"); toggle.type = "button"; toggle.className = "board-button board-filter-toggle flow-filter-toggle";
     toggle.dataset.flowFocus = key + ":toggle"; toggle.setAttribute("aria-haspopup", "dialog"); toggle.setAttribute("aria-expanded", "false");
     const summary = document.createElement("span"); summary.className = "flow-filter-summary";
     const arrow = document.createElement("span"); arrow.textContent = "▾"; arrow.setAttribute("aria-hidden", "true");
@@ -23,7 +23,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     const menu = document.createElement("div"); menu.className = "af-menu flow-filter-popover"; menu.hidden = true;
     menu.id = "flow-filter-" + field.dataset.flowFilterField; menu.setAttribute("role", "dialog"); menu.setAttribute("aria-label", t(key));
     toggle.setAttribute("aria-controls", menu.id);
-    const wrapper = document.createElement("div"); wrapper.className = "maestro-scope-switch flow-filter";
+    const wrapper = document.createElement("div"); wrapper.className = "board-scope-switch flow-filter";
     wrapper.dataset.flowFilter = key; wrapper.setAttribute("role", "group"); wrapper.setAttribute("aria-label", t(key));
     let selected = [initial];
     const buttons = new Map();
@@ -69,20 +69,20 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     });
     return control;
   }
-  const status = filterButtons("conductorFlow.filter.status", globalThis.AgentFactoryRunStatus.flow.filters, "all");
-  const period = filterButtons("conductorFlow.filter.period", ["all", "today", "week", "custom"], "all");
+  const status = filterButtons("ownerFlow.filter.status", globalThis.AgentFactoryRunStatus.flow.filters, "all");
+  const period = filterButtons("ownerFlow.filter.period", ["all", "today", "week", "custom"], "all");
   const questionLimit = document.createElement("input"); questionLimit.type = "number"; questionLimit.min = "1"; questionLimit.step = "1";
   let perSession = Number.isSafeInteger(host.perSession) && host.perSession > 0 ? host.perSession : 5;
   questionLimit.value = String(perSession); questionLimit.dataset.flowFocus = "session-question-limit";
-  const limitField = field("conductorFlow.filter.perSession", questionLimit); limitField.className = "flow-question-limit";
+  const limitField = field("ownerFlow.filter.perSession", questionLimit); limitField.className = "flow-question-limit";
   const sessionLimit = document.createElement("input"); sessionLimit.type = "number"; sessionLimit.min = "1"; sessionLimit.step = "1";
   let sessionCount = Number.isSafeInteger(host.sessionCount) && host.sessionCount > 0 ? host.sessionCount : 5;
   sessionLimit.value = String(sessionCount); sessionLimit.dataset.flowFocus = "owner-session-limit";
-  const sessionField = field("conductorFlow.filter.sessionCount", sessionLimit); sessionField.className = "flow-question-limit";
+  const sessionField = field("ownerFlow.filter.sessionCount", sessionLimit); sessionField.className = "flow-question-limit";
   toolbar.append(limitField, sessionField);
   const dates = document.createElement("span"); dates.className = "flow-dates"; dates.hidden = true;
   const from = document.createElement("input"), to = document.createElement("input"); from.type = to.type = "date";
-  dates.append(field("conductorFlow.filter.from", from), field("conductorFlow.filter.to", to)); period.menu.append(dates);
+  dates.append(field("ownerFlow.filter.from", from), field("ownerFlow.filter.to", to)); period.menu.append(dates);
   document.addEventListener("pointerdown", event => {
     if (openFilter && !openFilter.field.contains(event.target)) openFilter.close();
   });
@@ -93,8 +93,8 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     if (event.key === "Escape" && openFilter) { event.preventDefault(); event.stopPropagation(); openFilter.close(true); }
   });
   window.addEventListener("resize", () => openFilter?.position());
-  const search = document.createElement("input"); search.type = "search"; search.dataset.flowFocus = "graph-search"; search.placeholder = t("conductorFlow.filter.search");
-  const searchField = field("conductorFlow.filter.search", search, true); searchField.className = "flow-search maestro-search";
+  const search = document.createElement("input"); search.type = "search"; search.dataset.flowFocus = "graph-search"; search.placeholder = t("ownerFlow.filter.search");
+  const searchField = field("ownerFlow.filter.search", search, true); searchField.className = "flow-search board-search";
   const searchIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg"); searchIcon.setAttribute("viewBox", "0 0 16 16"); searchIcon.setAttribute("aria-hidden", "true");
   const searchPath = document.createElementNS("http://www.w3.org/2000/svg", "path"); searchPath.setAttribute("d", "M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.5 10.5L14 14");
   searchIcon.append(searchPath); searchField.prepend(searchIcon); toolbar.append(searchField);
@@ -102,22 +102,22 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
   if (host.openDetail) for (const element of [status.field, period.field, searchField]) element.remove();
   // The way back sits in its own bar above the diagram, so a narrow, scrolling toolbar can never hide it.
   const pathbar = document.createElement("div"); pathbar.className = "flow-pathbar"; pathbar.hidden = true;
-  const back = button(t("conductorFlow.back"), () => {
+  const back = button(t("ownerFlow.back"), () => {
     const origin = leavePath(); paint(); showDetail(); restoreOrigin(origin);
   });
-  back.setAttribute("aria-label", t("conductorFlow.backLabel")); back.title = t("conductorFlow.backLabel");
+  back.setAttribute("aria-label", t("ownerFlow.backLabel")); back.title = t("ownerFlow.backLabel");
   // A tracked request's path names who acts next and why, with the controls the chat's request list offers.
   const requestBar = document.createElement("div"); requestBar.className = "flow-request-bar"; requestBar.hidden = true;
   pathbar.append(back, requestBar);
   const observed = document.createElement("span"); observed.className = "flow-observed"; observed.setAttribute("role", "status");
-  const viewport = document.createElement("div"); viewport.className = "flow-viewport"; viewport.tabIndex = 0; viewport.id = "conductor-flow-diagram";
-  viewport.setAttribute("aria-label", t("conductorFlow.diagram"));
+  const viewport = document.createElement("div"); viewport.className = "flow-viewport"; viewport.tabIndex = 0; viewport.id = "owner-flow-diagram";
+  viewport.setAttribute("aria-label", t("ownerFlow.diagram"));
   const stage = document.createElement("div"); stage.className = "flow-stage";
   const detail = document.createElement("aside"); detail.className = "flow-node-detail"; detail.hidden = true;
-  detail.id = "conductor-flow-detail"; detail.tabIndex = -1;
-  detail.setAttribute("role", "dialog"); detail.setAttribute("aria-modal", "false"); detail.setAttribute("aria-labelledby", "conductor-flow-detail-title");
+  detail.id = "owner-flow-detail"; detail.tabIndex = -1;
+  detail.setAttribute("role", "dialog"); detail.setAttribute("aria-modal", "false"); detail.setAttribute("aria-labelledby", "owner-flow-detail-title");
   const detailHeader = document.createElement("header"); detailHeader.className = "flow-detail-header";
-  const detailHeading = document.createElement("h3"); detailHeading.id = "conductor-flow-detail-title";
+  const detailHeading = document.createElement("h3"); detailHeading.id = "owner-flow-detail-title";
   const close = button(t("ui.close"), closeDetail);
   detailHeader.append(detailHeading, close);
   const detailBody = document.createElement("div"); detailBody.className = "flow-detail-body";
@@ -133,10 +133,10 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     return element;
   };
   function button(text, action) {
-    const element = document.createElement("button"); element.type = "button"; element.className = "maestro-button";
+    const element = document.createElement("button"); element.type = "button"; element.className = "board-button";
     element.textContent = text; element.dataset.flowFocus = "graph-action:" + text; element.addEventListener("click", action); return element;
   }
-  const displayStatus = globalThis.AgentFactoryConductorFlowStatus;
+  const displayStatus = globalThis.AgentFactoryOwnerFlowStatus;
   const SYMBOLS = { running: "◌", completed: "✓", failed: "!", waiting: "◔", input: "?" };
   function stateOf(item) {
     // A helper run reads its state from the shared adapter (shared/components/state-mark.js runState, helper screens H1/H9), the same
@@ -144,24 +144,24 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     if (item.runState) return { label: t(item.runState.labelKey), tone: item.runState.tone, kind: item.runState.kind, symbol: SYMBOLS[item.runState.tone] || "·" };
     const stage = item.tracked?.stage || item.recordedStatus || item.status;
     if (stage === "needs-human-decision" || item.tracked?.next === "user" && ["interviewing", "planning"].includes(stage)) {
-      return { label: t("conductorFlow.phase.input"), tone: "input", symbol: "?" };
+      return { label: t("ownerFlow.phase.input"), tone: "input", symbol: "?" };
     }
-    if (stage === "result-check") return { label: t("conductorFlow.phase.delivered"), tone: "completed", symbol: "✓" };
-    if (stage === "not-started") return { label: t("conductorFlow.phase.queued"), tone: "waiting", symbol: "◔" };
-    if (stage === "waiting-internal" && item.tracked?.next === "conductor") return { label: t("conductorFlow.phase.report"), tone: "waiting", symbol: "◔" };
-    if (["waiting-internal", "waiting-worker"].includes(stage)) return { label: t("conductorFlow.phase.performers"), tone: "running", symbol: "◌" };
+    if (stage === "result-check") return { label: t("ownerFlow.phase.delivered"), tone: "completed", symbol: "✓" };
+    if (stage === "not-started") return { label: t("ownerFlow.phase.queued"), tone: "waiting", symbol: "◔" };
+    if (stage === "waiting-internal" && item.tracked?.next === "owner") return { label: t("ownerFlow.phase.report"), tone: "waiting", symbol: "◔" };
+    if (["waiting-internal", "waiting-worker"].includes(stage)) return { label: t("ownerFlow.phase.performers"), tone: "running", symbol: "◌" };
     const tone = displayStatus(item);
-    return { label: t("conductorFlow.status." + tone), tone, symbol: SYMBOLS[tone] || "·" };
+    return { label: t("ownerFlow.status." + tone), tone, symbol: SYMBOLS[tone] || "·" };
   }
   const statusText = item => stateOf(item).label;
   const symbolOf = item => stateOf(item).symbol;
-  const sessionIdentity = item => item.kind === "conductor" ? item.agentId || item.identity : item.title || item.identity || item.id;
-  const sessionTitle = item => item.kind === "domain" ? [sessionIdentity(item), t("work.domainCount", item.workCount || 0)].join(" · ") : [t("conductorFlow.conductorName"), sessionIdentity(item)].filter(Boolean).join(" · ");
+  const sessionIdentity = item => item.kind === "owner" ? item.agentId || item.identity : item.title || item.identity || item.id;
+  const sessionTitle = item => item.kind === "domain" ? [sessionIdentity(item), t("work.domainCount", item.workCount || 0)].join(" · ") : [t("ownerFlow.ownerName"), sessionIdentity(item)].filter(Boolean).join(" · ");
   // Folded session headers, by header identity (display state only).
   const collapsed = new Set(Array.isArray(host.saved) ? host.saved.filter(id => typeof id === "string") : []);
   const expandedDomains = new Set();
   function foldControl(item, box) {
-    const label = t(item.folded ? "conductorFlow.unfold" : "conductorFlow.fold", sessionTitle(item.session));
+    const label = t(item.folded ? "ownerFlow.unfold" : "ownerFlow.fold", sessionTitle(item.session));
     const control = svgNode("g", { transform: `translate(${box.x} ${box.y})`, class: "flow-node flow-fold", role: "button", tabindex: 0,
       // Not a [data-node-id] card: card lookups, first-card focus and path navigation stay limited to the diagram's cards.
       "data-fold-id": item.target, "data-kind": item.kind, "data-folded": String(item.folded), "aria-expanded": String(!item.folded), "aria-label": label });
@@ -180,16 +180,16 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     const tasks = item.nodes.filter(node => node.kind === "task");
     if (tasks.length) {
       const performers = new Set(item.nodes.filter(node => ["performer", "verification"].includes(node.kind)).map(node => node.agentId || node.identity));
-      return t("conductorFlow.distribution.delegated", tasks.length, performers.size);
+      return t("ownerFlow.distribution.delegated", tasks.length, performers.size);
     }
-    if (!item.owners.length || item.owners.every(owner => owner.kind === "router")) return t("conductorFlow.distribution.unrouted");
+    if (!item.owners.length || item.owners.every(owner => owner.kind === "router")) return t("ownerFlow.distribution.unrouted");
     const root = item.root, status = root.tracked ? root.tracked.stage : root.status;
-    if (!root.runId) return root.tracked?.reason === "no-run-recorded" ? t("conductorFlow.distribution.noRun")
-      : ["unknown", "unconfirmed"].includes(status) ? t("conductorFlow.distribution.noEvidence") : t("conductorFlow.distribution.assigned");
-    if (["unknown", "unconfirmed"].includes(status)) return t("conductorFlow.distribution.noEvidence");
-    if (["running", "interviewing", "planning"].includes(status)) return t("conductorFlow.distribution.working");
-    if (globalThis.AgentFactoryRunStatus.unsuccessful.includes(status)) return t("conductorFlow.distribution.none");
-    return t("conductorFlow.distribution.direct");
+    if (!root.runId) return root.tracked?.reason === "no-run-recorded" ? t("ownerFlow.distribution.noRun")
+      : ["unknown", "unconfirmed"].includes(status) ? t("ownerFlow.distribution.noEvidence") : t("ownerFlow.distribution.assigned");
+    if (["unknown", "unconfirmed"].includes(status)) return t("ownerFlow.distribution.noEvidence");
+    if (["running", "interviewing", "planning"].includes(status)) return t("ownerFlow.distribution.working");
+    if (globalThis.AgentFactoryRunStatus.unsuccessful.includes(status)) return t("ownerFlow.distribution.none");
+    return t("ownerFlow.distribution.direct");
   }
   const stageText = item => symbolOf(item) + " " + statusText(item) + (item.tracked?.stalled ? " · " + t("requests.stalled") : "");
   const oneLine = value => String(value || "").replace(/\s+/g, " ").trim();
@@ -208,7 +208,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       confirm.dataset.requestAction = "acknowledge"; controls.push(confirm);
     }
     controls.push(button(t("requests.action.chat"), () => vscode.postMessage({ type: "requests.reveal", chatId: tracked.chatId, messageId: tracked.messageId,
-      runIds: tracked.runs.filter(run => ["conductor", "report"].includes(run.kind)).map(run => run.runId) })));
+      runIds: tracked.runs.filter(run => ["owner", "report"].includes(run.kind)).map(run => run.runId) })));
     return controls;
   }
   function paintRequests(flow) {
@@ -227,8 +227,8 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     requestBar.replaceChildren(info, ...requestActions(tracked));
     if (focused) [...requestBar.querySelectorAll("[data-flow-focus]")].find(element => element.dataset.flowFocus === focused)?.focus({ preventScroll: true });
   }
-  const kindText = item => t("conductorFlow.kind." + item.kind);
-  const titleText = item => item.titleKey ? t(item.titleKey) : item.chatTitle && item.kind === "conductor" ? item.chatTitle : item.title;
+  const kindText = item => t("ownerFlow.kind." + item.kind);
+  const titleText = item => item.titleKey ? t(item.titleKey) : item.chatTitle && item.kind === "owner" ? item.chatTitle : item.title;
   new ResizeObserver(() => { if (!request && overviewWidth !== viewport.clientWidth) paint(); }).observe(viewport);
   const measuring = document.createElement("canvas").getContext("2d");
   function measure(value, weight = "400") {
@@ -291,10 +291,10 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
   function paint() {
     if (workList) {
       overviewWidth = viewport.clientWidth;
-      const view = globalThis.AgentFactoryConductorFlowView(model, filters());
+      const view = globalThis.AgentFactoryOwnerFlowView(model, filters());
       if (workList.element.parentElement !== viewport) viewport.replaceChildren(workList.element);
       workList.render(view, { grouping, perSession, sessionCount, selected, modelAliases: model.modelAliases });
-      observed.textContent = sourceError || (from.value && to.value && from.value > to.value ? t("conductorFlow.invalidPeriod") : "");
+      observed.textContent = sourceError || (from.value && to.value && from.value > to.value ? t("ownerFlow.invalidPeriod") : "");
       return;
     }
     // Refreshing observations must not restart the same run's dot or row activity.
@@ -306,7 +306,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     const scroll = { left: viewport.scrollLeft, top: viewport.scrollTop };
     const focused = viewport.querySelector("[data-node-id]:focus")?.dataset.nodeId, focusedFold = viewport.querySelector("[data-fold-id]:focus")?.dataset.foldId;
     overviewWidth = viewport.clientWidth;
-    const view = globalThis.AgentFactoryConductorFlowView(model, filters());
+    const view = globalThis.AgentFactoryOwnerFlowView(model, filters());
     const flow = view.flows.find(item => item.id === request);
     // A path whose request vanished returns to the list the same way as the back button.
     if (request && !flow) { const vanished = leavePath(); queueMicrotask(() => { if (!request) restoreOrigin(vanished); }); }
@@ -337,7 +337,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
         const tasksOf = item => item.nodes.filter(node => node.kind === "task");
         const questions = group.flows.filter(item => item.root.kind === "request").length;
         const delegated = new Set(group.flows.flatMap(item => tasksOf(item).map(node => node.id))).size;
-        const header = group.owner ? { ...group.owner, workCount: group.flows.length, sessionHeader: true, detail: t("conductorFlow.sessionCounts", questions, delegated) } : undefined;
+        const header = group.owner ? { ...group.owner, workCount: group.flows.length, sessionHeader: true, detail: t("ownerFlow.sessionCounts", questions, delegated) } : undefined;
         let row = top;
         const folded = header ? collapsed.has(header.id) || header.kind === "domain" && !group.flows.length && !expandedDomains.has(header.id) : false;
         if (header) {
@@ -357,7 +357,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
           const workers = item.nodes.filter(node => ["performer", "verification"].includes(node.kind)).sort((a, b) => (a.order ?? -1) - (b.order ?? -1));
           const taskCount = tasksOf(item).length, runCount = workers.length;
           const summary = { ...item.root, ...(item.root.relationship === "unconfirmed" ? { title: t("work.unlinked") } : {}), status: item.status, detail: (tracked
-            ? [t("requests.next." + tracked.next), t("requests.reason." + tracked.reason), taskCount || runCount ? t("conductorFlow.pathCount", taskCount, runCount) : distribution(item)]
+            ? [t("requests.next." + tracked.next), t("requests.reason." + tracked.reason), taskCount || runCount ? t("ownerFlow.pathCount", taskCount, runCount) : distribution(item)]
             : [distribution(item)]).join(" · ") };
           // A rare multi-owner request is drawn once under each recorded owner, with unique DOM identities.
           const origin = grouping === "domain" ? item.owners.map(owner => owner.agentId || owner.identity).filter(Boolean).join(", ") : "";
@@ -403,13 +403,13 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       graphHeight = Math.max(160, ...[...located.values()].map(item => item.y + height + margin));
     }
     const svg = svgNode("svg", { width: graphWidth, height: graphHeight, viewBox: "0 0 " + graphWidth + " " + graphHeight,
-      role: "group", "aria-label": t("conductorFlow.diagram"), class: "flow-graph", "data-view": request ? "path" : "overview" });
-    const marker = svgNode("marker", { id: "conductor-flow-arrow", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse" });
+      role: "group", "aria-label": t("ownerFlow.diagram"), class: "flow-graph", "data-view": request ? "path" : "overview" });
+    const marker = svgNode("marker", { id: "owner-flow-arrow", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse" });
     marker.append(svgNode("path", { d: "M 0 0 L 10 5 L 0 10 z" }));
     const defs = svgNode("defs"); defs.append(marker); svg.append(defs);
     if (overviewColumns) {
       const columns = svgNode("g", { class: "flow-column-headings", "aria-hidden": "true" });
-      for (const [column, key] of [["request", "conductorFlow.kind.request"], ["performer", "conductorFlow.kind.performer"], ["state", "conductorFlow.state"]]) {
+      for (const [column, key] of [["request", "ownerFlow.kind.request"], ["performer", "ownerFlow.kind.performer"], ["state", "ownerFlow.state"]]) {
         columns.append(svgNode("text", { x: overviewColumns[column], y: margin + 10, ...(column === "state" ? { "text-anchor": "end" } : {}) }, t(key)));
       }
       svg.append(columns);
@@ -433,8 +433,8 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
         path = `M ${x1} ${y1} H ${x1 + 20} V 14 H ${x2 - 20} V ${y2} H ${x2}`; labelY = 11;
       }
       const group = svgNode("g", { class: "flow-edge" + (edge.label === "result" ? " flow-return" : "") + (edge.performer ? " flow-edge-performer" : ""), "data-status": edge.status || "", "data-edge-id": edge.id || "" });
-      group.append(svgNode("path", { d: path, ...(flow || edge.performer ? { "marker-end": "url(#conductor-flow-arrow)" } : {}) }));
-      if (flow) group.append(svgNode("text", { x: labelX, y: labelY, "text-anchor": "middle" }, t("conductorFlow.edge." + edge.label)));
+      group.append(svgNode("path", { d: path, ...(flow || edge.performer ? { "marker-end": "url(#owner-flow-arrow)" } : {}) }));
+      if (flow) group.append(svgNode("text", { x: labelX, y: labelY, "text-anchor": "middle" }, t("ownerFlow.edge." + edge.label)));
       svg.append(group);
     }
     for (const item of displayed) {
@@ -461,7 +461,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       const running = displayStatus(item) === "running";
       const stateWidth = running ? 13 + measure(stateLabel, "600") : measure(stateText, "600");
       const activity = item.progressKey ? t(item.progressKey) : item.waitReason ? waitText(item.waitReason) : item.detail;
-      const attention = item.attention && item.status !== "needs-human-decision" ? t("conductorFlow.attention") : "";
+      const attention = item.attention && item.status !== "needs-human-decision" ? t("ownerFlow.attention") : "";
       const text = (value, x, y, className, anchor) => group.append(svgNode("text", { x, y, class: className, ...(anchor ? { "text-anchor": anchor } : {}) }, value));
       const state = (x, y) => {
         group.append(svgNode("rect", { x: x - 5, y: y - 12, width: stateWidth + 10, height: 18, rx: 9, class: "flow-state-badge", "aria-hidden": "true" }));
@@ -482,7 +482,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       } else if (item.sessionHeader) {
         group.append(svgNode("line", { x1: 2, x2: 2, y1: 4, y2: nodeHeight - 4, class: "flow-session-accent", "aria-hidden": "true" }));
         // Preserve the complete recorded ID; only its own area scrolls on narrow screens.
-        const kindLabel = t(item.kind === "domain" ? "conductorFlow.kind.domain" : "conductorFlow.conductorName");
+        const kindLabel = t(item.kind === "domain" ? "ownerFlow.kind.domain" : "ownerFlow.ownerName");
         text(kindLabel, 10, 15, "flow-node-title");
         const identity = sessionIdentity(item);
         if (identity) {
@@ -533,8 +533,8 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       });
       svg.append(group);
     }
-    if (!displayed.length) svg.append(svgNode("text", { x: margin, y: margin + 18 }, t("conductorFlow.noMatches")));
-    observed.textContent = sourceError || (from.value && to.value && from.value > to.value ? t("conductorFlow.invalidPeriod") : "");
+    if (!displayed.length) svg.append(svgNode("text", { x: margin, y: margin + 18 }, t("ownerFlow.noMatches")));
+    observed.textContent = sourceError || (from.value && to.value && from.value > to.value ? t("ownerFlow.invalidPeriod") : "");
     viewport.replaceChildren(svg); viewport.scrollLeft = scroll.left; viewport.scrollTop = scroll.top;
     for (const row of svg.querySelectorAll("[data-motion-key]")) {
       const previous = motion.get(row.dataset.motionKey);
@@ -550,7 +550,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     if (focusedFold) [...svg.querySelectorAll("[data-fold-id]")].find(element => element.dataset.foldId === focusedFold)?.focus({ preventScroll: true });
   }
   function waitText(reason) {
-    const key = "conductorQueue.wait." + String(reason).split(":")[0], translated = t(key);
+    const key = "inputQueue.wait." + String(reason).split(":")[0], translated = t(key);
     return translated === key ? reason : translated;
   }
   function showDetail() {
@@ -560,7 +560,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     if (!detailOpen) return;
     const scroll = detailBody.scrollTop;
     const focused = detail.contains(document.activeElement) ? document.activeElement.dataset.flowFocus : undefined;
-    detailHeading.textContent = kindText(item) + " · " + t("conductorFlow.details");
+    detailHeading.textContent = kindText(item) + " · " + t("ownerFlow.details");
     const title = document.createElement("p"); title.className = "flow-detail-title"; title.textContent = titleText(item);
     const list = document.createElement("dl");
     const field = (label, value, identity = false) => {
@@ -568,30 +568,30 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       const dt = document.createElement("dt"), dd = document.createElement("dd"); dt.textContent = label; dd.textContent = value;
       if (identity) dd.className = "flow-identity"; list.append(dt, dd);
     };
-    field(t("conductorFlow.state"), statusText(item));
+    field(t("ownerFlow.state"), statusText(item));
     if (item.tracked) {
       // The request ledger shared with the chat: who acts next and why, the original text and its latest correction.
-      field(t("conductorFlow.next"), t("requests.next." + item.tracked.next));
-      field(t("conductorFlow.reason"), t("requests.reason." + item.tracked.reason) + (item.tracked.detail ? "\n" + item.tracked.detail : ""));
-      field(t("conductorFlow.original"), item.tracked.text);
-      field(t("conductorFlow.correction"), item.tracked.corrections.at(-1)?.text);
+      field(t("ownerFlow.next"), t("requests.next." + item.tracked.next));
+      field(t("ownerFlow.reason"), t("requests.reason." + item.tracked.reason) + (item.tracked.detail ? "\n" + item.tracked.detail : ""));
+      field(t("ownerFlow.original"), item.tracked.text);
+      field(t("ownerFlow.correction"), item.tracked.corrections.at(-1)?.text);
     }
-    if (!["output", "task"].includes(item.kind)) field(t("conductorFlow.activity"), [...new Set([item.progressKey ? t(item.progressKey) : item.detail, item.activity].filter(Boolean))].join("\n"));
-    field(t("conductorFlow.wait"), item.waitReason ? waitText(item.waitReason) : item.status === "waiting-worker" ? t("conductorFlow.status.waiting-worker") : "");
-    field(t("conductorFlow.identity"), item.identity, true);
+    if (!["output", "task"].includes(item.kind)) field(t("ownerFlow.activity"), [...new Set([item.progressKey ? t(item.progressKey) : item.detail, item.activity].filter(Boolean))].join("\n"));
+    field(t("ownerFlow.wait"), item.waitReason ? waitText(item.waitReason) : item.status === "waiting-worker" ? t("ownerFlow.status.waiting-worker") : "");
+    field(t("ownerFlow.identity"), item.identity, true);
     if (item.agentId && item.agentId !== item.identity) field(t("messageFlow.agent"), item.agentId, true);
     field(t("messageFlow.run"), item.runId, true);
     if (item.updatedAt) {
       const time = new Date(typeof item.updatedAt === "number" ? item.updatedAt * 1000 : item.updatedAt);
-      if (Number.isFinite(time.getTime())) field(t("conductorFlow.updated"), time.toLocaleString());
+      if (Number.isFinite(time.getTime())) field(t("ownerFlow.updated"), time.toLocaleString());
     }
     const links = [];
     if (item.tracked) links.push(...requestActions(item.tracked));
     if (item.agentId && item.runId) {
       links.push(button(t("logs.tab"), () => vscode.postMessage({ type: "control.logs.open", agentId: item.agentId, runId: item.runId })));
-      links.push(button(t("conductorFlow.openChat"), () => vscode.postMessage({ type: "worker.chat.open", agentId: item.agentId, runId: item.runId })));
+      links.push(button(t("ownerFlow.openChat"), () => vscode.postMessage({ type: "worker.chat.open", agentId: item.agentId, runId: item.runId })));
     } else if (item.workflowId && item.taskId) {
-      links.push(button(t("conductorFlow.openChat"), () => vscode.postMessage({ type: "project.task.open", workflowId: item.workflowId, taskId: item.taskId, target: "chat" })));
+      links.push(button(t("ownerFlow.openChat"), () => vscode.postMessage({ type: "project.task.open", workflowId: item.workflowId, taskId: item.taskId, target: "chat" })));
     }
     detailBody.replaceChildren(title, list); detailBody.scrollTop = scroll;
     actions.replaceChildren(...links); actions.hidden = !links.length;

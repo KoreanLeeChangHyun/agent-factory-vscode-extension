@@ -7,7 +7,7 @@ import { readConversationUsage } from "../../../../protocol/features/chat";
 import type { ManagedPanel } from "../panels/managed-panel";
 import type { PanelHost } from "../panels/panel-host";
 
-type Host = Pick<PanelHost, "post" | "connectPanelRuntime" | "isFormerConductorChat">;
+type Host = Pick<PanelHost, "post" | "connectPanelRuntime" | "isArchivedChat">;
 interface UsageClient {
   conversationUsage?(agentId: string): Promise<Record<string, unknown>>;
 }
@@ -37,8 +37,8 @@ export function refreshConversationUsage(host: Host, managed: ManagedPanel): Pro
 
 async function readOnce(host: Host, managed: ManagedPanel): Promise<void> {
   const agentId = managed.state.agentId;
-  // A former conductor chat's runs were its owners'; the owner chat (owner–helper) is where usage is shown.
-  if (!agentId || (managed.state.role ?? "main") !== "main" || host.isFormerConductorChat(managed.state)) return;
+  // An archived chat's runs were its owners'; the owner chat (owner–helper) is where usage is shown.
+  if (!agentId || (managed.state.role ?? "main") !== "main" || host.isArchivedChat(managed.state)) return;
   try {
     const connection = await host.connectPanelRuntime(managed);
     if (!connection.available) return;

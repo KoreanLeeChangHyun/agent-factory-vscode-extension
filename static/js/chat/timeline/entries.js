@@ -71,7 +71,7 @@ globalThis.AgentFactoryChat.entries = function (host) {
 
   // A new error is where the run stopped: the reader who scrolled up sees why instead of only "실행 실패" with an unseen
   // count (single-uiux audit #4). Like the jump button, it returns to the latest entry and follows it again, so entries
-  // that settle afterwards keep it in view. A repeat, a selection, the conductor chat's reader-owned scrolling and
+  // that settle afterwards keep it in view. A repeat, a selection, an archived chat's reader-owned scrolling and
   // automatic scrolling switched off leave the position alone.
   function revealNotice(event) {
     if (!event || !state.autoScroll || followingLatest() || readerOwnsScroll() || hasTranscriptSelection()) return;
@@ -377,7 +377,7 @@ globalThis.AgentFactoryChat.entries = function (host) {
   }
 
   // The answer's files come from its run's checkpoints in a single chat (design-main-chat 29.3): each file is a button
-  // with its lines that opens the run's before/after diff. A conductor chat keeps the Ctrl/⌘+click file links.
+  // with its lines that opens the run's before/after diff. An archived chat keeps the Ctrl/⌘+click file links.
   let runChangeStore;
   const runChangeFiles = () => runChangeStore ??= globalThis.AgentFactoryRunChanges({ vscode, t, scheduleRender: () => scheduleTimelineRender() });
   function changeReadingKey(event) {

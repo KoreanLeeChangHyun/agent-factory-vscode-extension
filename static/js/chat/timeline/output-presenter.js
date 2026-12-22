@@ -113,7 +113,7 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
   /** The routed Main session is marked once on the user's own message; replies do not repeat it. */
   function sessionFor(event) {
     const route = state.messageRoutes[event.id];
-    // A former conductor chat distributed direct messages too (Human decision 2026-11-10); an owner chat's have no route.
+    // An archived chat distributed direct messages too (Human decision 2026-11-10); an owner chat's have no route.
     if (event.submission?.taskMode === "direct" && state.readOnly !== true) return undefined;
     if (route?.agentId && ["completed", "skipped"].includes(route.status)) return route.agentId;
     return flowFor(event.id, event.submission?.runId)?.run?.agentId;
@@ -332,8 +332,8 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
     if (run.conflicts?.length) return t("output.conflict");
     if (run.imageDelivery && run.imageDelivery !== "displayed") return t("image.delivery." + run.imageDelivery);
     if (run.status === "completed") return t("output.responseReady");
-    if (run.status === "needs-human-decision") return t("maestro.recordedState.decision");
-    return t("maestro.recordedState." + (globalThis.AgentFactoryRunStatus.maestro.recordedLabels.includes(run.status) ? run.status : "unknown"));
+    if (run.status === "needs-human-decision") return t("helperBoard.recordedState.decision");
+    return t("helperBoard.recordedState." + (globalThis.AgentFactoryRunStatus.helperBoard.recordedLabels.includes(run.status) ? run.status : "unknown"));
   }
 
   function renderImages(container, run) {
@@ -407,7 +407,7 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
       // Generated artifacts remain visible even when an editor collapses source prose.
       if (run.images?.length) renderImages(section, run);
       // A single answer sits under its own message: repeating the request number, text and "running" there only
-      // duplicates the message and its activity rows (observed 2026-10-18 in conductor mode). Numbered headings
+      // duplicates the message and its activity rows (observed 2026-10-18 in delegation mode). Numbered headings
       // separate several answers; a single one keeps only a status the answer does not already show.
       if (multiple) {
         const heading = document.createElement("p");

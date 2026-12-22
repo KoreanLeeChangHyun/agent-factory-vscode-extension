@@ -20,11 +20,11 @@
     --vscode-tab-activeBorderTop: #3296f6 !important;
   }
   /* Control Center shares the accent palette while retaining its neutral surfaces. */
-  :root[data-af-theme="agent-factory-blue"]:not(:has(body.vscode-high-contrast, body.vscode-high-contrast-light)) .maestro-center {
+  :root[data-af-theme="agent-factory-blue"]:not(:has(body.vscode-high-contrast, body.vscode-high-contrast-light)) .board-center {
     --af-color-accent: var(--vscode-focusBorder);
     --af-color-accent-hover: var(--vscode-button-hoverBackground);
   }
-  :root[data-af-theme="agent-factory-blue"]:not(:has(body.vscode-high-contrast, body.vscode-high-contrast-light)) .maestro-center :is(.maestro-scope-switch button[aria-pressed="true"]) {
+  :root[data-af-theme="agent-factory-blue"]:not(:has(body.vscode-high-contrast, body.vscode-high-contrast-light)) .board-center :is(.board-scope-switch button[aria-pressed="true"]) {
     color: var(--vscode-textLink-foreground);
     border-color: var(--vscode-focusBorder);
   }

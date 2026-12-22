@@ -16,14 +16,14 @@ exports.checkTabRowHeight = async function (page) {
     await page.goto(new URL('/?lang=ko', page.url()).href);
     await emit({ type: 'host.initialize', panelId: 'row', agentId: 'main-chat', conversationId: 'row', role: 'main', title: '단독자', model: 'main-model', reasoning: 'medium',
       runtimeAvailable: true, capabilities: { submit: capability, send: capability } });
-    rows['single-' + width] = await box('#conductor-panel-bar');
+    rows['single-' + width] = await box('#panel-bar');
     await page.screenshot({ path: path.join(artifact, 'single-' + width + '.png'), clip: { x: 0, y: 0, width, height: 80 } });
     for (const view of ['flow', 'dashboard', 'memory']) {
       await page.goto(new URL('/center?lang=ko', page.url()).href);
       await openControlView(page, view);
       if (view === 'flow') await emit({ type: 'control.flow.snapshot', chats: [] });
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      rows[view + '-' + width] = await box('.maestro-header');
+      rows[view + '-' + width] = await box('.board-header');
       if (view === 'dashboard') {
         const tabs = await page.locator('.dashboard-tabs > button, .dashboard-refresh').evaluateAll(items => items.map(item => { const r = item.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }));
         assert.ok(tabs.every(tab => tab.top >= 0 && tab.bottom <= rows[view + '-' + width].bottom - 1 && Math.abs(tab.top - tabs[0].top) <= 1), 'the dashboard tabs and refresh share one row inside the header at ' + width + ': ' + JSON.stringify(tabs));

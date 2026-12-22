@@ -35,7 +35,7 @@ export interface ChatPanelState {
   readonly agentId?: string;
   readonly conversationId?: string;
   /**
-   * Earlier conversations of each session of a conductor chat that the Human reset alone (Human 2026-11-15, message
+   * Earlier conversations of each session of a chat that the Human reset alone (Human 2026-11-15, message
    * fcda0521), oldest first. The chat's timeline keeps showing them; a whole-chat reset ends them.
    */
   readonly sessionConversations?: Readonly<Record<string, readonly string[]>>;
@@ -53,7 +53,7 @@ export interface ChatPanelState {
   readonly agentSettingsSet?: string;
   readonly fastMode?: boolean;
   /**
-   * The model each owner session of a conductor chat runs on, by session agent ID (Human request 2026-11-09, message
+   * The model each owner session of a chat runs on, by session agent ID (Human request 2026-11-09, message
    * 9cc70399). A session without an entry follows the composer's model.
    */
   readonly sessionModels?: Readonly<Record<string, SessionModel>>;
@@ -84,7 +84,7 @@ export type OwnerHelperRole = typeof OWNER_HELPER_ROLES[number];
 /**
  * One owner's own models: its own model (absent: the one it last ran with, or the composer's before its first run) and
  * the models of the helpers it starts (absent: the chat's delegated settings). Human 2026-11-18, messages fa92db87,
- * f5f79959 and 85bae0d8; 2026-11-30 (the composer chooses the Conductor only).
+ * f5f79959 and 85bae0d8; 2026-11-30 (the composer chooses the Owner only).
  */
 export interface SessionModel {
   readonly model?: string;
@@ -225,8 +225,8 @@ function readSessionConversations(value: unknown): Record<string, readonly strin
 
 /**
  * A Main chat saved before the direct (performer mode) settings existed starts them from a copy of its own
- * Conductor settings. The copy is part of the restored state, so it is saved with the next change and never
- * re-derived from later Conductor edits (Human request 2026-10-19, message 82b9a0a9).
+ * Owner settings. The copy is part of the restored state, so it is saved with the next change and never
+ * re-derived from later Owner edits (Human request 2026-10-19, message 82b9a0a9).
  */
 function withDirectSettings(state: ChatPanelState): ChatPanelState {
   if ((state.role ?? "main") !== "main" || state.agentModels?.direct || !state.model) return state;

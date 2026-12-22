@@ -203,8 +203,8 @@ export class ChatMessages {
         hostDialogs.respond(message.id, message.confirmed);
         return;
       case "chat.send": {
-        // A former conductor chat is read-only history: it keeps its records and sends nothing.
-        if (this.host.isFormerConductorChat(managed.state)) { await this.host.post(managed.panel, { type: "chat.rejected", id: message.id }); return; }
+        // An archived chat is read-only history: it keeps its records and sends nothing.
+        if (this.host.isArchivedChat(managed.state)) { await this.host.post(managed.panel, { type: "chat.rejected", id: message.id }); return; }
         if (message.secureInput) {
           try { await this.host.sessions.rememberSecureInput(managed, message.id); }
           catch {
@@ -296,9 +296,9 @@ export class ChatMessages {
       case "composer.settings": {
         const locked = managed.state.agentSettingsScope === "global" && message.agentSettingsScope === "global";
         try {
-          // The composer saves the Conductor model with every message, but a direct message runs on the performer
+          // The composer saves the Owner model with every message, but a direct message runs on the performer
           // model and a message on another provider goes to that provider's session (sendOnProvider). A provider lock
-          // here rejected every save of a chat whose Conductor and performer providers differ, posting the notice on
+          // here rejected every save of a chat whose Owner and performer providers differ, posting the notice on
           // each message (observed 2026-11-05), so composer saves skip the provider check.
           await this.host.assertAgentSettingsCompatible(managed, {
             [managed.state.role ?? "main"]: { model: message.model, reasoningEffort: message.reasoning }

@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 
 // The helper dock (Human 2026-12-05: "클로드 코드 처럼 인터뷰 위치에 있는게 맞을거 같음"; it replaced the right-hand column of
-// single-uiux L): at every width a soloist chat with helpers lists them in one bounded box directly above the composer — a
+// single-uiux L): at every width a owner chat with helpers lists them in one bounded box directly above the composer — a
 // question first, then a failure, an unread end, the ones at work, the rest (pattern 1); choosing a row shows its detail in
 // the same box in place of the list, and the back button or Esc returns to the list and that row. A change to a question,
 // failure or end is said in the conversation with a way to it (pattern 3); the selection and its scroll survive a reload

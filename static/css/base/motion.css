@@ -40,11 +40,11 @@ details[open]::details-content {
 @keyframes af-fade-in-folded { from { opacity: 0; } }
 [data-af-reveal] { animation: af-reveal var(--af-motion-medium) var(--af-ease-enter) both; }
 /* A message that arrives while the conversation is open fades in; opacity only, so the scroll height and the
-   reader's position are untouched (the conductor chat keeps the browser's own position). */
+   reader's position are untouched (an archived chat keeps the browser's own position). */
 #timeline > .message[data-af-enter] { animation: af-fade-in var(--af-motion-medium) var(--af-ease-enter) both; }
 
 /* Menus, popovers and tooltips open with a short fade (opacity only: their placement is measured when they open). */
-:is(.af-menu, .setting-menu, .utility-list-menu, .model-picker-popup, .maestro-filter-popover, .maestro-filter-menu, .bot-menu,
+:is(.af-menu, .setting-menu, .utility-list-menu, .model-picker-popup, .board-filter-popover, .board-filter-menu, .bot-menu,
   .prompt-shortcut-menu, .agent-model-menu, .question-menu, .message-assignment-menu, .worktree-menu, .session-menu,
   .session-mention-menu, .agents-menu, .act-tooltip):not([hidden]) { animation: af-fade-in var(--af-motion-short) var(--af-ease-enter); }
 
@@ -437,25 +437,25 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 .performer-row-button { transition: none; }
 }
 
-.maestro-splitter::before { transition: background-color var(--af-motion-short) var(--af-ease-standard); }
+.board-splitter::before { transition: background-color var(--af-motion-short) var(--af-ease-standard); }
 
 @media (prefers-reduced-motion: reduce) {
-.maestro-splitter::before { transition: none; }
+.board-splitter::before { transition: none; }
 }
 
-.maestro-section-toggle svg { transition: transform var(--af-motion-short) var(--af-ease-standard); }
+.board-section-toggle svg { transition: transform var(--af-motion-short) var(--af-ease-standard); }
 
-.maestro-group > summary svg { transition: transform var(--af-motion-short) var(--af-ease-standard); }
+.board-group > summary svg { transition: transform var(--af-motion-short) var(--af-ease-standard); }
 
 @media (prefers-reduced-motion: reduce) {
-.maestro-center svg { transition: none !important; }
+.board-center svg { transition: none !important; }
 }
 
-/* The conductor center's dots are the common status dot and pulse with it (af-status-pulse, unit E8); the owner window's
+/* The helper board's dots are the common status dot and pulse with it (af-status-pulse, unit E8); the owner window's
    flow node dot keeps this pulse until its own unit. */
-.flow-node-state-dot { animation: maestro-status-dot-pulse calc(1.5s * var(--af-motion-scale)) ease-in-out infinite; }
+.flow-node-state-dot { animation: board-status-dot-pulse calc(1.5s * var(--af-motion-scale)) ease-in-out infinite; }
 
-@keyframes maestro-status-dot-pulse {
+@keyframes board-status-dot-pulse {
   0%, 100% { opacity: .68; transform: scale(.92); }
   50% { opacity: 1; transform: scale(1.45); }
 }

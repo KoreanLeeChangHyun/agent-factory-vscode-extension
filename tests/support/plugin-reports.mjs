@@ -1,6 +1,6 @@
 /**
  * What the plugin decides for the chat's helpers (unit P12), for host tests (unit E7), built by the plugin's own functions:
- * the report texts it puts on a session's ledger (`runtime/conductor/reports.py`: the workflow result report and the
+ * the report texts it puts on a session's ledger (`runtime/owners/reports.py`: the workflow result report and the
  * background continuation, so the tests check that the chat still shows them as internal notifications) and the helper
  * numbers it publishes (`runtime/tasks/helpers.py`).
  */
@@ -13,7 +13,7 @@ const SCRIPT = `
 import json, sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
-from conductor import reports
+from owners import reports
 from tasks import helpers
 given = json.loads(sys.stdin.read())
 if given["kind"] == "numbers":

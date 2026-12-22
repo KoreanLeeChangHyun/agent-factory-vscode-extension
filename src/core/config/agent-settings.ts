@@ -3,7 +3,7 @@ import { parseAgentFastModes, parseModelFastModes, SEMANTIC_MODEL_ROLES, type Ag
 // explore (Explorer) and scribe (Scribe) are optional restricted Work profiles; unset fields fall back to workLight.
 // designer (Designer) makes images with an image-generation tool: it takes only OpenAI or Google models and has no
 // fallback, because the Worker or Expert may be an Anthropic model without an image generator.
-// resolver (Resolver) is a tier above Expert for the conductor queue; it has no fallback, so an unset row means the
+// resolver (Resolver) is a tier above Expert; it has no fallback, so an unset row means the
 // Human must still select its model. It is not a delegated Main profile and never enters a chat's agentModels.
 export const AGENT_ROLES = ["main", "direct", ...SEMANTIC_MODEL_ROLES, "work", "workLight", "verification", "explore", "scribe", "designer", "resolver"] as const;
 // Each optional Work profile's fallback when its own setting is empty is the plugin's (catalog roleFallback, unit E5).
@@ -44,7 +44,7 @@ export function semanticProfileModels(settings: AgentDefaults): Pick<AgentDefaul
 }
 /**
  * The chat's performer (direct) mode settings. A set or chat without its own row starts from a copy of the
- * Conductor's (Main's) settings, made once when a chat takes the values; afterwards both are kept independently
+ * Owner's (Main's) settings, made once when a chat takes the values; afterwards both are kept independently
  * (Human request 2026-10-19, message 82b9a0a9).
  */
 export function directProfileModel(settings: AgentDefaults): AgentModelSetting {

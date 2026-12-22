@@ -2,7 +2,7 @@ globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 // Saved prompts: typing "/" at the start of a word searches their names and descriptions; choosing one replaces only
 // that "/query" with saved text in the composer. Nothing is sent: the Human edits and sends it. Each shortcut has a
 // name and a body, stored whole by the host for every chat. Built-in shortcuts follow in their own section: they are
-// request phrases in the UI language that the conductor reads once the Human sends them, so choosing one never changes
+// request phrases in the UI language that the owner reads once the Human sends them, so choosing one never changes
 // the route, permissions or Goal. They are not stored, and a saved shortcut with the same name stays separate.
 globalThis.AgentFactoryChat.promptShortcuts = function (host) {
   "use strict";
@@ -82,7 +82,7 @@ globalThis.AgentFactoryChat.promptShortcuts = function (host) {
     const list = matches();
     const heading = el("div", undefined, "prompt-shortcut-heading");
     heading.append(el("strong", t("shortcuts.prompt.title")));
-    const add = el("button", t("shortcuts.prompt.add"), "prompt-shortcut-add maestro-button"); add.type = "button";
+    const add = el("button", t("shortcuts.prompt.add"), "prompt-shortcut-add board-button"); add.type = "button";
     add.addEventListener("mousedown", event => event.preventDefault());
     add.addEventListener("click", () => startEdit(null));
     // "관리" opens the Variables window on its prompt shortcut tab, as the "$" menu's opens its secure key tab.

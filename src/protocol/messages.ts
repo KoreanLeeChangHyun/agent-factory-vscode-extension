@@ -326,7 +326,7 @@ export type HostMessage =
   | ({
       readonly type: "host.initialize";
       readonly secureMessageIds?: readonly string[];
-      /** A former conductor chat: shown as read-only history. */
+      /** An archived chat: shown as read-only history. */
       readonly readOnly?: boolean;
       readonly agentSettingsVersion?: 1;
       readonly agentId?: string;

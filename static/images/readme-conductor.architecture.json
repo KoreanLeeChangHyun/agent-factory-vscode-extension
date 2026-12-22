@@ -2,7 +2,7 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "Conductor and performers",
+    "title": "Owner and helpers",
     "output": "readme-conductor.html",
     "locale": "en",
     "animation": "none",
@@ -36,7 +36,7 @@
       "id": "you",
       "type": "frontend",
       "label": "You",
-      "sublabel": "talk only to the conductor",
+      "sublabel": "talk to the owner",
       "row": 0,
       "col": 0,
       "size": [
@@ -46,10 +46,10 @@
       "icon": "person"
     },
     {
-      "id": "conductor",
+      "id": "owner",
       "type": "backend",
-      "label": "Conductor",
-      "sublabel": "plans · assigns · reports",
+      "label": "Owner",
+      "sublabel": "works · delegates · reports",
       "row": 0,
       "col": 1,
       "size": [
@@ -82,9 +82,9 @@
       ]
     },
     {
-      "id": "performers",
+      "id": "helpers",
       "type": "backend",
-      "label": "Performers",
+      "label": "Helpers",
       "sublabel": "Expert · Worker · Explorer · Scribe",
       "row": 1,
       "col": 2,
@@ -110,12 +110,12 @@
     {
       "id": "ask",
       "from": "you",
-      "to": "conductor",
+      "to": "owner",
       "label": "request"
     },
     {
       "id": "answer",
-      "from": "conductor",
+      "from": "owner",
       "to": "you",
       "label": "checked report",
       "variant": "dashed",
@@ -123,15 +123,15 @@
     },
     {
       "id": "write",
-      "from": "conductor",
+      "from": "owner",
       "to": "request",
       "label": "writes"
     },
     {
       "id": "deliver",
       "from": "request",
-      "to": "performers",
-      "label": "per domain",
+      "to": "helpers",
+      "label": "one per helper",
       "labelAt": [
         850,
         186
@@ -139,14 +139,14 @@
     },
     {
       "id": "result",
-      "from": "performers",
+      "from": "helpers",
       "to": "report",
       "label": "write"
     },
     {
       "id": "back",
       "from": "report",
-      "to": "conductor",
+      "to": "owner",
       "label": "compared with Done",
       "variant": "emphasis",
       "labelAt": [
@@ -168,7 +168,7 @@
     {
       "id": "findings",
       "from": "verifier",
-      "to": "performers",
+      "to": "helpers",
       "label": "findings",
       "variant": "dashed"
     }

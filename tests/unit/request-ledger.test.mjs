@@ -17,7 +17,7 @@ const task = (id, parentRunId, status, finishedMinute) => ({ id, title: id, work
   runs: [{ role: 'work', agentId: 'worker-' + id, runId: runId(finishedMinute ?? 0, id), parentRunId, status, ...(finishedMinute !== undefined ? { finishedAt: at(finishedMinute) } : {}) }] });
 const byMessage = list => Object.fromEntries(list.map(item => [item.messageId, item]));
 
-test('routing and final output delivery have their own next actor, independent of conductor execution', () => {
+test('routing and final output delivery have their own next actor, independent of owner execution', () => {
   const r = run(runId(1, 'answer'), ['m'], 'completed');
   for (const editorStatus of ['waiting', 'running']) {
     const tracked = trackRequests({ flows: [{ chatId: 'chat', title: 'Main', routes: [route('m', 1)],
@@ -38,11 +38,11 @@ test('one chat keeps every request, its corrections and its own stage across a t
   ], outputs: [output(run(r1, ['feature-a'], 'completed')), output(run(r3, ['feature-c'], 'running')),
     output(run(r4, ['question'], 'needs-human-decision', { text: 'Which format?' }))] }];
   const entries = [{ id: 'wf', mainAgentId: 'main-a', status: 'active', tasks: [task('impl-a', r1, 'running')] }];
-  // Whether a request stalled is the plugin's verdict (`conductor_queue.py requests`, unit P10, K31); the thresholds are its tests'.
+  // Whether a request stalled is the plugin's verdict (`chat_queue.py requests`, unit P10, K31); the thresholds are its tests'.
   const result = byMessage(trackRequests({ flows, entries, stalls: new Set(['feature-b']) }));
   assert.deepEqual(Object.keys(result), ['feature-a', 'feature-b', 'feature-c', 'question'], 'A correction is not a new request');
   assert.deepEqual([result['feature-a'].stage, result['feature-a'].next, result['feature-a'].reason, result['feature-a'].tasks], ['waiting-internal', 'performer', 'performer-running', 1]);
-  assert.deepEqual([result['feature-b'].stage, result['feature-b'].next], ['not-started', 'conductor'], 'A routed message without a run is not started, not completed');
+  assert.deepEqual([result['feature-b'].stage, result['feature-b'].next], ['not-started', 'owner'], 'A routed message without a run is not started, not completed');
   assert.equal(result['feature-b'].stalled, true, 'The plugin found it not started for longer than its threshold');
   assert.equal(result['feature-c'].stalled, false, 'Only the plugin\'s verdict marks a stall');
   assert.equal(ledger.NOT_STARTED_STALL_MS, undefined, 'no stall threshold in the extension');
@@ -57,7 +57,7 @@ test('a delivered answer or a finished performer alone never completes a request
   const finished = [{ id: 'wf', mainAgentId: 'main-a', status: 'active', tasks: [task('impl', r2, 'completed', 9)] }];
   let result = byMessage(trackRequests({ flows, entries: finished }));
   assert.deepEqual([result.ask.stage, result.ask.reason, result.ask.next], ['result-check', 'answer-delivered', 'user']);
-  assert.deepEqual([result.build.stage, result.build.reason, result.build.next], ['waiting-internal', 'awaiting-report', 'conductor'], 'The performer ended after the conductor run: its report is pending');
+  assert.deepEqual([result.build.stage, result.build.reason, result.build.next], ['waiting-internal', 'awaiting-report', 'owner'], 'The performer ended after the owner run: its report is pending');
   // The engine report continues the delegating run; its own state is the request's state.
   const report = (status, minute) => [route('report', minute, { request: '[Engine workflow result — not a new Human request]\n' + JSON.stringify({ parentAgentId: 'main-a', parentRunId: r2 }) })];
   const r10 = runId(10, 'report');
@@ -165,9 +165,9 @@ test('interview and planning requests are pre-start phases until work is delegat
     output(run(r3, ['plan-run'], 'planning'))] }];
   let result = byMessage(trackRequests({ flows }));
   assert.deepEqual([result.interview.stage, result.interview.next, result.interview.reason, result.interview.decision.runId], ['interviewing', 'user', 'interview-answer', r1]);
-  assert.deepEqual([result.plan.stage, result.plan.next, result.plan.reason], ['planning', 'conductor', 'planning-organizing']);
+  assert.deepEqual([result.plan.stage, result.plan.next, result.plan.reason], ['planning', 'owner', 'planning-organizing']);
   assert.deepEqual([result['plan-run'].stage, result['plan-run'].reason], ['planning', 'planning-run'], 'The runtime planning state is planning');
-  assert.deepEqual([result.later.stage, result.later.next], ['not-started', 'conductor'], 'An interview message that has not started is not started');
+  assert.deepEqual([result.later.stage, result.later.next], ['not-started', 'owner'], 'An interview message that has not started is not started');
   // Delegated work ends the pre-start phase: the request follows its work.
   const entries = [{ id: 'wf', mainAgentId: 'main-a', status: 'active', tasks: [task('impl', r1, 'running')] }];
   const delegated = [{ ...flows[0], outputs: [output(run(r1, ['interview'], 'completed')), ...flows[0].outputs.slice(1)] }];
@@ -185,7 +185,7 @@ test('a task whose loop stopped at runtime-error no longer waits for a performer
   const tracked = trackRequests({ flows, entries: stopped })[0];
   assert.notEqual(tracked.reason, 'performer-queued');
   assert.notEqual(tracked.reason, 'performer-running');
-  assert.deepEqual([tracked.stage, tracked.next], ['waiting-internal', 'conductor'], 'The stop is reported to the conductor like any ended task');
+  assert.deepEqual([tracked.stage, tracked.next], ['waiting-internal', 'owner'], 'The stop is reported to the owner like any ended task');
 });
 
 test('a recovery attempt during the report turn does not reopen a stopped task', () => {
@@ -228,14 +228,14 @@ test('a report that started before the finished work run state was rewritten sti
   const tracked = trackRequests({ flows: a04Store(true).snapshot(), entries: a04Entries() });
   assert.equal(tracked.length, 1, 'The engine report is not a Human request');
   assert.deepEqual([tracked[0].stage, tracked[0].reason, tracked[0].next], ['result-check', 'result-reported', 'user']);
-  assert.deepEqual(tracked[0].runs.map(run => [run.runId, run.kind]), [[A04.request, 'conductor'], [A04.report, 'report'], [A04.work, 'work']]);
+  assert.deepEqual(tracked[0].runs.map(run => [run.runId, run.kind]), [[A04.request, 'owner'], [A04.report, 'report'], [A04.work, 'work']]);
 });
 
 test('a missing report keeps the request waiting, and the runtime report found by its parent run settles it', () => {
-  // No report anywhere: the finished work waits for the conductor's report, however late its state was rewritten.
+  // No report anywhere: the finished work waits for the owner's report, however late its state was rewritten.
   for (const updatedAt of ['2026-11-15T09:11:17.936370Z', '2026-11-15T09:11:37.971206Z']) {
     const waiting = trackRequests({ flows: a04Store(false).snapshot(), entries: a04Entries(updatedAt) })[0];
-    assert.deepEqual([waiting.stage, waiting.reason, waiting.next], ['waiting-internal', 'awaiting-report', 'conductor']);
+    assert.deepEqual([waiting.stage, waiting.reason, waiting.next], ['waiting-internal', 'awaiting-report', 'owner']);
   }
   // A report that started before the work finished does not report it.
   const early = 'run-20261115T091000000000Z-earlyrep';
@@ -249,7 +249,7 @@ test('a missing report keeps the request waiting, and the runtime report found b
   assert.deepEqual([settled.stage, settled.reason], ['result-check', 'result-reported']);
 });
 
-test('the conductor screen settles a request whose flow record lost the report, from the runtime report of its run', async () => {
+test('the owner screen settles a request whose flow record lost the report, from the runtime report of its run', async () => {
   const compiled = await bundle({ entryPoints: ['src/infrastructure/vscode/windows/control-center-window.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode'] });
   const module = { exports: {} }, require = createRequire(import.meta.url);
   vm.runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? {} : require(name), console, process, Buffer, setTimeout, clearTimeout });
@@ -261,7 +261,7 @@ test('the conductor screen settles a request whose flow record lost the report, 
   host.team = { async runStatus() { return 'completed'; },
     async reportRuns(_root, conductor, parents) { asked.push([conductor, ...parents]); return { [A04.request]: { agentId: A04.conductor, runId: A04.report } }; } };
   await host.flowHost.settleFlows('/project', { ready: true, closed: false, panel: { webview: { postMessage: () => Promise.resolve(true) } } }, true);
-  assert.deepEqual(asked, [['main-0775bfe4-fca2-43cd-8c7c-ac8725c06554', A04.request]], 'The conductor is asked by the run that delegated the work');
+  assert.deepEqual(asked, [['main-0775bfe4-fca2-43cd-8c7c-ac8725c06554', A04.request]], 'The owner is asked by the run that delegated the work');
   const tracked = host.trackedRequests('/project')[0];
   assert.deepEqual([tracked.stage, tracked.reason], ['result-check', 'result-reported']);
   host.dispose?.();

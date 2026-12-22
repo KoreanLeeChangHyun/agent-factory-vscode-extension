@@ -6,23 +6,24 @@ Each chat is an **owner**: tell it what you want and it works on your project it
 hands parts of the work to **helpers** running on Codex, Claude Code or Antigravity,
 compares every helper report with what you asked for, and tells you what actually happened.
 
-![An owner chat: a request, two delegated tasks with their helpers and results, and the owner's checked report](static/images/readme-chat.png)
+![An owner chat: a request, the owner's task list, two delegated tasks with their helpers at work, and the owner's note on what it will check](static/images/readme-chat.png)
 
 ## How it works
 
 - **You talk to owners.** Each owner chat plans, asks when something material is
   missing, works or assigns work, and reports back. Open as many owner chats as you need;
-  type `@` and an owner's name in the message box to send that owner a message, which
-  appears in both owners' chats.
-- **Helpers do delegated work.** Each task goes to the helper that fits it: **Expert** for
-  open-ended changes, **Worker** for bounded changes that are already decided,
-  **Explorer** for read-only research and **Scribe** for documents.
+  each has a number, so type `@S003` in the message box, or pick it after `@`, to send that
+  owner a message, which appears in both owners' chats.
+- **Helpers do delegated work.** Each task goes to the helper that fits it: **Helper · Build**
+  for open-ended changes, **Helper · Fix** for bounded changes that are already decided,
+  **Helper · Explore** for read-only research, **Helper · Docs** for documents and
+  **Helper · Image** for images.
 - **Two documents connect them.** The **work request** (goal, scope, Done criteria) is
   the only thing a helper receives; the **work report** (result, changed paths, own
   checks) is what comes back. Both appear as cards in the chat and the Control Center.
 - **Nothing is reported unchecked.** Before answering, the owner compares each report
   with its Done criteria and sends a mismatch back to the same helper.
-- **Verification on request.** Ask for it and a **Verifier**, preferably on another
+- **Verification on request.** Ask for it and **Helper · Verify**, preferably on another
   vendor's model, checks the work independently; findings return until it passes.
 
 ![The work request and the work report of one task, each shown as its own card](static/images/readme-work-documents.png)
@@ -62,7 +63,7 @@ compares every helper report with what you asked for, and tells you what actuall
 
 ### 2. Contracts → Work–Verification loop
 
-![Contract and loop: you send a request, the owner returns a versioned contract with tasks, Done criteria and order; after you run it, the Expert works and reports; a Verifier checks against Done, findings go back to the Expert until the Verifier passes, and the owner reports with the contract record.](static/images/readme-loop.png)
+![Contract and loop: you send a request, the owner returns a versioned contract with tasks, Done criteria and order; after you run it, Helper · Build works and reports; Helper · Verify checks against Done, findings go back to Helper · Build until Helper · Verify passes, and the owner reports with the contract record.](static/images/readme-loop.png)
 
 - Turn a conversation into a **work contract**: the helpers and their IDs, task goals
   with Done criteria, constraints and dependencies, a file tree of planned changes and a
@@ -75,7 +76,7 @@ compares every helper report with what you asked for, and tells you what actuall
 
 ### 3. Interviews
 
-![An interview question in the chat: three options with their advantages and disadvantages, numbered buttons to answer, and a recommendation](static/images/readme-interview.png)
+![An interview question in the chat: three options with their pros and cons, numbered buttons to answer, and a recommendation](static/images/readme-interview.png)
 
 - Resolve missing requirements through guided questions, **one decision at a time**,
   each with options, their trade-offs and a recommendation. Answer by clicking an
@@ -113,11 +114,11 @@ feature in a separate editor beside the chat:
 
 ## Agents, models and providers
 
-<p align="center"><img src="static/images/readme-models.png" width="460" alt="Agent settings of a chat: the owner and the helper roles (Expert, Worker, Explorer, Scribe, Verifier, Resolver), each with a model, a reasoning level and Fast where supported"></p>
+<p align="center"><img src="static/images/readme-models.png" width="700" alt="Agent settings of a chat: the owner and each helper role (explore, fix, build, docs, image, verify) with its model, fallback model and reasoning level"></p>
 
 - Each chat sets a model, reasoning level and, where supported, **Fast** for the owner
-  and every helper role. The **Resolver** takes over when the Expert could not solve a
-  task.
+  and every helper role. The **Resolver** takes over when **Helper · Build** could not solve
+  a task.
 - Keep settings in sets: the built-in **Codex**, **Claude**, **Antigravity** and
   **Maestro** sets, or your own. **Maestro** picks each role's model from the providers
   installed on this machine. **Use as project default** chooses the set new chats use.

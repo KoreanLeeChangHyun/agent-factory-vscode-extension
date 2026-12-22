@@ -1,5 +1,5 @@
-// The conductor–performer exchange as documents of their own (Human request 2026-10-18, message 6c7de5cf): the work
-// request the conductor wrote and the work report the performer returned render as cards in the chat and the control
+// The owner–helper exchange as documents of their own (Human request 2026-10-18, message 6c7de5cf): the work
+// request the owner wrote and the work report the performer returned render as cards in the chat and the control
 // center. A card never folds; the screen that holds it decides what is shown.
 globalThis.AgentFactoryWorkDocuments = (function () {
   "use strict";
@@ -55,7 +55,7 @@ globalThis.AgentFactoryWorkDocuments = (function () {
   function report(text, markdown, environment = {}, translate = localized) {
     if (typeof text !== "string" || !markdown || !/^[ \t]*Title:/m.test(text)) return undefined;
     const tokens = markdown.parse(text, environment);
-    // A conductor may introduce the report before its standalone Title paragraph.
+    // An owner may introduce the report before its standalone Title paragraph.
     const titleIndex = tokens.findIndex((token, index) => token.type === "paragraph_open" && token.level === 0 && token.map
       && /^Title:[^\r\n]+$/.test(tokens[index + 1]?.content || ""));
     if (titleIndex < 0) return undefined;

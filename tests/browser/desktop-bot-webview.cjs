@@ -1,7 +1,7 @@
 // The real chat page linked to a desktop bot endpoint: the in-chat bot hides while linked, the chat's
 // bot state reaches the desktop, "open chat" reaches the host, and the in-chat bot returns when the app quits.
 //
-//   node tests/browser/desktop-bot-webview.cjs [--evidence <dir>]
+//   node tests/browser/chat-rendering.cjs --desktop-bot-webview-only
 //
 // acquireVsCodeApi is simulated and the endpoint is the desktop app's own bridge/hub code running in Node,
 // accepting this fixture's http origin (the app itself only accepts vscode-webview origins).
@@ -13,11 +13,9 @@ const { BridgeServer } = require('../../desktop-bot/bridge-server.js');
 const { BotHub } = require('../../desktop-bot/bot-hub.js');
 const { DEFAULT_PORT } = require('../../desktop-bot/protocol.js');
 const { loadBotSvg } = require('../../desktop-bot/artwork.js');
-const { chromium } = require('../../scripts/playwright-module.cjs').loadPlaywright().playwright;
 
 const root = path.join(__dirname, '..', '..');
-const evidenceIndex = process.argv.indexOf('--evidence');
-const evidence = evidenceIndex > 0 ? path.resolve(process.argv[evidenceIndex + 1]) : undefined;
+const evidence = process.env.DESKTOP_BOT_EVIDENCE;
 
 function fixtureServer() {
   return http.createServer((request, response) => {
@@ -28,7 +26,7 @@ function fixtureServer() {
         localizationScriptUri: '/static/js/localization.js', chatModuleBaseUri: '/static/js', chatStyleBaseUri: '/static/css', scriptUri: '/static/js/chat.js',
         markdownScriptUri: '/static/vendor/markdown-it.min.js', svgScriptUri: '/static/js/archify-svg.js', syntaxScriptUri: '/static/vendor/syntax-highlighter.js',
         ansiScriptUri: '/static/js/ansi-renderer.js', executionReferencesScriptUri: '/static/js/execution-references.js', iconUri: '/static/images/agent-factory.svg',
-        performerArtUri: '/static/images/role-soloist.svg' })) html = html.replaceAll('{{' + key + '}}', value);
+        performerArtUri: '/static/images/role-owner.svg' })) html = html.replaceAll('{{' + key + '}}', value);
       response.setHeader('Content-Type', 'text/html');
       response.end(html);
       return;
@@ -56,19 +54,22 @@ function endpoint() {
   return { bridge, hub, received };
 }
 
-async function main() {
+async function checkDesktopBotWebview(chatPage) {
   const server = fixtureServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   let bot = endpoint();
   await bot.bridge.start();
-  const browser = await chromium.launch({ headless: true });
+  // Its own context: the runner's page only lends the browser.
+  const browser = await chatPage.context().browser().newContext();
   try {
-    const page = await browser.newPage({ viewport: { width: 795, height: 700 } });
+    const page = await browser.newPage();
+    await page.setViewportSize({ width: 795, height: 700 });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     // The desktop's actual HTML/CSS/renderer can also be exercised without a native display.
     // Electron's preload/IPC is simulated here; native window visibility is a separate check.
-    const desktop = await browser.newPage({ viewport: { width: 120, height: 112 } });
+    const desktop = await browser.newPage();
+    await desktop.setViewportSize({ width: 120, height: 112 });
     desktop.on('pageerror', error => errors.push(error.message));
     await desktop.addInitScript(svg => {
       window.desktopBot = {
@@ -203,4 +204,4 @@ async function main() {
   }
 }
 
-main().catch(error => { console.error(error); process.exit(1); });
+module.exports = { checkDesktopBotWebview };

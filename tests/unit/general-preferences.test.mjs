@@ -159,7 +159,7 @@ test('automatic document checks keep their Main runtime route', async t => {
   assert.equal((await f.manager.docsAudits.records('/project'))[0].status, 'failed', 'a rejected submission is not left pending forever');
   const { docsAudit: _docsAudit, ...execution } = request.execution;
   await f.manager.handleMessage(f.managed, { ...request, id: 'normal-a', execution });
-  assert.deepEqual(routes, ['runtime', 'runtime'], 'ordinary conductor-mode messages take the same Main runtime route (no harness queue since unit E8)');
+  assert.deepEqual(routes, ['runtime', 'runtime'], 'ordinary owner-mode messages take the same Main runtime route (no harness queue since unit E8)');
 });
 
 test('concurrent preference updates persist together, broadcast, and survive manager recreation', async () => {

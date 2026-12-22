@@ -122,7 +122,7 @@ globalThis.AgentFactoryChat.modelPicker = function (host) {
     return wrapper;
   }
 
-  // Only the bound Conductor row is provider-locked; the direct row selects its provider independently.
+  // Only the bound Owner row is provider-locked; the direct row selects its provider independently.
   function renderModelPicker(wrapper, control, values, current, locked) {
     const models = values.filter(Boolean);
     wrapper.classList.add("agent-model-picker");

@@ -60,7 +60,7 @@
   const chatShell = document.querySelector(".chat-shell");
   // A Main chat opens the screens and settings from its top row; the settings document and owner chats embedded in
   // another screen keep their own frames, and performer chats have no row.
-  const panelBar = document.getElementById("conductor-panel-bar");
+  const panelBar = document.getElementById("panel-bar");
   const embeddedChat = Boolean(document.getElementById("work-chat-bootstrap"));
   panelBar.addEventListener("click", event => {
     const screen = event.target.closest("button[data-control-open]");
@@ -342,8 +342,8 @@
     get chatTaskFlow() { return chatTaskFlow; }
   });
   document.addEventListener("click", event => {
-    const target = event.target.closest?.("[data-maestro-workflow]");
-    if (target) vscode.postMessage({ type: "control.center.open", workflowId: target.dataset.maestroWorkflow, taskId: target.dataset.maestroTask });
+    const target = event.target.closest?.("[data-board-workflow]");
+    if (target) vscode.postMessage({ type: "control.center.open", workflowId: target.dataset.boardWorkflow, taskId: target.dataset.boardTask });
   });
   const chatTaskFlow = globalThis.AgentFactoryChat.taskFlow({
     indexedTimeline: chatTimeline.indexedTimeline, state, t, uiLocale, vscode, persist, get chatHelperDock() { return chatHelperDock; }
@@ -386,7 +386,7 @@
   // What the reader sees stays still while not following (Human 2026-11-14 and 2026-11-15, messages fbd228ab and 7c37101b:
   // "자동 스크롤 껐는데 자동으로 스크롤이 된다", "지휘자 스크롤이 진짜 이상한데"). The anchor is the first message starting in
   // view (in page order), else the one across its top. Messages render at their real height only when scrolled near
-  // (content-visibility, 120px until then), the 200-message page drops older messages, and a conductor answer is placed in
+  // (content-visibility, 120px until then), the 200-message page drops older messages, and an owner answer is placed in
   // the middle of the conversation; each moved what the reader sees, since the timeline opts out of browser anchoring.
   let readerAnchor;
   // Following the latest message (chat/timeline/scroll-follow.js); the timeline renders with it.
@@ -512,7 +512,7 @@
     },
     bound: () => { updateModeControls(); chatNavigation.closeSessionMenu(false); renderRunStatus(); persist(); },
     renamed: () => { chatStatusBar.renderStatusBar(); persist(); } });
-  // "@이름" in the composer mentions another owner (사용자님 2026-12-20, answer "3"; chat/owners/owner-mentions.js).
+  // "@S003" in the composer mentions the owner with that number (사용자님 2026-12-22; chat/owners/owner-mentions.js).
   const chatOwnerMentions = globalThis.AgentFactoryChat.ownerMentions({ t, vscode, prompt, menu: document.getElementById("owner-mention-menu"),
     enabled: () => state.role === "main" && state.readOnly !== true && Boolean(state.agentId),
     isComposing: event => chatShortcuts.shortcutComposing(event),

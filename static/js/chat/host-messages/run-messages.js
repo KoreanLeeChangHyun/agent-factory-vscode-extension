@@ -317,7 +317,7 @@ globalThis.AgentFactoryChat.runMessages = function (host) {
           state.timeline.push({ type: "user", id: message.id,
             text: message.text || message.attachments.map(function (item) { return t("ui.attachments.c53076") + item.name; }).join("\n"),
             secureInput: message.secureInput === true || pending?.secureInput === true,
-            submittedAt: pending?.submittedAt,
+            submittedAt: pending?.submittedAt ?? message.submission?.acceptedAt,
             submission: message.submission || chatTimeline.submissionFromExecution(pending?.execution),
             attachments: pending ? pending.attachments : message.attachments });
           state.pendingDecisionRunId = undefined;

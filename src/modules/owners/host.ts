@@ -1,7 +1,7 @@
 /**
  * Owners talking to each other on the host (사용자님 2026-12-20, messages 435c57af, 480306c6 and e613610a): an owner
- * chat's one-to-one conversations with other owners, and the Human's `@이름` mention that sends one message from this
- * owner's composer to another owner. Who talks to whom, where it is kept and the mentioned owner's queue are the
+ * chat's one-to-one conversations with other owners, and the Human's `@S003` mention that sends one message from this
+ * owner's composer to the owner with that number (사용자님 2026-12-22). Who talks to whom, where it is kept and the mentioned owner's queue are the
  * plugin's (`messages.py dms|dm|mention`); the chat manager hands this part its panels and runtime connection
  * (`OwnerRoomHostPort`).
  */
@@ -32,8 +32,11 @@ export interface OwnerRoomPost {
   readonly from: { readonly agentId?: string; readonly actor?: string };
 }
 
-/** Another owner the composer's `@` lists: its session and the name its chat shows. */
-export interface OwnerListing { readonly agentId: string; readonly name: string }
+/** Another owner the composer's `@` lists: its number and its first question. */
+export interface OwnerListing { readonly number: string; readonly question: string }
+
+/** An owner of the project by its number; `open` while its chat has a tab. */
+export interface NumberedOwner { readonly agentId: string; readonly number: string; readonly open: boolean }
 
 /** What this part posts to the chat (protocol HostMessage members, written here without importing the protocol). */
 export type OwnerHostMessage<E> =
@@ -58,8 +61,12 @@ export interface OwnerTeamClient<E extends OwnerRoomPost> {
 export interface OwnerRoomHostPort<P extends OwnerChatPanel, E extends OwnerRoomPost> {
   /** Whether the chat is an owner chat that may talk to other owners (an open owner chat with a session). */
   owner(panel: P): boolean;
-  /** The chat names this window knows for the sessions of the chat's project, by agent id. */
+  /** What the chat's project calls its owners, by agent id: the number, else the chat's name. */
   chatNames(panel: P): Readonly<Record<string, string>>;
+  /** The owners of the chat's project that have a number, in number order. */
+  owners(panel: P): readonly NumberedOwner[];
+  /** The first question of each of those owners' chats, by agent id. */
+  questions(panel: P): Promise<Readonly<Record<string, string>>>;
   /** The chat's runtime team commands; undefined when the runtime cannot be reached. */
   team(panel: P): Promise<OwnerTeamClient<E> | undefined>;
   post(panel: P, message: OwnerHostMessage<E>): Promise<unknown>;
@@ -80,12 +87,20 @@ export class OwnerRoomHost<P extends OwnerChatPanel, E extends OwnerRoomPost> {
     }
   }
 
-  /** The other owners of the chat's project the composer's `@` lists, by the names their chats show. */
+  /** The other open owners of the chat's project the composer's `@` lists, by their numbers. */
   public async postOwners(panel: P): Promise<void> {
-    const self = panel.state.agentId;
-    const owners = Object.entries(this.host.chatNames(panel)).filter(([agentId, name]) => agentId !== self && name.trim())
-      .map(([agentId, name]) => ({ agentId, name: name.trim() })).sort((a, b) => a.name.localeCompare(b.name));
+    const open = this.host.owners(panel).filter(owner => owner.open && owner.agentId !== panel.state.agentId);
+    const questions = open.length ? await this.host.questions(panel).catch((): Record<string, string> => ({})) : {};
+    const owners = open.map(({ agentId, number }) => ({ number, question: questions[agentId] ?? "" }));
     await this.host.post(panel, { type: "owners.list", owners });
+  }
+
+  /** The owner a mention's number names, or why nothing is sent: no such number, this chat's own, or a closed chat. */
+  private mentioned(panel: P, number: string): NumberedOwner | { readonly error: string } {
+    const owner = this.host.owners(panel).find(item => item.number === number);
+    if (!owner) return { error: localize("ownerMention.unknown", number) };
+    if (owner.agentId === panel.state.agentId) return { error: localize("ownerMention.self", number) };
+    return owner.open ? owner : { error: localize("ownerMention.closed", number) };
   }
 
   /**
@@ -110,29 +125,31 @@ export class OwnerRoomHost<P extends OwnerChatPanel, E extends OwnerRoomPost> {
   }
 
   /**
-   * The Human's `@이름` message from this owner's composer (사용자님 2026-12-20, answer "3"): the plugin records it in both
+   * The Human's `@S003` message from this owner's composer (사용자님 2026-12-20, answer "3"): the plugin records it in both
    * owners' one-to-one conversation and queues it for the mentioned owner (`messages.py mention`), whose open chat takes
    * it at once. The composer's message ID only pairs the answer with the sent text; the plugin's entry gets its own ID.
    */
   private async mention(panel: P, message: Extract<OwnerRequest, { type: "owner.mention" }>): Promise<void> {
     const self = panel.state.agentId, root = panel.state.projectRoot;
     const reply = { type: "owner.mention.result" as const, ...(message.messageId ? { messageId: message.messageId } : {}), to: message.to, text: message.text };
-    const client = self && root && this.host.owner(panel) && message.to !== self ? await this.host.team(panel) : undefined;
+    const owner = this.mentioned(panel, message.to);
+    if ("error" in owner) { await this.host.post(panel, { ...reply, error: owner.error }); return; }
+    const client = self && root && this.host.owner(panel) ? await this.host.team(panel) : undefined;
     if (!client?.teamMention) {
       await this.host.post(panel, { ...reply, error: localize("ownerMention.unavailable") });
       return;
     }
     try {
       const entryId = pluginMessageId();
-      await client.teamMention(self!, message.to, message.text, entryId);
-      log.info("owners.mention.sent", { panelId: panel.state.panelId, agentId: self, to: message.to, entryId });
+      await client.teamMention(self!, owner.agentId, message.text, entryId);
+      log.info("owners.mention.sent", { panelId: panel.state.panelId, agentId: self, to: owner.agentId, number: owner.number, entryId });
     } catch (error) {
-      log.warn("owners.mention.failed", { panelId: panel.state.panelId, to: message.to, error: errorText(error) });
+      log.warn("owners.mention.failed", { panelId: panel.state.panelId, to: owner.agentId, error: errorText(error) });
       await this.host.post(panel, { ...reply, error: errorText(error) });
       return;
     }
     await this.host.post(panel, reply);
-    await this.host.delivered(root!, message.to).catch(error => log.warn("owners.mention.delivery.deferred", { to: message.to, error: errorText(error) }));
+    await this.host.delivered(root!, owner.agentId).catch(error => log.warn("owners.mention.delivery.deferred", { to: owner.agentId, error: errorText(error) }));
   }
 }
 

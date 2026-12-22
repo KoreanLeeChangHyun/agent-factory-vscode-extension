@@ -417,8 +417,8 @@ raise SystemExit(2)
 `);
   const client = new AgentFactoryClient(script, root);
   assert.deepEqual(await client.capabilities(), {
-    submit: { model: true, reasoning: false, fast: false, goal: false, roleDirectExceptions: false, taskAllocation: false, modelRecommendation: false, providerHandoff: false, conductorGuidance: false, roleModelCandidates: false, images: undefined, taskModes: [] },
-    send: { model: false, reasoning: false, fast: false, goal: false, sessionProvider: "claude", roleDirectExceptions: false, taskAllocation: false, modelRecommendation: false, providerHandoff: false, conductorGuidance: false, roleModelCandidates: false, images: undefined, taskModes: [] }
+    submit: { model: true, reasoning: false, fast: false, goal: false, roleDirectExceptions: false, taskAllocation: false, modelRecommendation: false, providerHandoff: false, delegationGuidance: false, roleModelCandidates: false, images: undefined, taskModes: [] },
+    send: { model: false, reasoning: false, fast: false, goal: false, sessionProvider: "claude", roleDirectExceptions: false, taskAllocation: false, modelRecommendation: false, providerHandoff: false, delegationGuidance: false, roleModelCandidates: false, images: undefined, taskModes: [] }
   });
   const compatible = new AgentFactoryClient("/unused/exec.py", root);
   compatible.command = async () => ({
@@ -578,7 +578,7 @@ test("chat panel restoration preserves composer settings and context usage", asy
     fiveHourUsedPercent: 40,
     weeklyUsedPercent: 12.5,
     weeklyResetsAt: 1_790_953_200,
-    // The performer (direct) mode settings start from a copy of the Conductor's (Human request 2026-10-19).
+    // The performer (direct) mode settings start from a copy of the owner's (Human request 2026-10-19).
     agentModels: { direct: { model: "gpt-5.6-terra", reasoningEffort: "high", fast: true } }
   });
 });

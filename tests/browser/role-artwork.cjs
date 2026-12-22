@@ -73,7 +73,7 @@ async function checkRoleArtwork(page) {
         assert.deepEqual(measured.backdrop, ['none', 'rgba(0, 0, 0, 0)', '0px'], 'The icon has no fixed disc or backdrop');
         assert.deepEqual([measured.galaxy, measured.galaxyLoaded], ['welcome-galaxy.svg', true], 'The galaxy mask loads');
         // The spheres and orbital light use the same current theme accent.
-        assert.deepEqual([measured.figure, measured.figureLoaded], ['role-soloist.svg', true], 'The role art loads');
+        assert.deepEqual([measured.figure, measured.figureLoaded], ['role-owner.svg', true], 'The role art loads');
         assert.equal(measured.textureBlend, 'soft-light', 'The neutral texture shades the theme surface');
         assert.ok(measured.figureSurface.includes(measured.accent), 'The sphere surface uses the current primary accent');
         assert.ok(measured.galaxyBackground.includes(measured.accent), 'The orbital light uses the same primary accent');
@@ -101,7 +101,7 @@ async function checkRoleArtwork(page) {
   await initialize();
   await page.waitForFunction(() => [...document.querySelectorAll('#empty-state .role-art')].every(node => node.complete));
   assert.equal(await page.locator('#orchestrate-mode-button').count(), 0, 'The removed mode switch is not rendered');
-  assert.deepEqual(await shown(), { role: 'performer', art: ['role-soloist.svg'], loaded: true, artLabel: ['은은하게 빛나는 궤도 중심의 원 하나'],
+  assert.deepEqual(await shown(), { role: 'performer', art: ['role-owner.svg'], loaded: true, artLabel: ['은은하게 빛나는 궤도 중심의 원 하나'],
     tagline: ['한 에이전트가 이 대화에만 집중합니다.'], flow: ['요청 → 담당자 → 결과'], mode: [], eyebrow: [], prop: 0, shell: '담당자 채팅' });
   assert.deepEqual(await roles(), [], 'Every chat keeps one tab icon, so no chat mode is reported');
   // The galaxy is a separate layer centred on the stage that turns continuously; the role icon and text never turn
@@ -157,7 +157,6 @@ async function checkRoleArtwork(page) {
   await theme('vscode-dark', '#1f1f1f', '#cccccc');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
 
-  assert.equal(await page.locator('.role-signals[data-role-only="conductor"]').isVisible(), false, 'An owner chat has no outgoing command signals');
   const count = (await roles()).length;
   await page.evaluate(() => window.postMessage({ type: 'run.state', running: false }, '*'));
   assert.equal((await roles()).length, count, 'An unchanged role is not told again');
@@ -170,11 +169,11 @@ async function checkRoleArtwork(page) {
   assert.equal(sent.execution.taskMode, 'direct');
   assert.equal(await page.evaluate(() => window.sentMessages.some(m => /rename|title/i.test(m.type))), false, 'The custom chat title is untouched');
 
-  // A performer chat is always a soloist; English names the same roles.
+  // A performer chat is drawn as an owner chat; English names the same roles.
   await page.goto(new URL('/?lang=en', page.url()).href);
   await initialize({ panelId: 'role-artwork-work', role: 'work', agentId: 'work-one', locale: 'en' });
   const performer = await shown();
-  assert.deepEqual([performer.role, performer.art, performer.artLabel, performer.flow], ['performer', ['role-soloist.svg'], ['A single circle framed by softly glowing orbits'], ['Request → Helper → Result']]);
+  assert.deepEqual([performer.role, performer.art, performer.artLabel, performer.flow], ['performer', ['role-owner.svg'], ['A single circle framed by softly glowing orbits'], ['Request → Helper → Result']]);
   assert.deepEqual(await roles(), []);
 
   // The tab icons at the real 16 px tab size, beside a title, on dark and light tab strips.

@@ -19,7 +19,7 @@ async function checkOwnerHelperDocs(page) {
     { request: '담당자 창 화면을 고쳐 주세요', status: 'completed', minutes: 40 },
     { request: '어제 고친 부분 설명해 주세요', status: 'completed', minutes: 20 },
     { request: '보조자 요청서와 보고서를 바로 열 수 있게 해 주세요', status: 'running', minutes: 6 }];
-  const chat = { chatId: 'chat-a04', title: 'A04 작업', sessionRole: 'conductor', sessionNumbers: { 'main-a04': 'A04' },
+  const chat = { chatId: 'chat-a04', title: 'A04 작업', sessionRole: 'owner', sessionNumbers: { 'main-a04': 'A04' },
     routes: queries.map((query, index) => ({ messageId: 'm' + index, producer: 'host', revision: 1, request: query.request, agentId: 'main-a04', status: 'completed', observedAt: at(query.minutes) })),
     outputs: [{ id: 'out', producer: 'host', revision: 1, runs: queries.map((query, index) => ({ agentId: 'main-a04', runId: 'run-q' + index, messageIds: ['m' + index], request: query.request,
       status: query.status, final: query.status !== 'running', text: query.status === 'running' ? '' : '답변', startedAt: at(query.minutes), model: 'claude-opus-5-5', reasoningEffort: 'high' })) }] };
@@ -46,7 +46,7 @@ async function checkOwnerHelperDocs(page) {
   assert.equal(await working.count(), 1, 'Only the working helper is on the right (the earlier decision stays)');
   const docs = await working.locator('.work-helper-doc').evaluateAll(buttons => buttons.map(button => ({ title: button.title,
     disabled: button.getAttribute('aria-disabled'), label: button.getAttribute('aria-label'), popup: button.getAttribute('aria-haspopup'), svg: button.querySelectorAll('svg path').length })));
-  assert.deepEqual(docs, [{ title: 'A04-3 요청·결과', disabled: null, label: 'A04-3 요청·결과', popup: 'dialog', svg: 1 }], JSON.stringify(docs));
+  assert.deepEqual(docs, [{ title: '보조자 3 요청·결과', disabled: null, label: '보조자 3 요청·결과', popup: 'dialog', svg: 1 }], JSON.stringify(docs));
   assert.equal(await working.getAttribute('data-helper-role'), 'work', 'The helper keeps its kind');
   const placement = await working.evaluate(row => { const head = row.querySelector('.work-session-head').getBoundingClientRect(), docs = row.querySelector('.work-helper-docs').getBoundingClientRect(), text = row.querySelector('.work-helper-text').getBoundingClientRect();
     return { end: Math.round(head.right - docs.right), after: docs.left >= text.right - 0.5, height: Math.round(row.getBoundingClientRect().height) }; });
@@ -75,12 +75,12 @@ async function checkOwnerHelperDocs(page) {
   assert.deepEqual(await sentSince(before), [{ type: 'work.helper.report', agentId: 'work-a04-helper-docs', runId: 'run-docs-1' }], 'Only the helper and run go out; no reveal');
   await modal.waitFor({ state: 'visible' });
   const opened = await modalState();
-  assert.deepEqual({ ...opened, meta: opened.meta.slice(0, 2) }, { open: true, role: 'dialog', modal: 'true', labelled: 'A04-3 · 개발 · 보조자 요청서·보고서 아이콘',
+  assert.deepEqual({ ...opened, meta: opened.meta.slice(0, 2) }, { open: true, role: 'dialog', modal: 'true', labelled: '보조자 3 · 개발 · 보조자 요청서·보고서 아이콘',
     meta: ['진행 중', 'opus-5.5'], focusInside: true }, JSON.stringify(opened));
   assert.match(opened.meta[2] || '', /^\d+분$/, 'The time the helper has worked: ' + JSON.stringify(opened.meta));
   // The host's answer renders both parts as Markdown, top to bottom: tables, lists, code and links.
   const request = ['Title: 보조자 요청서·보고서 아이콘', '', '## Goal', '', '보조자 줄 끝의 **아이콘 하나**로 엽니다.', '', '## Scope', '',
-    '| 항목 | 값 |', '|---|---|', '| 아이콘 | 1개 |', '', '- 툴팁 `A04-1 요청·결과`', '- [설계](https://example.com/design)', '', '```js', 'open(helper);', '```'].join('\n');
+    '| 항목 | 값 |', '|---|---|', '| 아이콘 | 1개 |', '', '- 툴팁 `보조자 1 요청·결과`', '- [설계](https://example.com/design)', '', '```js', 'open(helper);', '```'].join('\n');
   await emit({ type: 'work.helper.report.result', agentId: 'other-helper', runId: 'run-other', request: '엉뚱한 요청', result: '엉뚱한 결과' });
   await emit({ type: 'work.helper.report.result', agentId: 'work-a04-helper-docs', runId: 'run-docs-1', request });
   const drawn = await modal.evaluate(dialog => {

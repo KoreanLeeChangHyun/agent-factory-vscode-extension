@@ -43,9 +43,9 @@ export function docsAuditPath(record: DocsAuditRecord): string {
 function auditStatus(record: DocsAuditRecord, language?: string): string {
   const status = record.status ?? "pending";
   if (status === "needs-human-decision") return localizeIn(language, "flow.display.needs-human-decision");
-  if (status === "created") return localizeIn(language, "conductorQueue.status.accepted");
+  if (status === "created") return localizeIn(language, "inputQueue.status.accepted");
   return status === "pending" || status === "unavailable" ? localizeIn(language, `docs.audit.${status}`)
-    : localizeIn(language, `conductorQueue.status.${status}`);
+    : localizeIn(language, `inputQueue.status.${status}`);
 }
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);

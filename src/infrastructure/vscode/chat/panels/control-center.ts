@@ -174,15 +174,15 @@ export class ChatCenters {
       compactedContext: async (projectRoot, agentId) => (await this.client(projectRoot)).compactedContext?.(agentId),
       docsAudits: projectRoot => this.host.docsAudits.records(projectRoot),
       requestStalls: async projectRoot => (await (await this.client(projectRoot)).requestStalls?.()) ?? [],
-      messageRuns: async (projectRoot, conductorId, messageIds) => {
+      messageRuns: async (projectRoot, ownerId, messageIds) => {
         const client = await this.client(projectRoot);
         if (!client.messageAcceptances) throw new Error("Message references are unavailable in this runtime");
-        return client.messageAcceptances(messageIds, conductorId);
+        return client.messageAcceptances(messageIds, ownerId);
       },
-      reportRuns: async (projectRoot, conductorId, parentRunIds) => {
+      reportRuns: async (projectRoot, ownerId, parentRunIds) => {
         const client = await this.client(projectRoot);
         if (!client.reportRuns) throw new Error("Report references are unavailable in this runtime");
-        return client.reportRuns(parentRunIds, conductorId);
+        return client.reportRuns(parentRunIds, ownerId);
       },
       requestView: async (projectRoot, agentId, runId) => {
         const client = await this.client(projectRoot);
@@ -288,7 +288,7 @@ export class ChatCenters {
     // as that owner chat's own request.
     this.current.setOwnerSessionBridge(async (root, request) => {
       const managed = [...this.host.panels.values()].find(item => !item.disposed && item.state.projectRoot === root && item.state.panelId === request.chatId);
-      if (!managed || this.host.isFormerConductorChat(managed.state)) throw new Error(localize("requests.chatClosed"));
+      if (!managed || this.host.isArchivedChat(managed.state)) throw new Error(localize("requests.chatClosed"));
       if (request.type === "work.query.cancel") { await this.host.chatQueue.cancelQuery(managed, request.messageId); return; }
       if (request.type === "work.session.stop") {
         if (managed.controller?.running) await this.host.dispatchMessage(managed, { type: "run.cancel" });
@@ -352,7 +352,7 @@ export class ChatCenters {
     try {
       const managed = await this.workChatOwner(root, panel, request);
       const id = managed.state.panelId;
-      const canWrite = (managed.state.role ?? "main") === "main" && !managed.state.capturedRun && !this.host.isFormerConductorChat(managed.state);
+      const canWrite = (managed.state.role ?? "main") === "main" && !managed.state.capturedRun && !this.host.isArchivedChat(managed.state);
       const writable = canWrite && request.writable === true;
       peers.set(id, { managed, writable });
       const nonce = panel.webview.html.match(/nonce="([^"]+)"/)?.[1];
@@ -461,7 +461,7 @@ export class ChatCenters {
     }
     if (message.target === "records") {
       const records = await connection.client.projectTaskRecords?.(entry.id, task.id) ?? [];
-      const selected = await vscode.window.showQuickPick(records.map(record => ({ label: record.name, path: record.path })), { title: localize("maestro.records") });
+      const selected = await vscode.window.showQuickPick(records.map(record => ({ label: record.name, path: record.path })), { title: localize("helperBoard.records") });
       if (selected) await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(selected.path)), { preview: true });
       return;
     }
@@ -473,7 +473,7 @@ export class ChatCenters {
     if (!owner) return;
     if (message.target === "feedback") {
       const ids = (task.runs ?? []).map(run => `${run.agentId}/${run.runId}`).join(", ");
-      const text = localize("maestro.feedback.reference", new Date().toISOString(), entry.id, task.id, ids || localize("maestro.unrecorded"));
+      const text = localize("helperBoard.feedback.reference", new Date().toISOString(), entry.id, task.id, ids || localize("helperBoard.unrecorded"));
       if (owner.composerReady) await this.host.post(owner.panel, { type: "composer.reference", text });
       else (owner.composerReferences ??= []).push(text);
     } else if (message.target === "run") {
@@ -543,16 +543,16 @@ export class ChatCenters {
     const existing = [...this.host.panels.values()].find(candidate => !candidate.disposed && !this.host.embeddedChats.has(candidate.state.panelId)
       && (candidate.state.projectRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath) === projectRoot && candidate.state.agentId === agentId);
     if (existing) { existing.panel.reveal(undefined, false); return; }
-    // Dashboard decisions also link to conductor chats that are saved but currently closed.
-    const conductor = (await this.host.sidebarAgents()).find(candidate => candidate.state.agentId === agentId
+    // Dashboard decisions also link to owner chats that are saved but currently closed.
+    const owner = (await this.host.sidebarAgents()).find(candidate => candidate.state.agentId === agentId
       && (candidate.state.role ?? "main") === "main"
       && (candidate.state.projectRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath) === projectRoot);
-    if (conductor) { await this.host.openSidebarAgent(conductor.state); return; }
+    if (owner) { await this.host.openSidebarAgent(owner.state); return; }
     const client = await this.client(projectRoot);
     const sessions = client.projectSessions ? await client.projectSessions() : undefined;
-    // An internal conductor session has no window of its own; it opens the chat that owns it.
-    const owner = sessions?.find(session => session.role === "main" && session.agentId === agentId && session.sessionId !== agentId)?.sessionId;
-    if (owner) { await this.openPerformerChat(projectRoot, owner, runId); return; }
+    // An internal owner session has no window of its own; it opens the chat that owns it.
+    const holder = sessions?.find(session => session.role === "main" && session.agentId === agentId && session.sessionId !== agentId)?.sessionId;
+    if (holder) { await this.openPerformerChat(projectRoot, holder, runId); return; }
     const mainSession = sessions
       ? sessions.some(session => session.role === "main" && session.sessionId === agentId)
       : (await client.listSessions()).some(session => session.agentId === agentId);

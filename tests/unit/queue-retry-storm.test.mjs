@@ -3,7 +3,7 @@
  * ("update the plugin and Codex to versions that support the selected task mode") was sent 344 times, 0.16 s apart
  * (diagnostics `batch.failed` ×345). With the plugin queue ledger (units E11, P10) the same refusal left the batch
  * `dispatching`, so every take offered it again. These checks run the session controller on the real plugin ledger
- * (`conductor_queue.py`): a refusal made before `exec.py` ran fails the batch once, and a send that keeps failing
+ * (`chat_queue.py`): a refusal made before `exec.py` ran fails the batch once, and a send that keeps failing
  * without a recorded refusal is offered again only after the ledger's growing retry wait.
  */
 import assert from "node:assert/strict";
@@ -32,7 +32,7 @@ function pluginQueue(t) {
   const init = spawnSync("python3", [join(PLUGIN, "exec.py"), "init", "--project-root", project], { env, encoding: "utf8" });
   assert.equal(init.status, 0, init.stderr);
   return args => new Promise((done, fail) => {
-    const child = spawn("python3", [join(PLUGIN, "conductor_queue.py"), ...args, "--project-root", project], { env });
+    const child = spawn("python3", [join(PLUGIN, "chat_queue.py"), ...args, "--project-root", project], { env });
     let stdout = "", stderr = "";
     child.stdout.on("data", chunk => { stdout += chunk; });
     child.stderr.on("data", chunk => { stderr += chunk; });

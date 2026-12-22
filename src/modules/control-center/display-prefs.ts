@@ -77,7 +77,7 @@ export class DisplayPrefs {
   public saveFlowCollapsed(root: string, ids: readonly string[]): Promise<void> {
     const write = this.orderWrite.then(async () => {
       const storage = this.port.storage();
-      if (!storage) throw new Error("Conductor folding storage is unavailable in this runtime");
+      if (!storage) throw new Error("Owner folding storage is unavailable in this runtime");
       await storage.update(FLOW_COLLAPSED_KEY, { ...record(storage.get<Record<string, unknown>>(FLOW_COLLAPSED_KEY)), [root]: [...ids] });
     });
     this.orderWrite = write.catch(() => undefined);

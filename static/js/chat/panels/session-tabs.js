@@ -6,7 +6,7 @@ globalThis.AgentFactoryChat.sessionTabs = function (host) {
   const { state } = host;
   const changed = () => host.onChange?.();
   // The room is never restored after a reload; the composer's two-bubble button opens it, and its ×, Escape or
-  // backdrop close it. A former conductor chat is only read, so it has no room.
+  // backdrop close it. An archived chat is only read, so it has no room.
   let roomOpen = false;
   function showRoom(value) {
     const next = Boolean(value) && state.role === "main" && state.readOnly !== true && Boolean(state.agentId);

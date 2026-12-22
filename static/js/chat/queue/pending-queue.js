@@ -20,7 +20,7 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
   function requestSnapshots(items = state.pendingRequests || []) {
     return items.map(item => ({ type: "chat.send", id: item.id, text: item.text, ...(item.secureInput ? { secureInput: true } : {}),
       attachments: item.attachments.map(({ previewUri, pending, ...reference }) => reference),
-      execution: item.execution, ...(item.conductorTarget ? { conductorTarget: item.conductorTarget } : {}) }));
+      execution: item.execution }));
   }
 
   function confirmationFailed() {
@@ -54,7 +54,7 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
     // the chat's rows a send does not carry (direct, Resolver) stay as they are.
     const { direct, resolver } = state.agentModels || {};
     state.agentModels = { ...(direct ? { direct } : {}), ...(resolver ? { resolver } : {}), ...(request.execution.agentModels || {}) };
-    // A conductor chat's direct messages run on the owner (main) settings (Human decision 2026-11-10).
+    // An owner chat's direct messages run on the owner (main) settings (Human decision 2026-11-10).
     if (request.execution.taskMode === "direct" && state.role === "main" && state.readOnly !== true) {
       const model = request.execution.model;
       if (model) {

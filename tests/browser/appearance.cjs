@@ -130,9 +130,9 @@ async function checkControlCenterAppearance(page) {
   await page.goto(new URL('/center?lang=ko', page.url()).href);
   assert.equal(await page.locator('html').getAttribute('data-af-theme'), 'agent-factory-blue');
   await page.locator('#control-flow').waitFor();
-  assert.equal(await page.locator('.maestro-views').count(), 0);
+  assert.equal(await page.locator('.board-views').count(), 0);
   const neutral = () => page.evaluate(() => {
-    const selectors = ['.maestro-center', '.maestro-header', '#control-flow .flow-viewport'];
+    const selectors = ['.board-center', '.board-header', '#control-flow .flow-viewport'];
     return selectors.map(selector => {
       const n = document.querySelector(selector), style = getComputedStyle(n);
       return [style.backgroundColor, style.color, n.getBoundingClientRect().height];
@@ -153,7 +153,7 @@ async function checkControlCenterAppearance(page) {
     assert.deepEqual(await neutral(), original, 'Center backgrounds, ordinary text and geometry stay unchanged');
     for (const width of [1000, 420]) {
       await page.setViewportSize({ width, height: 700 });
-      assert.equal(await page.locator('.maestro-header').evaluate(n => n.scrollWidth <= n.clientWidth + 1), true);
+      assert.equal(await page.locator('.board-header').evaluate(n => n.scrollWidth <= n.clientWidth + 1), true);
       if (process.env.AF_APPEARANCE_ARTIFACT_DIR) {
         fs.mkdirSync(process.env.AF_APPEARANCE_ARTIFACT_DIR, { recursive: true });
         await page.screenshot({ path: path.join(process.env.AF_APPEARANCE_ARTIFACT_DIR, `center-${theme}-${width}.png`) });

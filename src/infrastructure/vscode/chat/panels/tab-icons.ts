@@ -9,8 +9,8 @@ import { FRAME_COUNT } from "./running-title";
  * ended while the tab was not the active one, until it is shown. The role icon gets a small dot in a theme chart colour.
  */
 export type TabAttention = "asking" | "unseen";
-const ATTENTION_ICONS = ["soloist"].flatMap(role => ["asking", "unseen"].flatMap(attention =>
-  ["light", "dark"].map(theme => `tab-${role}-${attention}-${theme}.svg`)));
+const ATTENTION_ICONS = ["asking", "unseen"].flatMap(attention =>
+  ["light", "dark"].map(theme => `tab-soloist-${attention}-${theme}.svg`));
 
 // agent-factory.png stays for tabs restored with the icon saved before role icons existed.
 export const TAB_ICON_FILES = ["agent-factory.png", "tab-soloist.svg", "tab-soloist-light.svg", ...ATTENTION_ICONS, ...Array.from({ length: FRAME_COUNT }, (_, frame) => `loading-squares-${frame}.svg`)];

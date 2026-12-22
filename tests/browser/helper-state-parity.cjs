@@ -36,14 +36,14 @@ function projectTasks(statusOf = status => status, parentOf = () => 'run-owner')
     entries: CASES.map(([id, loop, status, judgement]) => ({ id: 'flow-' + id, mainAgentId: OWNER, status: loop, tasks: [{ id: 'task-' + id, title: 'Task ' + id, workStatus: status,
       runs: [{ role: 'work', agentId: 'helper-' + id, runId: 'run-' + id, parentRunId: parentOf(id), workProfile: 'explore', startedAt: at(-30), ...statusOf(id, status, judgement) }] }] })) };
 }
-const ownerChat = { chatId: 'chat-parity', title: 'Parity', sessionRole: 'conductor', sessionNumbers: { [OWNER]: 'A01' },
+const ownerChat = { chatId: 'chat-parity', title: 'Parity', sessionRole: 'owner', sessionNumbers: { [OWNER]: 'A01' },
   routes: [{ messageId: 'm-owner', agentId: OWNER, request: 'Parity request', status: 'completed', producer: 'host', revision: 1 }],
   outputs: [{ id: 'out-owner', producer: 'host', revision: 1, runs: [{ agentId: OWNER, runId: 'run-owner', messageIds: ['m-owner'], request: 'Parity request', status: 'completed', final: true, text: 'Answer' }] }] };
 
-// The same owner as a soloist chat's session (live audit L1: the tree left soloist sessions out), with eight older queries
+// The same owner as an owner chat's session (live audit L1: the tree left owner sessions out), with eight older queries
 // before the one its helpers work for; the failed helper belongs to the oldest, past the seven lines shown (live audit L3).
 const SOLO_RUNS = ['old', ...Array.from({ length: 7 }, (_, index) => 'middle' + index), 'owner'];
-const soloChat = { chatId: 'chat-solo', title: 'Solo', sessionRole: 'soloist', sessionNumbers: { [OWNER]: 'S001' },
+const soloChat = { chatId: 'chat-solo', title: 'Solo', sessionRole: 'owner', sessionNumbers: { [OWNER]: 'S001' },
   routes: SOLO_RUNS.map((id, index) => ({ messageId: 'm-' + id, agentId: OWNER, request: 'Solo request ' + index, status: 'completed', producer: 'host', revision: 1, observedAt: at(-50 + index) })),
   outputs: [{ id: 'out-solo', producer: 'host', revision: 1, runs: SOLO_RUNS.map((id, index) => ({ agentId: OWNER, runId: 'run-' + id, messageIds: ['m-' + id],
     request: 'Solo request ' + index, status: 'completed', final: true, text: 'Answer', startedAt: at(-50 + index) })) }] };
@@ -88,7 +88,7 @@ exports.checkHelperStateParity = async function (page) {
   const siblings = await page.locator('.work-owner [role="treeitem"][aria-level="2"]').evaluateAll(rows => rows.map(row => [row.getAttribute('aria-posinset'), row.getAttribute('aria-setsize')]));
   assert.deepEqual(siblings, siblings.map((_, index) => [String(index + 1), String(siblings.length)]), 'One sibling set in reading order: ' + JSON.stringify(siblings));
   assert.equal(await page.locator('.work-owner [role="treeitem"][aria-level="1"]').getAttribute('aria-setsize'), '1');
-  assert.match(await page.locator('.work-activity-live').textContent(), /A01 · A01-5 · Completed/, 'The finished helper is announced');
+  assert.match(await page.locator('.work-activity-live').textContent(), /A01 · Helper 5 · Completed/, 'The finished helper is announced');
 
   // Live audit L14: the tree is one Tab stop with the focused row's own buttons after it (its fold first), and ↓, Home move
   // from a row or from its button.

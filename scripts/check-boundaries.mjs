@@ -291,9 +291,13 @@ export const MOVES = {
   "static/js/chat/task-flow.js": "static/js/chat/helpers/task-flow.js",
   "static/js/chat/agents.js": "static/js/chat/helpers/agents.js",
   "static/js/helper-report.js": "static/js/viewers/helper-report/helper-report.js",
-  // D12 (unit E8): the conductor screen scripts into static/js/chat/conductor/.
-  "static/js/chat/maestro.js": "static/js/chat/conductor/maestro.js",
-  "static/js/chat/conductor-ui.js": "static/js/chat/conductor/conductor-ui.js",
+  // The helper board belongs to the owner window (사용자님 2026-12-22): its scripts and styles into control/.
+  "static/js/chat/conductor/center-model.js": "static/js/control/helpers/board-model.js",
+  "static/js/chat/conductor/flow-view.js": "static/js/control/helpers/task-view.js",
+  "static/js/chat/conductor/workers-view.js": "static/js/control/helpers/helper-view.js",
+  "static/js/chat/conductor/maestro.js": "static/js/control/helpers/board.js",
+  "static/css/chat/maestro.css": "static/css/control/helper-board.css",
+  "static/css/chat/conductor-ui.css": "static/css/chat/panel-bar.css",
   // D12 (unit E9): the owners' room and mentions into static/js/chat/owners/, the owner window into static/js/control/owners/.
   "static/js/chat/owner-room.js": "static/js/chat/owners/owner-room.js",
   "static/js/chat/session-mentions.js": "static/js/chat/owners/session-mentions.js",

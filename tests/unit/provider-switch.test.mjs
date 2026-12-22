@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
-// Human decision 2026-10-18 (message 73404444): when a provider's usage limit runs out, every role, the conductor
+// Human decision 2026-10-18 (message 73404444): when a provider's usage limit runs out, every role, the owner
 // included, moves to another provider automatically and the Human is told. Decision Q1 (unit P11) moved the rule to the
 // plugin; the extension (unit E5) takes the plugin's used-up providers and per-role fallbacks and only looks them up.
 const { switchedRoles, quotaHandoffModel, pluginFallback, readSwitchState, withSimulated } = await importTypeScript("src/modules/composer-settings/index.ts");
@@ -129,8 +129,8 @@ test("a session left by an earlier host run on the used-up provider is never reu
 });
 
 test("the switch notice follows the chat's whole role set, not the roles one send carries", async () => {
-  // Observed 2026-10-18 (provider-switch scenario): a report delivery carries only the conductor's model, and its sends
-  // announced a conductor-only switch and then "quota is back" while claude was still used up.
+  // Observed 2026-10-18 (provider-switch scenario): a report delivery carries only the owner's model, and its sends
+  // announced an owner-only switch and then "quota is back" while claude was still used up.
   const { ComposerSettings, switchNotice } = await importTypeScript("src/modules/composer-settings/index.ts");
   let exhausted = ["claude"];
   const available = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"];
@@ -148,7 +148,7 @@ test("the switch notice follows the chat's whole role set, not the roles one sen
   const send = () => providerSwitch({ model: "gpt-6.1-sol", reasoningEffort: "high", agentModels: managed.agentModels });
   const delivery = () => providerSwitch({ model: "gpt-6.1-sol", reasoningEffort: "high" });
   assert.equal((await send()).agentModels.workLight.model, "gpt-6.1-sol");
-  assert.equal(await delivery(), undefined, "the conductor itself does not move");
+  assert.equal(await delivery(), undefined, "the owner itself does not move");
   assert.equal(notices.length, 1, "one notice; the delivery repeats or undoes nothing");
   assert.match(notices[0], /claude-sonnet-5-5 → gpt-6\.1-sol/);
   exhausted = ["codex"];
@@ -191,7 +191,7 @@ test("restored history hides the context of a session that took the chat over af
 });
 
 test("a composer save keeps another provider's Conductor model in a provider-bound chat", async () => {
-  // Observed 2026-11-05: a direct-mode chat ran on Claude while its Conductor model was on another provider, so every
+  // Observed 2026-11-05: a direct-mode chat ran on Claude while its owner model was on another provider, so every
   // message's composer save was rejected with "This conversation keeps its current model provider." The message itself
   // runs on the performer model, and another provider's model goes to that provider's session.
   const { transform } = await import("esbuild");
