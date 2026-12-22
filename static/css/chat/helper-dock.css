@@ -22,6 +22,11 @@
   max-height: min(28vh, calc(var(--af-list-row-height) * var(--af-helper-dock-rows) + 8px)); overflow-y: auto;
   padding: var(--af-space-1);
 }
+/* A finished helper already read (group 4: completed or cancelled, not unread) keeps its state mark and time, and its title
+   steps back, so the helpers at work, asking or failed stand out (사용자님 2026-12-22, "싹다 정리"). Opacity, not a colour:
+   some themes (Light Modern) give muted text the foreground's own colour. */
+.helper-dock-list .af-list-row[data-group="4"]:not(:hover, :focus-visible, [aria-selected="true"]) .af-list-row-title { opacity: .68; }
+@media (forced-colors: active) { .helper-dock-list .af-list-row[data-group="4"] .af-list-row-title { opacity: 1; } }
 /* The detail keeps its scrollbar's room (as the conversation does), so a report that grows past the height while it is read
    does not wrap again and move under the reader (helper-ux HC, H2). */
 .helper-dock-detail {

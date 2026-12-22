@@ -79,6 +79,24 @@ test('Claude discovery uses the latest valid Claude Code catalog without a bundl
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('Claude badge files cannot replace the model catalog, even when fetched later', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'af-claude-badges-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const directory = join(root, 'cache', 'model-catalog');
+  await mkdir(directory, { recursive: true });
+  const save = (name, fetchedAt, models) => writeFile(join(directory, name), JSON.stringify({
+    fetchedAt, catalog: { surface: 'cc', config: { models } }
+  }));
+  await save('account-cc.json', 10, [{ id: 'claude-opus-5-5' }]);
+  await save('account-cc.badges.json', 20, []);
+  assert.deepEqual(await readClaudeModels(root), ['claude-opus-5-5']);
+
+  // An actual empty catalog still takes precedence over an older account's models.
+  await save('other-cc.json', 30, []);
+  await save('other-cc.badges.json', 40, [{ id: 'claude-badge-only' }]);
+  assert.deepEqual(await readClaudeModels(root), []);
+});
+
 test('Antigravity models collapse Gemini effort variants and qualify other families', async () => {
   // Observed `agy models` identifiers (agy 1.2.12, Google AI Pro).
   assert.deepEqual(antigravityModels(['gemini-3.8-flash-high', 'gemini-3.8-flash-medium', 'gemini-3.8-flash-low',

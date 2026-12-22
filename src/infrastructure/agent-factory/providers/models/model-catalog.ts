@@ -103,7 +103,8 @@ async function latestClaudeCatalog(claudeConfigDir: string): Promise<ClaudeCatal
   let names: readonly string[];
   try {
     names = (await readdir(directory, { withFileTypes: true }))
-      .filter(entry => entry.isFile() && entry.name.endsWith(".json"))
+      // Badge metadata shares the catalog shape and can be newer than the model list.
+      .filter(entry => entry.isFile() && entry.name.endsWith(".json") && !entry.name.endsWith(".badges.json"))
       .map(entry => entry.name);
   } catch {
     return undefined;
