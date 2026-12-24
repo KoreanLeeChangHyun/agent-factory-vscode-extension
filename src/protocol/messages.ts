@@ -347,6 +347,8 @@ export type HostMessage =
       readonly docsAuditInterval?: DocsAuditTypes.DocsAuditInterval;
       readonly docsAuditSchedule?: DocsAuditTypes.DocsAuditSchedule;
       readonly running: boolean;
+      /** When the current run was accepted (epoch milliseconds), when the host knows it. */
+      readonly runStartedAt?: number;
       readonly botsEnabled?: boolean;
       readonly botsAvailable?: boolean;
       readonly companionAvailable?: boolean;
@@ -487,6 +489,8 @@ export type HostMessage =
   | {
       readonly type: "run.state";
       readonly running: boolean;
+      /** When the current run was accepted (epoch milliseconds), when the host knows it. */
+      readonly startedAt?: number;
     }
   | { readonly type: "run.observed"; readonly status: string }
   | { readonly type: "queue.updated"; readonly count: number }

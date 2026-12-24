@@ -291,10 +291,11 @@
   let selectionRenderPending = false;
   let transcriptPointerId;
   let autoScrollFrame;
+  const composerMenuPosition = globalThis.AgentFactoryChat.composerMenuPosition({ prompt });
   const chatNavigation = globalThis.AgentFactoryChat.navigation({
     displayUserText: chatTimeline.displayUserText, secureMessage: chatTimeline.secureMessage,
     closeSettingMenu, sessionMenu, state, vscode, prompt, questionMenu, questionButton,
-    promptSurface, questionTabs, historyEmpty, matchesShortcut: chatShortcuts.matchesShortcut, shortcuts: chatShortcuts.shortcuts, indexedTimeline: chatTimeline.indexedTimeline, uiLocale,
+    composerMenuPosition, questionTabs, historyEmpty, matchesShortcut: chatShortcuts.matchesShortcut, shortcuts: chatShortcuts.shortcuts, indexedTimeline: chatTimeline.indexedTimeline, uiLocale,
     eventVersion: chatTimeline.eventVersion, t, questionList, createModeIcon, updateAutoScrollControl: (...args) => chatScrollFollow.updateAutoScrollControl(...args),
     sessionList, get chatHelperDock() { return chatHelperDock; },
     get chatHistory() { return chatHistory; },
@@ -580,7 +581,7 @@
   const chatAgentSettings = globalThis.AgentFactoryChat.agentSettings({
     state, t, settingsHome, fastModeButton, currentCapabilities, settingOptions, reasoningDisplayLabel, createId,
     uiLocale, normalizeAgentFastModes, persist, saveComposerSettings, updateModeControls, vscode,
-    modelMenu, modelButton, createModeIcon, executionModeName,
+    modelMenu, modelButton, composerMenuPosition, createModeIcon, executionModeName,
     executionModeExplanation, renderStatusBar: chatStatusBar.renderStatusBar,
     get openSettingId() { return openSettingId; },
     get chatProviders() { return chatProviders; },

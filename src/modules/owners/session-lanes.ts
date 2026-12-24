@@ -104,7 +104,7 @@ export interface RoutedOutput {
 
 /** The runtime capabilities the sessions read: the chat's sessions, their records and their active runs. */
 export interface RoutingRuntime extends DecisionRuntime {
-  activeRun(agentId: string): Promise<{ readonly agentId: string; readonly runId: string } | undefined>;
+  activeRun(agentId: string): Promise<{ readonly agentId: string; readonly runId: string; readonly acceptedAt?: string } | undefined>;
   listSessions?(): Promise<readonly { readonly agentId: string }[]>;
   history?(agentId: string): Promise<ConversationHistory>;
   requestView?(agentId: string, runId: string): Promise<RequestView>;

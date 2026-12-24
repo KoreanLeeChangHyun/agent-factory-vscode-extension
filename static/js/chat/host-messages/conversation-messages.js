@@ -133,6 +133,10 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
             const knownRuns = new Set(state.timeline.filter(item => !item.id?.startsWith("history-"))
               .map(item => item.runId).filter(Boolean));
             const knownIds = new Set(state.timeline.map(item => item.id));
+            // A message this chat sent carries the run that took it: that run's restored request is the same message.
+            const sentIds = new Map(state.timeline.filter(item => item.type === "user" && !item.id?.startsWith("history-") && item.submission?.runId)
+              .map(item => [item.submission.runId, item.id]));
+            const sent = item => item.type === "user" ? sentIds.get(item.runId) : undefined;
             // A cached history user does not prove its answer was cached too.
             // Insert missing history beside its recorded neighbors, preserving
             // the ordering of live entries and already restored messages.
@@ -157,6 +161,7 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
               for (let index = 0; index < restored.length; index++) {
                 const item = restored[index];
                 if (knownIds.has(item.id)) { preceding = nodes.get(item.id); continue; }
+                if (sent(item)) { preceding = nodes.get(sent(item)); continue; }
                 if (knownRuns.has(item.runId)) continue;
                 const before = following[index];
                 const previous = before ? before.previous : preceding || head;
@@ -172,7 +177,7 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
               // Preserve the legacy ordering contract for duplicate record IDs.
               for (let index = 0; index < restored.length; index += 1) {
                 const item = restored[index];
-                if (knownIds.has(item.id) || knownRuns.has(item.runId)) continue;
+                if (knownIds.has(item.id) || sent(item) || knownRuns.has(item.runId)) continue;
                 const following = restored.slice(index + 1).find(next => knownIds.has(next.id));
                 const preceding = restored.slice(0, index).reverse().find(previous => knownIds.has(previous.id));
                 const position = following ? state.timeline.findIndex(entry => entry.id === following.id)

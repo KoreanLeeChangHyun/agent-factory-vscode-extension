@@ -29,6 +29,8 @@ type Waiting<TItem> = TItem & { ledger?: { readonly id: string; readonly recorde
 export abstract class LedgerQueue<TItem extends QueuedMessage> {
   protected busy = false;
   protected currentRunId: string | undefined;
+  /** When a run this chat sent or reconnected to was accepted: the elapsed time counts from it, not from the reopening. */
+  protected accepted: { readonly runId: string; readonly at: string } | undefined;
   protected currentRunAgentId: string | undefined;
   protected cancelRequested = false;
   protected queueRecoveryTimer?: ReturnType<typeof setTimeout>;
@@ -442,6 +444,7 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
             // Waiting behind a run: recorded now, so the ledger (and a reopened window) lists them meanwhile.
             for (const item of next) void this.recorded(item);
             this.currentRunId = active.runId;
+            if (active.acceptedAt) { this.accepted = { runId: active.runId, at: active.acceptedAt }; this.emitRunning(true); }
             this.currentRunAgentId = active.agentId;
             this.events.onProgress(localize("ui.queued.messages.will.run.together.after.the.current.run.finishes"));
             await this.flushCancellation();

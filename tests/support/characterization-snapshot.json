@@ -544,6 +544,7 @@
    "{{chatModuleBaseUri}}/chat/timeline/entries.js",
    "{{chatModuleBaseUri}}/chat/timeline/block-comments.js",
    "{{chatModuleBaseUri}}/chat/timeline/timeline.js",
+   "{{chatModuleBaseUri}}/chat/controls/composer-menu-position.js",
    "{{chatModuleBaseUri}}/chat/navigation.js",
    "{{chatModuleBaseUri}}/chat/queue/composer.js",
    "{{chatModuleBaseUri}}/chat/queue/pending-queue.js",

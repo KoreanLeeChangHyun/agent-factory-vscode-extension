@@ -138,7 +138,7 @@ export interface AgentRunFields extends ScreenHeader {
   readonly agentId: string;
   readonly runs?: readonly AgentRunSummary[];
   readonly latestRun?: AgentRunSummary | null;
-  readonly activeRun?: { readonly runId: string } | null;
+  readonly activeRun?: { readonly runId: string; readonly acceptedAt?: string } | null;
 }
 
 /** One input of the agent snapshot's `queue` (plugin queue ledger, units P10 and E11): waiting, being sent or failed. */

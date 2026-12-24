@@ -637,13 +637,13 @@ export class ScreenClient {
    * The agent's newest active run (plugin `activeRun`, unit P9), read when a chat reconnects: from the current agent
    * snapshot, brought up to date first by `screen.py refresh` when a state change is not published yet.
    */
-  public async activeRun(agentId: string): Promise<string | undefined> {
+  public async activeRun(agentId: string): Promise<{ readonly runId: string; readonly acceptedAt?: string } | undefined> {
     let shown: AgentSnapshot | undefined;
     try { shown = await this.refreshedAgent(agentId, document => "activeRun" in document); }
     catch (error) { if ((error as { code?: unknown }).code === "agent_not_found") { return undefined; } throw error; } // No run yet.
     if (!shown || !("activeRun" in shown)) throw new Error("The agent's active run is not available. Try again.");
     const active = record(shown.activeRun);
-    return typeof active?.runId === "string" ? active.runId : undefined;
+    return typeof active?.runId === "string" ? { runId: active.runId, ...(typeof active.acceptedAt === "string" ? { acceptedAt: active.acceptedAt } : {}) } : undefined;
   }
 
   /**

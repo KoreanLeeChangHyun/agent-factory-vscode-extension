@@ -124,7 +124,9 @@ globalThis.AgentFactoryChat.setupMessages = function (host) {
             if (message.pendingMessageIds.includes(item.id)) { item.rejected = false; item.hostAcknowledged = true; }
           }
         }
-        if (state.running && !state.runStartedAt) {
+        if (state.running && Number.isFinite(message.runStartedAt)) {
+          state.runStartedAt = message.runStartedAt;
+        } else if (state.running && !state.runStartedAt) {
           state.runStartedAt = Date.now();
         } else if (!state.running) {
           state.runStartedAt = undefined;

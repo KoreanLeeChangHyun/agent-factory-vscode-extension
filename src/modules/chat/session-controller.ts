@@ -167,6 +167,12 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
 
   public get runId(): string | undefined { return this.currentRunId; }
 
+  /** When the current run was accepted (epoch milliseconds), when known. */
+  public get runStartedAt(): number | undefined {
+    const at = this.accepted && this.accepted.runId === this.currentRunId ? Date.parse(this.accepted.at) : NaN;
+    return Number.isFinite(at) ? at : undefined;
+  }
+
   public async handoffExperiment(action: "status" | "configure" | "ready" | "event", payload?: Record<string, unknown>): Promise<HandoffStatus> {
     if (!this.options.handoffExperiment || !this.agentId || !this.runtime.handoff) throw new Error("Experimental handoff is not enabled");
     return await this.runtime.handoff(this.agentId, action, payload);
@@ -296,13 +302,14 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
     this.busy = true;
     this.emitRunning(true);
     try {
-      const active = this.currentRunId && this.currentRunAgentId
+      const active: { readonly runId: string; readonly agentId: string; readonly acceptedAt?: string } | undefined = this.currentRunId && this.currentRunAgentId
         ? { runId: this.currentRunId, agentId: this.currentRunAgentId }
         : await this.runtime.activeRun?.(this.agentId);
       if (this.disposed) return false;
       if (active) {
         this.currentRunId = active.runId;
         this.currentRunAgentId = active.agentId;
+        if (active.acceptedAt) { this.accepted = { runId: active.runId, at: active.acceptedAt }; this.emitRunning(true); }
         this.events.onProgress(localize("ui.reconnected.to.the.active.run"));
         await this.flushCancellation();
         void this.followExistingRun(active.agentId, active.runId);
@@ -497,6 +504,7 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
     }
     this.currentRunId = accepted.runId;
     this.currentRunAgentId = accepted.agentId;
+    this.accepted = { runId: accepted.runId, at: new Date().toISOString() };
     onStarted(accepted.preparationGuidance, execution);
     await this.flushCancellation();
     await this.pollUntilTerminal(this.currentRunAgentId, this.currentRunId);

@@ -15,7 +15,7 @@ import type { ProjectTaskEntry, TeamActivity } from "../../../../protocol/messag
 import type { ScreenClient } from "../../screen/screen-client";
 import { isMissingFile } from "../managed-files";
 import type { ProcessOutput } from "../records/process";
-import type { ChildAgentReference, ChildAgentSession, ContextUsageSnapshot, ConversationHistory, MainAgentSession, PlanProgress, RunResult, RunStatus, RuntimeImageInput } from "../records/types";
+import type { ChildAgentReference, ChildAgentSession, ContextUsageSnapshot, ConversationHistory, MainAgentSession, PlanProgress, RunAcceptance, RunResult, RunStatus, RuntimeImageInput } from "../records/types";
 import { ObservedRunCache } from "../runs/observed-run-cache";
 import type { RunRecords } from "./run-records";
 
@@ -378,4 +378,5 @@ export interface ClientCore {
   cancel(agentId: string, runId: string): Promise<void>;
   result(agentId: string, runId: string): Promise<RunResult>;
   history(agentId: string, options?: { before?: string; limit: number; conversationId?: string | null }, depth?: number): Promise<ConversationHistory>;
+  activeRun(agentId: string): Promise<RunAcceptance | undefined>;
 }

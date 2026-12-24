@@ -10,9 +10,6 @@
   background: var(--af-menu-background);
   box-shadow: var(--af-menu-shadow); }
 .permission-mode-menu[hidden] { display: none; }
-/* The composer is an isolated layer under the run-status line (z-index 3); lift it while the menu is open so the line
-   does not paint over the menu. */
-.composer:has(.permission-mode-menu:not([hidden])) { z-index: 4; }
 .permission-mode-option { display: flex; align-items: center; gap: var(--af-space-1); }
 .permission-mode-option > button { flex: 1; }
 .permission-mode-option > button[aria-checked="true"] { font-weight: 600; }

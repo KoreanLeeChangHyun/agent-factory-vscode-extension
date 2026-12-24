@@ -13,6 +13,8 @@ import type { ConversationHistory } from "../../common/types/agent-runtime";
 /** The runtime client's history reads the timeline host uses. */
 export interface HistoryClient {
   history?(agentId: string, options?: { before?: string; limit: number; conversationId?: string | null }): Promise<ConversationHistory>;
+  /** The message the agent's running answer replies to, with that run's conversation; no message when none runs. */
+  runningRequest?(agentId: string): Promise<ConversationHistory>;
   chatSessionIds?(agentId: string): Promise<readonly string[]>;
 }
 

@@ -230,7 +230,9 @@ globalThis.AgentFactoryChat.runMessages = function (host) {
         if (!state.running) state.cancellationRequested = false;
         state.runProgress = state.running ? (state.runProgress || t("ui.starting.main.agent")) : "";
         state.runProgressLocalization = globalThis.AgentFactoryI18n.describe(state.runProgress) || state.runProgressLocalization;
-        if (state.running && !state.runStartedAt) {
+        if (state.running && Number.isFinite(message.startedAt)) {
+          state.runStartedAt = message.startedAt;
+        } else if (state.running && !state.runStartedAt) {
           state.runStartedAt = Date.now();
         } else if (!state.running) {
           state.runStartedAt = undefined;

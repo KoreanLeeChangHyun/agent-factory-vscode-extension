@@ -104,7 +104,8 @@ export class PanelSessions {
           if (running || !managed.state.agentId || (managed.state.role ?? "main") !== "main") {
             this.host.refreshTabLoading(managed);
           }
-          void this.host.post(managed.panel, { type: "run.state", running });
+          const startedAt = running ? managed.controller?.runStartedAt : undefined;
+          void this.host.post(managed.panel, { type: "run.state", running, ...(startedAt ? { startedAt } : {}) });
           this.host.scheduleAgentList(managed, !running);
           if (!running) void this.host.workUnits.refresh(managed);
         },

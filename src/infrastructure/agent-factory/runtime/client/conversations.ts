@@ -13,7 +13,7 @@ import { diagnostics, describeError } from "../../../../common/diagnostics";
 import { localize } from "../../../../common/localization";
 import type { ConversationWorktree, GoalAction, NativeGoal, SavedConversation, WorktreeOptions, WorktreeRepository } from "../../../../common/types/agent-runtime";
 import type { HistoryFork, ScreenSession } from "../../../../common/types/screen-snapshot";
-import { conversationQuestions, endsCurrentConversation, historyPage, savedConversations } from "../../../../modules/timeline";
+import { conversationQuestions, endsCurrentConversation, historyMessages, historyPage, savedConversations } from "../../../../modules/timeline";
 import type { HomeRun } from "../../../../protocol/features/control-center";
 import { isMissingFile } from "../managed-files";
 import { readProjectSessions } from "../project-sessions";
@@ -205,6 +205,20 @@ export async function history(client: ClientCore, agentId: string, options?: { b
   // A forked conversation starts with its source conversation up to the fork point, once its own runs are all shown.
   if (snapshot.fork && endsCurrentConversation(snapshot)) return { ...page, messages: [...await forkedHistory(client, snapshot.fork, depth), ...page.messages] };
   return page;
+}
+
+/**
+ * The message an agent's running answer replies to. The history snapshot holds finished runs only and a run's events do
+ * not repeat its request, so a chat reopened during an answer takes the request from here. Nothing when no run is active.
+ */
+export async function runningRequest(client: ClientCore, agentId: string): Promise<ConversationHistory> {
+  const active = await client.activeRun(agentId);
+  if (!active) return { messages: [] };
+  const found = (await client.runRecords.documents({ runs: [[agentId, active.runId]], request: true })).runs[0];
+  if (!found?.run || found.request?.availability !== "recorded") return { messages: [] };
+  const { taskMode, conversationId } = found.run;
+  return { ...(typeof conversationId === "string" ? { conversationId } : {}),
+    messages: historyMessages([{ runId: active.runId, ...(typeof taskMode === "string" ? { taskMode } : {}), request: found.request.text ?? "", result: null }]) };
 }
 
 export async function sessionConversationId(client: ClientCore, agentId: string): Promise<string | undefined> {

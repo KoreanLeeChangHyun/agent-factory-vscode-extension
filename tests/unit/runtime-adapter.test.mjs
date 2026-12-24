@@ -1733,9 +1733,32 @@ test("active run discovery includes queued runs, skips terminal runs and validat
     await write(join(binding.agentsRoot, "main-test", "runs", runId, "state.json"), { runId, agentId, status });
   }
   assert.deepEqual(await client.activeRun("main-test"), { agentId: "main-test", runId: "run-1" });
+  assert.deepEqual(await client.runningRequest("main-test"), { messages: [] }, "a run without a readable request restores no message");
+  // A chat reopened during an answer gets the message the answer replies to and when the run was accepted.
+  await writeFile(join(binding.agentsRoot, "main-test/runs/run-1/request.md"), "실행 중인 질문");
+  await write(join(binding.agentsRoot, "main-test/runs/run-1/state.json"), { runId: "run-1", agentId: "main-test", status: "running", taskMode: "direct",
+    conversationId: "conv-one", acceptedAt: "2026-12-24T17:07:07.293113Z" });
+  assert.deepEqual(await client.activeRun("main-test"), { agentId: "main-test", runId: "run-1", acceptedAt: "2026-12-24T17:07:07.293113Z" });
+  const running = await client.runningRequest("main-test");
+  assert.deepEqual([running.conversationId, running.messages.map(message => [message.type, message.id, message.runId, message.text])],
+    ["conv-one", [["user", "history-user-run-1", "run-1", "실행 중인 질문"]]]);
   await write(join(binding.agentsRoot, "main-test/runs/run-1/state.json"), { agentId: "main-test", runId: "run-1", status: "cancelled" });
   assert.equal(await client.activeRun("main-test"), undefined);
+  assert.deepEqual(await client.runningRequest("main-test"), { messages: [] });
   await assert.rejects(client.activeRun("../main-test"), /Invalid/);
+});
+
+test("a chat that reconnects to a running answer tells when that run was accepted", async () => {
+  const { ChatSessionController } = await importTypeScript("src/modules/chat/session-controller.ts");
+  const acceptedAt = "2026-12-24T17:07:07.000Z", seen = [];
+  const controller = new ChatSessionController({
+    async activeRun() { return { agentId: "main-existing", runId: "run-active", acceptedAt }; },
+    async updates() { return await new Promise(() => {}); }, async status() { return { status: "running" }; }
+  }, { onBound() {}, onRunningChanged(running) { seen.push([running, controller.runStartedAt]); }, onAssistantText() {}, onProgress() {}, onUsage() {}, onActivity() {}, onError() {} }, "main-existing");
+  assert.equal(controller.runStartedAt, undefined);
+  await controller.reconnect();
+  assert.deepEqual(seen.at(-1), [true, Date.parse(acceptedAt)]);
+  controller.dispose();
 });
 test("pending decision discovery uses the latest accepted run", async t => {
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");

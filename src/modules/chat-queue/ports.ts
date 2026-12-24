@@ -30,7 +30,7 @@ export interface QueueLane<TItem extends QueuedMessage> {
 
 /** The runtime capabilities the queue uses: the session's run that is still active, and the plugin's queue ledger. */
 export interface QueueRuntime {
-  activeRun?(agentId: string): Promise<{ readonly agentId: string; readonly runId: string } | undefined>;
+  activeRun?(agentId: string): Promise<{ readonly agentId: string; readonly runId: string; readonly acceptedAt?: string } | undefined>;
   /** The plugin queue ledger (unit P10), or the command that reaches it; a runtime without either sends each input alone. */
   readonly queueLedger?: QueueLedger;
   queueCommand?(args: readonly string[]): Promise<{ readonly exitCode: number | null; readonly stdout: string; readonly stderr: string }>;

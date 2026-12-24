@@ -109,6 +109,8 @@ export interface AgentRuntimeClient {
   rewindCheckpoint?(agentId: string, runId: string, scope: conversations.RewindScope, apply: boolean): Promise<conversations.CheckpointRewind>;
   undoRewind?(agentId: string, rewindId: string, apply: boolean): Promise<conversations.RewindUndo>;
   history?(agentId: string, options?: { before?: string; limit: number; conversationId?: string | null }): Promise<ConversationHistory>;
+  /** The message the agent's running answer replies to, with that run's conversation; no message when none runs. */
+  runningRequest?(agentId: string): Promise<ConversationHistory>;
   capabilities(agentId?: string, model?: string): Promise<{ readonly submit: ExecutionCapabilities; readonly send: ExecutionCapabilities; readonly executionMode?: "read-only" | "workspace-write" | "danger-full-access" | "bypass";
     /** Whether the provider compacts a conversation in place (`compact-conversation`); absent on older runtimes. */
     readonly compact?: boolean;
@@ -266,6 +268,7 @@ export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
   public rewindCheckpoint(agentId: string, runId: string, scope: conversations.RewindScope, apply: boolean) { return conversations.rewindCheckpoint(this, agentId, runId, scope, apply); }
   public undoRewind(agentId: string, rewindId: string, apply: boolean) { return conversations.undoRewind(this, agentId, rewindId, apply); }
   public history(agentId: string, options?: { before?: string; limit: number; conversationId?: string | null }, depth = 0): Promise<ConversationHistory> { return conversations.history(this, agentId, options, depth); }
+  public runningRequest(agentId: string): Promise<ConversationHistory> { return conversations.runningRequest(this, agentId); }
   public sessionConversationId(agentId: string): Promise<string | undefined> { return conversations.sessionConversationId(this, agentId); }
   public chatSessionIds(primaryAgentId: string): Promise<readonly string[]> { return conversations.chatSessionIds(this, primaryAgentId); }
   public projectSessions(): Promise<readonly HomeRun[]> { return conversations.projectSessions(this); }
@@ -327,8 +330,8 @@ export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
 
   public async activeRun(agentId: string): Promise<RunAcceptance | undefined> {
     if (!MANAGED_ID.test(agentId)) throw new Error(localize("ui.invalid.agent.factory.managed.path"));
-    const runId = await this.screen.activeRun(agentId);
-    return runId && MANAGED_ID.test(runId) ? { agentId, runId } : undefined;
+    const active = await this.screen.activeRun(agentId);
+    return active && MANAGED_ID.test(active.runId) ? { agentId, ...active } : undefined;
   }
 
   /**

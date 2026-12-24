@@ -737,9 +737,9 @@
 .pending-queue-toggle[data-flow="waiting"] .queue-flow i:nth-child(3) { animation-delay: calc(-1.1s * var(--af-motion-scale, 1)); }
 
 /* The composer's "/" commands and "@" files (design-main-chat 27): rows reuse the prompt shortcut list styles.
-   The composer is an isolated layer under the run-status line (z-index 3): every menu it opens above itself, the "/" and
-   "@" lists included, lifts it while open so the line never draws over the list (as the permission mode menu does). */
-.composer:has(.prompt-shortcut-menu:not([hidden])) { z-index: 4; }
+   The composer is an isolated layer under the run-status line (z-index 3): every menu it opens above itself lifts it while
+   open, so the line never draws over a menu. A new composer menu belongs in this one list. */
+.composer:has(:is(.prompt-shortcut-menu, .setting-menu, .utility-list-menu, .composer-more-menu):not([hidden])) { z-index: 4; }
 /* A command the provider cannot run stays listed, muted, with its reason in the row's ? tip. */
 .prompt-command-option[aria-disabled="true"] { cursor: default; }
 .prompt-command-option[aria-disabled="true"] .prompt-shortcut-choose { opacity: 0.55; }

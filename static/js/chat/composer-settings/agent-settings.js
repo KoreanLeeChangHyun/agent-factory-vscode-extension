@@ -541,27 +541,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   // The rows have no group headings (message c84f435c), so a helper row keeps its full name, "보조자 · 탐색".
   const rowName = role => t("ui.role." + role);
 
-  const statusLines = ["agent-progress", "input-feedback"].map(id => document.getElementById(id)).filter(Boolean);
-  function positionModelMenu() {
-    if (modelMenu.hidden) return;
-    const frame = document.querySelector(".composer").getBoundingClientRect();
-    // The menu opens above the run status line ("실행 실패", "입력 대기 중"…) and the input notice when they show,
-    // so the state stays readable while models are chosen (live audit #16).
-    const top = Math.min(host.modelButton.closest(".composer-actions").getBoundingClientRect().top,
-      ...statusLines.filter(line => !line.hidden && line.getClientRects().length).map(line => line.getBoundingClientRect().top));
-    const margin = 12, gap = 8;
-    modelMenu.style.width = frame.width + "px";
-    modelMenu.style.maxWidth = frame.width + "px";
-    modelMenu.style.left = frame.left + "px";
-    modelMenu.style.bottom = (window.innerHeight - top + gap) + "px";
-    modelMenu.style.maxHeight = Math.max(0, top - gap - margin) + "px";
-  }
-  window.addEventListener("resize", positionModelMenu);
-  const modelPositionObserver = new ResizeObserver(positionModelMenu);
-  modelPositionObserver.observe(host.modelButton);
-  modelPositionObserver.observe(document.querySelector(".composer-region"));
-  modelPositionObserver.observe(document.getElementById("status-bar"));
-  for (const line of statusLines) modelPositionObserver.observe(line);
+  const positionModelMenu = host.composerMenuPosition(modelMenu, host.modelButton);
 
 
   function renderModelSettings(menu, _preserveScope = false, globalEditor = false) {

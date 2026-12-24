@@ -50,6 +50,8 @@ export interface RunAcceptance {
   readonly preparationGuidance?: string;
   readonly agentId: string;
   readonly runId: string;
+  /** When the run was accepted; known for an active run a chat reconnects to. */
+  readonly acceptedAt?: string;
 }
 
 export interface RuntimeImageInput {

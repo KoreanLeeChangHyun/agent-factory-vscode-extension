@@ -134,6 +134,7 @@ export class ChatViews {
       docsAuditInterval: docsAudit.interval,
       docsAuditSchedule: docsAudit,
       running: managed.controller?.running ?? Boolean(managed.state.agentId && connection.available),
+      ...(managed.controller?.runStartedAt ? { runStartedAt: managed.controller.runStartedAt } : {}),
       statusItems: this.host.statusItems(),
       performerStatusItems: this.host.performerStatusItems(),
       botsEnabled: this.host.bots.botsEnabled(),

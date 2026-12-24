@@ -181,6 +181,12 @@ test("empty restored tab displays history once without replacing live or cached 
   deliver(state, message);
   assert.equal(state.timeline.length, 3);
 });
+test("the restored request of a running answer does not repeat the message this chat sent for it", () => {
+  const sent = { type: "user", id: "sent-1", text: "question", submission: { runId: "run-1" } };
+  const state = { agentId: "main-one", conversationId: "conversation-one", timeline: [sent] };
+  deliver(state, { type: "conversation.history", agentId: "main-one", history: { conversationId: "conversation-one", messages } });
+  assert.deepEqual(Array.from(state.timeline, item => item.id), ["sent-1", "a1"], "the answer missing from the view still follows its own message");
+});
 test("late history cannot repopulate a cleared conversation or a different selected Agent", () => {
   const state = { agentId: "main-two", conversationId: "conversation-two", timeline: [] };
   deliver(state, { type: "conversation.history", agentId: "main-one", history: { conversationId: "conversation-two", messages } });

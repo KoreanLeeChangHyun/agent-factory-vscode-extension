@@ -321,7 +321,8 @@ globalThis.AgentFactoryChat.permissions = function (host) {
       render();
       return true;
     }
-    if (message.type === "capabilities.updated") queueMicrotask(render);
+    // Every message that brings capabilities redraws the control: a reopened chat gets its mode before host.initialize.
+    if (["host.initialize", "runtime.updated", "capabilities.updated"].includes(message.type)) queueMicrotask(render);
     // A run that ended (or was cancelled) while asking leaves its own open cards closed; a helper's follow its run.
     if (message.type === "run.state" && message.running === false) queueMicrotask(closeOwnRequests);
     if (message.type === "run.todos") { todos(message); return true; }

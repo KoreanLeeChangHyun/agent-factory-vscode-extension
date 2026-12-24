@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
 // Refactoring unit E4: conversation history comes from the plugin's `history` screen snapshot, never from run files.
-const { historyPage, savedConversations } = await importTypeScript("src/modules/timeline/index.ts");
+const { historyPage, savedConversations, TimelineHost } = await importTypeScript("src/modules/timeline/index.ts");
 const { ScreenClient, pageKey } = await importTypeScript("src/infrastructure/agent-factory/screen/screen-client.ts");
 const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
 
@@ -214,4 +214,22 @@ test("a current agent snapshot and the page under its history basis are read wit
   const calls = fixture.calls.length;
   await client.history("main-one", request);
   assert.equal(fixture.calls.length, calls, "current again: read directly");
+});
+
+test("the newest page holds the message a running answer replies to, once and only for the shown conversation", async () => {
+  const user = runId => ({ type: "user", id: `history-user-${runId}`, runId, text: runId });
+  let running = { conversationId: "conv-one", messages: [user("run-2")] }, page = { conversationId: "conv-one", messages: [user("run-1")] };
+  const asked = [];
+  const client = { history: async () => page, runningRequest: async id => { asked.push(id); if (running instanceof Error) throw running; return running; } };
+  const host = new TimelineHost({ connect: async () => ({ available: false }), post: async () => {} });
+  const runs = async before => (await host.chatHistory(client, "main-one", before)).messages.map(message => [message.runId, message.agentId]);
+  assert.deepEqual(await runs(), [["run-1", "main-one"], ["run-2", "main-one"]]);
+  assert.deepEqual(await runs("run-1"), [["run-1", "main-one"]], "an earlier page has no running message");
+  assert.deepEqual(asked, ["main-one"]);
+  page = { conversationId: "conv-one", messages: [user("run-1"), user("run-2")] };
+  assert.deepEqual(await runs(), [["run-1", "main-one"], ["run-2", "main-one"]], "a run that ended meanwhile is not added twice");
+  page = { conversationId: "conv-two", messages: [] };
+  assert.deepEqual(await runs(), [], "a run of another conversation is not added");
+  running = new Error("unreadable");
+  assert.deepEqual(await runs(), [], "the page is shown without a running message that cannot be read");
 });

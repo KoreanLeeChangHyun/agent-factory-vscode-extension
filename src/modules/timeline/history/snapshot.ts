@@ -5,7 +5,7 @@
  */
 import { TASK_MODES, type SavedConversation, type TaskMode } from "../../../common/types/agent-runtime";
 import { parseInterviewQuestion } from "../../../common/types/business-mode";
-import type { ConversationRequest, HistorySnapshot } from "../../../common/types/screen-snapshot";
+import type { ConversationRequest, HistoryEntry, HistorySnapshot } from "../../../common/types/screen-snapshot";
 import type { ConversationHistory, HistoryMessage } from "../ports";
 import { historyPresentation } from "./presentation";
 
@@ -19,9 +19,9 @@ function attachmentId(uri: string | undefined, runId: string, index: number): st
 }
 
 /** One page of messages: each run's request, its interview questions, then its answer with generated images. */
-export function historyMessages(snapshot: HistorySnapshot): ConversationHistory["messages"] {
+export function historyMessages(entries: readonly HistoryEntry[]): ConversationHistory["messages"] {
   const messages: HistoryMessage[] = [];
-  for (const entry of [...snapshot.entries].reverse()) {
+  for (const entry of [...entries].reverse()) {
     const runId = entry.runId;
     const taskMode = TASK_MODES.includes(entry.taskMode as TaskMode) ? entry.taskMode as TaskMode : "direct";
     const { attachments, ...presentation } = historyPresentation(entry.request ?? "", taskMode, entry.goalMode === true);
@@ -43,7 +43,7 @@ export function historyMessages(snapshot: HistorySnapshot): ConversationHistory[
 export function historyPage(snapshot: HistorySnapshot): ConversationHistory {
   const conversationId = snapshot.conversation?.id ?? undefined;
   const nextBefore = snapshot.page.next ?? undefined;
-  return { conversationId, messages: historyMessages(snapshot), ...(nextBefore ? { nextBefore } : {}) };
+  return { conversationId, messages: historyMessages(snapshot.entries), ...(nextBefore ? { nextBefore } : {}) };
 }
 
 /** Whether a page is the last one of the agent's current conversation (where a fork's source conversation goes). */

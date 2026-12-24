@@ -193,6 +193,7 @@ const scenarios = [
   ['--fast-settings-only', page => checkFastSetting(page), true],
   ['--agent-models-only', page => checkAgentModels(page), true],
   ['--owner-mentions-only', page => require('./owner-mentions.cjs').checkOwnerMentions(page), true],
+  ['--reopened-run-only', page => require('./reopened-run.cjs').checkReopenedRun(page), true],
   ['--reasoning-slider-only', page => checkReasoningSlider(page), true],
   ['--factory-rendering-only', page => checkFactoryRendering(page), true],
   ['--image-composer-only', page => checkImageComposer(page), true],

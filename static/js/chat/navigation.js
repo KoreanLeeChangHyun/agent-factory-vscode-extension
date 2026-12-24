@@ -4,7 +4,7 @@ globalThis.AgentFactoryChat.navigation = function (host) {
 
   const {
     closeSettingMenu, sessionMenu, state, vscode, prompt, questionMenu, questionButton,
-    promptSurface, questionTabs, matchesShortcut, shortcuts, indexedTimeline, uiLocale,
+    composerMenuPosition, questionTabs, matchesShortcut, shortcuts, indexedTimeline, uiLocale,
     eventVersion, t, questionList, updateAutoScrollControl,
     sessionList
   } = host;
@@ -112,21 +112,7 @@ globalThis.AgentFactoryChat.navigation = function (host) {
     }
   }
 
-  function positionQuestionMenu() {
-    if (questionMenu.hidden) return;
-    // Use the whole action row so wrapped buttons share the same available height.
-    const anchor = questionButton.closest(".composer-actions").getBoundingClientRect();
-    const frame = promptSurface.closest(".composer").getBoundingClientRect();
-    const gap = 8, margin = 12;
-    questionMenu.style.width = frame.width + "px";
-    questionMenu.style.left = frame.left + "px";
-    questionMenu.style.bottom = (window.innerHeight - anchor.top + gap) + "px";
-    questionMenu.style.maxHeight = Math.max(0, anchor.top - gap - margin) + "px";
-  }
-  window.addEventListener("resize", positionQuestionMenu);
-  const questionPositionObserver = new ResizeObserver(positionQuestionMenu);
-  questionPositionObserver.observe(promptSurface);
-  questionPositionObserver.observe(questionButton);
+  const positionQuestionMenu = composerMenuPosition(questionMenu, questionButton);
 
   function selectQuestionTab(name, focus = true, requestHistory = true) {
     if (name === "history" && state.role !== "main") name = "questions";

@@ -45,21 +45,30 @@ export class TimelineHost<Panel extends TimelinePanel> {
   }
 
   /**
-   * One page of the chat's finished runs across its primary and internal sessions, in run order. Internal sessions
+   * One page of the chat's finished runs across its primary and internal sessions, in run order; the newest page also
+   * holds the message each session's running answer replies to. Internal sessions
    * answer the same chat, so a chat reopened without its cached view still shows their answers (observed 2026-10-18:
    * after a restart only the primary session's turns came back).
    */
   public async chatHistory(client: HistoryClient, agentId: string, before?: string, earlier?: SessionConversations): Promise<ConversationHistory> {
     const limit = 50, page = { limit, ...(before ? { before } : {}) };
     // Each message keeps the session it came from.
-    const primary = withSession(await client.history!(agentId, page), agentId);
+    const current = async (id: string): Promise<ConversationHistory> => {
+      // The running request is read first: a run that ends in between is then in the page, and is not added twice.
+      const running = before ? undefined : await client.runningRequest?.(id).catch(() => undefined);
+      const part = await client.history!(id, page);
+      const added = running?.conversationId === part.conversationId
+        ? running?.messages.filter(message => !part.messages.some(known => known.runId === message.runId)) ?? [] : [];
+      return withSession(added.length ? { ...part, messages: [...part.messages, ...added] } : part, id);
+    };
+    const primary = await current(agentId);
     const sessionIds = await client.chatSessionIds?.(agentId).catch(() => [agentId]) ?? [agentId];
     // A session reset alone started a new conversation; the chat's timeline still shows what it said before.
     const archived = (id: string) => (earlier?.[id] ?? []).map(conversationId =>
       client.history!(id, { ...page, conversationId }).then(part => withSession(part, id)).catch(() => undefined));
     if (sessionIds.length < 2 && !earlier?.[agentId]?.length) return primary;
     const internal = await Promise.all([...archived(agentId), ...sessionIds.filter(id => id !== agentId).flatMap(id =>
-      [client.history!(id, page).then(part => withSession(part, id)).catch(() => undefined), ...archived(id)])]);
+      [current(id).catch(() => undefined), ...archived(id)])]);
     const parts = [primary, ...internal.filter((part): part is ConversationHistory => Boolean(part))];
     // Run identities sort by creation time across sessions.
     const runs = [...new Set(parts.flatMap(part => part.messages.map(message => message.runId)))].sort();
