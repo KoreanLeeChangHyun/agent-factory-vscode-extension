@@ -175,9 +175,9 @@ export function ownerRoom(host: FeaturesHost): OwnerRoomHost<ManagedPanel, Messa
       ...Object.fromEntries(host.ownerSessions(managed.state.projectRoot).map(owner => [owner.agentId, owner.number])) }),
     owners: managed => {
       const known = states(managed.state);
-      return host.ownerSessions(managed.state.projectRoot).map(owner => {
+      return host.ownerSessions(managed.state.projectRoot).flatMap(owner => {
         const state = known.find(item => item.agentId === owner.agentId);
-        return { agentId: owner.agentId, number: owner.number, open: Boolean(state && open(state)) };
+        return state ? [{ agentId: owner.agentId, number: owner.number, open: open(state) }] : [];
       });
     },
     questions: async managed => Object.fromEntries((await host.sidebarAgents()).filter(({ state }) => state.agentId && host.sameProject(state, managed.state))
@@ -185,7 +185,8 @@ export function ownerRoom(host: FeaturesHost): OwnerRoomHost<ManagedPanel, Messa
     team: async managed => { const connection = await host.connectPanelRuntime(managed); return connection.available ? connection.client : undefined; },
     post: (managed, message) => host.post(managed.panel, message),
     delivered: async (projectRoot, agentId) => {
-      // A restored tab that is not loaded yet takes its message once its chat is; it loads behind the shown tab.
+      // A closed chat, or a restored tab that is not loaded yet, takes its message once its chat is live; it opens behind
+      // the shown tab.
       const waiting = states({ projectRoot } as ChatPanelState).find(state => state.agentId === agentId && !live(state));
       if (waiting) await host.openSidebarAgent(waiting, true);
       await host.helpers.collectQueued(projectRoot, [agentId]);

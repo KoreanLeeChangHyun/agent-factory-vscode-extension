@@ -61,8 +61,8 @@ test('the host answers an owner chat with its conversations, named by the chats 
   assert.match(posted[2].error, /message_recipient_unknown/);
 });
 
-// "@S003" in the composer mentions the owner with that number (사용자님 2026-12-22): the composer asks for the other open
-// owners, and a sent mention is recorded by the plugin (`messages.py mention`) and handed to that owner's open chat.
+// "@S003" in the composer mentions the owner with that number (사용자님 2026-12-22): the composer asks for the other owners,
+// and a sent mention is recorded by the plugin (`messages.py mention`) and handed to that owner's chat, opened when closed.
 test('the composer asks for the other owners and sends one mention by number; both are validated', () => {
   assert.deepEqual(parseClientMessage({ type: 'owners.list.request' }), { type: 'owners.list.request' });
   assert.deepEqual(parseClientMessage({ type: 'owner.mention', to: 'S002', text: '@S002 확인해 주세요', messageId: 'm1' }),
@@ -72,32 +72,37 @@ test('the composer asks for the other owners and sends one mention by number; bo
   assert.equal(parseClientMessage({ type: 'owner.mention', to: 'S002' }), undefined);
 });
 
-test('the host lists the other open owners by number and records a mention once, then hands it to that chat', async () => {
+test('the host lists the other owners, open chats first, and records a mention once, then hands it to that chat, also a closed one', async () => {
   const posted = [], mentions = [], delivered = [];
   const team = { teamMention: async (from, to, text, id) => { mentions.push({ from, to, text, id }); } };
-  const owners = [{ agentId: A, number: 'S001', open: true }, { agentId: B, number: 'S002', open: true },
-    { agentId: 'main-closed', number: 'S003', open: false }];
+  const owners = [{ agentId: A, number: 'S001', open: true }, { agentId: 'main-closed', number: 'S002', open: false },
+    { agentId: B, number: 'S003', open: true }];
   const host = new OwnerRoomHost({ owner: () => true, chatNames: () => ({}), owners: () => owners, questions: async () => ({ [A]: '검색 화면', [B]: '문서 정리' }),
     team: async () => team, post: async (_panel, message) => { posted.push(message); },
     delivered: async (root, agentId) => { delivered.push([root, agentId]); } });
   const panel = { state: { panelId: 'p1', projectRoot: '/project', agentId: A, role: 'main' } };
   await host.handle(panel, { type: 'owners.list.request' });
-  assert.deepEqual(posted.shift(), { type: 'owners.list', owners: [{ number: 'S002', question: '문서 정리' }] }, 'itself and closed owners are not listed');
-  await host.handle(panel, { type: 'owner.mention', to: 'S002', text: '@S002 봐 주세요', messageId: 'm1' });
-  assert.deepEqual([mentions[0].from, mentions[0].to, mentions[0].text], [A, B, '@S002 봐 주세요']);
+  assert.deepEqual(posted.shift(), { type: 'owners.list', owners: [{ number: 'S003', question: '문서 정리' }, { number: 'S002', question: '' }] },
+    'open owners come first, closed ones follow, the chat itself is not listed');
+  await host.handle(panel, { type: 'owner.mention', to: 'S003', text: '@S003 봐 주세요', messageId: 'm1' });
+  assert.deepEqual([mentions[0].from, mentions[0].to, mentions[0].text], [A, B, '@S003 봐 주세요']);
   assert.match(mentions[0].id, /^msg-[0-9]{8}T[0-9]{12}Z-[0-9a-f]{8}$/, 'the plugin entry ID has the plugin form');
-  assert.deepEqual(posted.shift(), { type: 'owner.mention.result', messageId: 'm1', to: 'S002', text: '@S002 봐 주세요' });
+  assert.deepEqual(posted.shift(), { type: 'owner.mention.result', messageId: 'm1', to: 'S003', text: '@S003 봐 주세요' });
   assert.deepEqual(delivered, [['/project', B]]);
-  // An unknown number, a closed owner and the chat's own number are refused, each with its reason, and nothing is recorded.
-  for (const [to, reason] of [['S009', 'ownerMention.unknown'], ['S003', 'ownerMention.closed'], ['S001', 'ownerMention.self']]) {
+  await host.handle(panel, { type: 'owner.mention', to: 'S002', text: '@S002 닫힌 채팅', messageId: 'm2' });
+  assert.equal(posted.shift().error, undefined);
+  assert.equal(mentions[1].to, 'main-closed', 'a closed owner takes a mention too');
+  assert.deepEqual(delivered.at(-1), ['/project', 'main-closed']);
+  // An unknown number and the chat's own number are refused, each with its reason, and nothing is recorded.
+  for (const [to, reason] of [['S009', 'ownerMention.unknown'], ['S001', 'ownerMention.self']]) {
     await host.handle(panel, { type: 'owner.mention', to, text: `@${to} 봐 주세요`, messageId: to });
     const { error, ...reply } = posted.shift();
     assert.deepEqual(reply, { type: 'owner.mention.result', messageId: to, to, text: `@${to} 봐 주세요` });
     assert.ok(error.includes(reason) || error.includes(to), error);
   }
-  assert.equal(mentions.length, 1);
+  assert.equal(mentions.length, 2);
   team.teamMention = async () => { throw new Error('message_recipient_unknown'); };
   await host.handle(panel, { type: 'owner.mention', to: 'S002', text: '다시', messageId: 'm3' });
   assert.match(posted.shift().error, /message_recipient_unknown/);
-  assert.equal(delivered.length, 1, 'a refused mention is not delivered');
+  assert.equal(delivered.length, 2, 'a refused mention is not delivered');
 });

@@ -56,7 +56,7 @@ async function fixture({ tabs = [], connect = async () => ({ available: false })
     window: {
       showInformationMessage(text) { notices.push(text); return Promise.resolve(undefined); },
       tabGroups: { all: [group], activeTabGroup: group, async close(list) { closed.push(...list); group.tabs = group.tabs.filter(tab => !list.includes(tab)); return true; } },
-      createWebviewPanel: (_type, _title, options) => { const value = panel(); value.options = options; created.push(value); return value; }
+      createWebviewPanel: (_type, _title, options) => { const value = panel(); value.options = options; value.visible = true; created.push(value); return value; }
     },
     workspace: {
       getConfiguration: () => ({ get: (_key, fallback) => fallback }), workspaceFolders: [{ uri: { fsPath: root } }],
@@ -305,6 +305,19 @@ test("background recovery revives the original chat and retains its order and se
   assert.equal(before.isActive, true);
   assert.equal(stale.isActive, false);
   assert.deepEqual(f.live().map(managed => managed.panel), [stale.panel]);
+});
+
+test("a closed chat opened in the background leaves the chat in use shown", async () => {
+  const other = { ...saved, panelId: "chat-two", agentId: "main-two", title: "Other" };
+  const f = await fixture({ saved: [saved, other] });
+  await f.manager.openSidebarAgent(other);
+  const shown = f.created[0];
+  shown.active = true;
+  const reveals = [];
+  shown.reveal = (...args) => { reveals.push(args); };
+  await f.manager.openSidebarAgent(saved, true);
+  assert.equal(f.created.length, 2);
+  assert.deepEqual(reveals, [[undefined, true]], "the chat in use is shown again without taking the focus");
 });
 
 test("concurrent sidebar opens create only one chat", async () => {

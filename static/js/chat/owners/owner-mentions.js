@@ -1,8 +1,8 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 // Owner mentions (사용자님 2026-12-20, messages 480306c6 and e613610a; by number since 2026-12-22): typing "@" at the start
-// of a word lists the project's other open owners by their number (S003) and first question; choosing one replaces only
+// of a word lists the project's other owners, open chats first, by their number (S003) and first question; choosing one replaces only
 // that "@query" with "@S003 ". A message that mentions exactly one number goes to that owner (`owner.mention`, the
-// plugin's `messages.py mention`) and shows in both chats; the host refuses an unknown or closed number.
+// plugin's `messages.py mention`) and shows in both chats; the host refuses an unknown number and opens a closed chat.
 // The text stays as written, and mentions show in their own colour like keywords. Files are referenced only by the
 // attach button and drag-and-drop, never by "@".
 globalThis.AgentFactoryChat.ownerMentions = function (host) {
@@ -20,7 +20,7 @@ globalThis.AgentFactoryChat.ownerMentions = function (host) {
     const wanted = query.toLocaleLowerCase();
     return known().filter(owner => owner.number.toLowerCase().includes(wanted) || owner.question.toLocaleLowerCase().includes(wanted));
   }
-  /** The host's list of the other open owners (`owners.list`). */
+  /** The host's list of the other owners (`owners.list`). */
   function receive(list) {
     owners = Array.isArray(list) ? list.filter(item => item && /^S\d+$/.test(item.number))
       .map(item => ({ number: item.number, question: typeof item.question === "string" ? item.question.trim() : "" })) : [];

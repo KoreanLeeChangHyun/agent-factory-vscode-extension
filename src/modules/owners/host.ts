@@ -35,7 +35,7 @@ export interface OwnerRoomPost {
 /** Another owner the composer's `@` lists: its number and its first question. */
 export interface OwnerListing { readonly number: string; readonly question: string }
 
-/** An owner of the project by its number; `open` while its chat has a tab. */
+/** An owner of the project by its number; `open` while its chat has a tab (the `@` list shows those first). */
 export interface NumberedOwner { readonly agentId: string; readonly number: string; readonly open: boolean }
 
 /** What this part posts to the chat (protocol HostMessage members, written here without importing the protocol). */
@@ -63,14 +63,14 @@ export interface OwnerRoomHostPort<P extends OwnerChatPanel, E extends OwnerRoom
   owner(panel: P): boolean;
   /** What the chat's project calls its owners, by agent id: the number, else the chat's name. */
   chatNames(panel: P): Readonly<Record<string, string>>;
-  /** The owners of the chat's project that have a number, in number order. */
+  /** The owners of the chat's project that have a number, in number order; a removed or archived chat is not one. */
   owners(panel: P): readonly NumberedOwner[];
   /** The first question of each of those owners' chats, by agent id. */
   questions(panel: P): Promise<Readonly<Record<string, string>>>;
   /** The chat's runtime team commands; undefined when the runtime cannot be reached. */
   team(panel: P): Promise<OwnerTeamClient<E> | undefined>;
   post(panel: P, message: OwnerHostMessage<E>): Promise<unknown>;
-  /** The mentioned owner's open chat in this window takes the message the plugin queued for it now. */
+  /** The mentioned owner's chat takes the message the plugin queued for it now; a closed one is opened behind the shown tab. */
   delivered(projectRoot: string, agentId: string): Promise<void>;
 }
 
@@ -87,20 +87,20 @@ export class OwnerRoomHost<P extends OwnerChatPanel, E extends OwnerRoomPost> {
     }
   }
 
-  /** The other open owners of the chat's project the composer's `@` lists, by their numbers. */
+  /** The project's other owners the composer's `@` lists, by their numbers: open chats first, then closed ones. */
   public async postOwners(panel: P): Promise<void> {
-    const open = this.host.owners(panel).filter(owner => owner.open && owner.agentId !== panel.state.agentId);
-    const questions = open.length ? await this.host.questions(panel).catch((): Record<string, string> => ({})) : {};
-    const owners = open.map(({ agentId, number }) => ({ number, question: questions[agentId] ?? "" }));
+    const others = this.host.owners(panel).filter(owner => owner.agentId !== panel.state.agentId);
+    const questions = others.length ? await this.host.questions(panel).catch((): Record<string, string> => ({})) : {};
+    const owners = [...others.filter(owner => owner.open), ...others.filter(owner => !owner.open)].map(({ agentId, number }) => ({ number, question: questions[agentId] ?? "" }));
     await this.host.post(panel, { type: "owners.list", owners });
   }
 
-  /** The owner a mention's number names, or why nothing is sent: no such number, this chat's own, or a closed chat. */
+  /** The owner a mention's number names, or why nothing is sent: no such number, or this chat's own. */
   private mentioned(panel: P, number: string): NumberedOwner | { readonly error: string } {
     const owner = this.host.owners(panel).find(item => item.number === number);
     if (!owner) return { error: localize("ownerMention.unknown", number) };
     if (owner.agentId === panel.state.agentId) return { error: localize("ownerMention.self", number) };
-    return owner.open ? owner : { error: localize("ownerMention.closed", number) };
+    return owner;
   }
 
   /**

@@ -64,7 +64,7 @@ export type OwnersHostMessage =
    */
   | { readonly type: "direct.result"; readonly self: string; readonly with?: string; readonly names: Readonly<Record<string, string>>;
       readonly conversations?: readonly DirectConversation[]; readonly entries?: readonly TeamRoomEntry[]; readonly error?: string }
-  /** The project's other open owners the composer's `@` menu lists: each one's number and first question. */
+  /** The project's other owners the composer's `@` menu lists, open chats first: each one's number and first question. */
   | { readonly type: "owners.list"; readonly owners: readonly { readonly number: string; readonly question: string }[] }
   /** The plugin recorded and queued an `@S003` mention; `error` says why nothing was sent. The chat shows the sent mention. */
   | { readonly type: "owner.mention.result"; readonly messageId?: string; readonly to: string; readonly text: string; readonly error?: string }

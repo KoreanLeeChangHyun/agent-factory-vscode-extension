@@ -697,7 +697,6 @@
   "ownerMentions.attachments": {"en": "A message to another owner cannot carry attachments. Remove them first.", "ko": "다른 담당자에게 보내는 메시지에는 첨부를 넣을 수 없습니다. 첨부를 먼저 빼 주세요."},
   "ownerMentions.one": {"en": "Mention one owner per message.", "ko": "메시지 하나에는 담당자 한 명만 부를 수 있습니다."},
   "ownerMention.unknown": {"en": "There is no owner {0}. Nothing was sent.", "ko": "{0} 담당자가 없어 보내지 않았습니다."},
-  "ownerMention.closed": {"en": "The chat of owner {0} is closed. Nothing was sent.", "ko": "{0} 담당자의 채팅이 닫혀 있어 보내지 않았습니다."},
   "ownerMention.self": {"en": "{0} is this chat's own number. Nothing was sent.", "ko": "{0}은(는) 이 채팅의 번호라서 보내지 않았습니다."},
   "ownerMention.unavailable": {"en": "The message could not be delivered to that owner.", "ko": "그 담당자에게 메시지를 전하지 못했습니다."},
   "work.owner.name": {"en": "Owner", "ko": "담당자"},

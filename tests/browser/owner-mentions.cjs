@@ -2,9 +2,9 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { artifactDirectory } = require('../support/artifact-output.cjs');
 
-// Owner mentions by number (사용자님 2026-12-22): "@" in an owner chat's composer lists the project's other open owners by
+// Owner mentions by number (사용자님 2026-12-22): "@" in an owner chat's composer lists the project's other owners by
 // number and first question; a message naming one goes to that owner through the host (`owner.mention`, the plugin's
-// `messages.py mention`) instead of this chat's own run, and shows here once the host confirms it. An unknown or closed
+// `messages.py mention`) instead of this chat's own run, and shows here once the host confirms it. An unknown
 // number comes back to the composer with its reason. A former conductor chat opens read-only, without a composer or the list.
 async function checkOwnerMentions(page) {
   await page.setViewportSize({ width: 820, height: 640 });

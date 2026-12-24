@@ -89,10 +89,13 @@ export class PanelOpening {
     }
     if (this.host.disposed) return;
     const viewColumn = vscode.ViewColumn.Active;
+    // A chat opened in the background must not cover the chat the user is in: that one is shown again below.
+    const shown = background ? [...this.host.panels.values()].find(item => !item.disposed && item.panel.active) : undefined;
     const panel = createLoadingWebviewPanel(this.host.viewType, state.title,
       background ? { viewColumn, preserveFocus: true } : viewColumn, this.host.webviewOptions(state.panelId));
     const savedBefore = this.host.savedAgents();
     await this.host.attach(panel, restoreChatState(state, this.host.newChatPreferences(state.role ?? "main")));
+    if (shown && !shown.disposed && panel.visible) shown.panel.reveal(undefined, true);
     await this.host.tabs.closeRestoredDuplicates(state, savedBefore);
   }
 
